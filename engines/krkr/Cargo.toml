@@ -1,0 +1,38 @@
+[package]
+name = "vnab-krkr"
+description = "vnab 的 KiriKiri 引擎插件：XP3 封包（Cxdec / Hxv4 等过滤器）、TJS2 / KAG / SCN 脚本、翻译文本、TLG / PIMG 图片、PSB"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vnab-core.workspace = true
+vnab-kit.workspace = true
+vnab-model.workspace = true
+anyhow.workspace = true
+argon2.workspace = true
+blake2.workspace = true
+chacha20poly1305.workspace = true
+clap.workspace = true
+flate2.workspace = true
+iced-x86.workspace = true
+image.workspace = true
+memmap2.workspace = true
+png.workspace = true
+rayon.workspace = true
+rmp-serde.workspace = true
+serde.workspace = true
+serde_bytes.workspace = true
+sha3.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+vnab-media.workspace = true
+
+[lints]
+workspace = true

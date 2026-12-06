@@ -1,0 +1,29 @@
+[package]
+name = "vnab-bgi"
+description = "vnab 的 BGI / Ethornell 引擎插件：ARC 封包、DSC/BSE/SDC 压缩、CBG/CBG_MT/BM 图像动画、BW 音频、脚本、翻译文本、存档与数据表"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vnab-core.workspace = true
+vnab-kit.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+encoding_rs.workspace = true
+memmap2.workspace = true
+png.workspace = true
+rayon.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+vnab-media.workspace = true
+
+[lints]
+workspace = true

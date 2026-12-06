@@ -1,0 +1,390 @@
+# KCS 宿主调用（native）：编号 → 作用名。
+#
+# 引擎按编号到 exe 里的函数地址表取函数（普通脚本、动作脚本、粒子脚本各一张），表里没有名字，脚本编译后也不留名字，
+# 所以这里的名字是 vnab 按作用起的，不是原名。作用来自 KatzeSystem2 对 CatSystem2 2.6.1.90 的核对，
+# args 是那边统计到的参数字节数（可能有几种）。名字只用在反汇编注释和导出的 natives.toml 里，没有对着每个游戏的 exe 核对过函数：
+# 本游戏的参数字节数不在 args 里的（如某早期版本的 385 号调用为 16 字节，2.6.1.90 为 20 字节）标“参数与记录不同”，没有 args 的
+#（参考里有说明但没统计到调用的）标“没核对参数”。
+
+[ordinary]
+0 = { name = "空操作", en = "no-op" }
+1 = { name = "调试输出", en = "debug output", args = [4] }
+2 = { name = "空操作", en = "no-op" }
+3 = { name = "空操作", en = "no-op" }
+4 = { name = "系统毫秒时刻", en = "system time (ms)", args = [0] }
+5 = { name = "任务经过时间", en = "task elapsed time", args = [0] }
+6 = { name = "原样返回", en = "identity return", args = [4] }
+8 = { name = "取画面宽高", en = "get screen size", args = [8] }
+13 = { name = "复制字符串", en = "copy string", args = [8] }
+14 = { name = "格式化字符串", en = "format string", args = [8] }
+15 = { name = "追加字符串", en = "append string", args = [8] }
+16 = { name = "追加格式化字符串", en = "append formatted string", args = [8] }
+17 = { name = "字符串长度", en = "string byte length", args = [4] }
+18 = { name = "格式化后长度", en = "formatted byte length" }
+19 = { name = "比较字符串", en = "compare strings", args = [8] }
+20 = { name = "比较格式化字符串", en = "compare formatted strings" }
+21 = { name = "比较字符串（不分大小写）", en = "compare strings (case-insensitive)", args = [8] }
+22 = { name = "比较格式化字符串（不分大小写）", en = "compare formatted strings (case-insensitive)" }
+23 = { name = "按字节截断字符串", en = "truncate string by bytes" }
+24 = { name = "按字数截断字符串", en = "truncate string by chars" }
+25 = { name = "字符串转整数", en = "parse integer", args = [4] }
+26 = { name = "字符串转小数", en = "parse float" }
+33 = { name = "随机整数", en = "random integer", args = [0] }
+34 = { name = "随机小数", en = "random float" }
+35 = { name = "复制内存", en = "copy memory", args = [12] }
+36 = { name = "填充内存", en = "fill memory", args = [12] }
+37 = { name = "千位分组数字文本", en = "format integer with thousands separators" }
+38 = { name = "取第一个分隔段", en = "take first delimited segment", args = [16] }
+40 = { name = "是否双字节字符", en = "is double-byte char" }
+41 = { name = "按分隔符拆成词表", en = "split into tokens by delimiter", args = [12] }
+42 = { name = "取词表第 n 项", en = "get nth token", args = [12] }
+43 = { name = "按括号拆成词表", en = "split into tokens by brackets", args = [12] }
+44 = { name = "拼接词表区间", en = "join token range", args = [16] }
+45 = { name = "替换子串", en = "replace substring", args = [16] }
+46 = { name = "百分比换算", en = "percentage scale", args = [8] }
+47 = { name = "字符数", en = "char count", args = [4] }
+48 = { name = "格式化后字符数", en = "formatted char count" }
+50 = { name = "sin", args = [4] }
+51 = { name = "cos", args = [4] }
+52 = { name = "tan" }
+53 = { name = "asin" }
+54 = { name = "acos", args = [4] }
+55 = { name = "atan" }
+56 = { name = "ceil" }
+57 = { name = "fabs", args = [4] }
+58 = { name = "floor" }
+59 = { name = "fmod" }
+60 = { name = "sqrt" }
+61 = { name = "pow", args = [8] }
+62 = { name = "角度转弧度", en = "degrees to radians", args = [4] }
+63 = { name = "弧度转角度", en = "radians to degrees", args = [4] }
+64 = { name = "整数绝对值", en = "integer abs" }
+65 = { name = "让出本帧", en = "yield frame" }
+66 = { name = "创建任务", en = "create task", args = [12] }
+67 = { name = "删除任务", en = "delete task", args = [4] }
+68 = { name = "当前任务编号", en = "current task id", args = [0] }
+69 = { name = "向任务发消息（同步）", en = "send task message (sync)", args = [16] }
+70 = { name = "向任务发消息（排队）", en = "post task message (queued)", args = [16] }
+71 = { name = "登记消息接收区", en = "register message inbox", args = [4] }
+72 = { name = "从任务内存读", en = "read task memory", args = [16] }
+73 = { name = "向任务内存写", en = "write task memory", args = [16] }
+75 = { name = "取子任务编号", en = "get child task id" }
+76 = { name = "父任务编号", en = "parent task id", args = [0] }
+79 = { name = "创建矩形图元", en = "create rect primitive", args = [16] }
+80 = { name = "登记空图元", en = "register empty primitive", args = [4] }
+83 = { name = "清除图元", en = "clear primitive", args = [4] }
+84 = { name = "设置平移", en = "set translation", args = [20] }
+88 = { name = "设置深度", en = "set depth", args = [8] }
+92 = { name = "设置显示", en = "set visibility", args = [8] }
+100 = { name = "设置覆盖色", en = "set tint color", args = [12] }
+101 = { name = "设置缩放", en = "set scale", args = [20] }
+104 = { name = "设置按钮区域", en = "set button region", args = [28] }
+105 = { name = "按钮启用", en = "enable button", args = [8] }
+109 = { name = "读任务值", en = "read task value", args = [4] }
+110 = { name = "写任务值", en = "write task value" }
+111 = { name = "装载并合成图像", en = "load and compose image", args = [4] }
+112 = { name = "创建空图像", en = "create blank image", args = [8] }
+114 = { name = "释放图像", en = "release image", args = [4] }
+115 = { name = "复制图像区域", en = "blit image region", args = [40] }
+117 = { name = "填充图像区域", en = "fill image region", args = [24] }
+143 = { name = "装载子脚本", en = "load subscript", args = [12] }
+145 = { name = "输入：删除绑定", en = "input: remove binding" }
+146 = { name = "输入：删除绑定", en = "input: remove binding" }
+147 = { name = "输入：删除绑定", en = "input: remove binding" }
+148 = { name = "输入：删除绑定", en = "input: remove binding" }
+149 = { name = "取指针坐标", en = "get pointer position", args = [8] }
+154 = { name = "输入设置", en = "input settings" }
+207 = { name = "单位矩阵", en = "identity matrix", args = [4] }
+209 = { name = "创建数值区", en = "create value bank", args = [4] }
+210 = { name = "读共享数值", en = "read shared value", args = [4] }
+211 = { name = "写共享数值", en = "write shared value", args = [8] }
+212 = { name = "设置求值参数 @", en = "set eval argument @", args = [4] }
+213 = { name = "计算表达式", en = "evaluate expression", args = [4] }
+238 = { name = "新建存档容器", en = "create save container", args = [4] }
+240 = { name = "存档：保存变量区", en = "save: store variable bank", args = [20] }
+242 = { name = "存档：保存嵌套容器", en = "save: store nested container", args = [12] }
+244 = { name = "存档：保存内存块", en = "save: store memory block", args = [16] }
+246 = { name = "释放存档容器", en = "release save container", args = [4] }
+247 = { name = "读存档文件", en = "read save file", args = [4] }
+248 = { name = "存档容器标签", en = "save container tag", args = [4] }
+250 = { name = "存档：恢复变量区", en = "save: restore variable bank", args = [16] }
+252 = { name = "存档：取嵌套容器", en = "save: get nested container", args = [8] }
+254 = { name = "存档：取内存块", en = "save: get memory block", args = [16] }
+256 = { name = "列表初始化", en = "list init", args = [12] }
+258 = { name = "列表删除", en = "list delete", args = [8] }
+260 = { name = "列表整数偏移", en = "list integer offset", args = [12] }
+262 = { name = "列表删除", en = "list delete", args = [8] }
+263 = { name = "列表设置", en = "list set", args = [12] }
+276 = { name = "写字符串变量", en = "write string variable", args = [8] }
+277 = { name = "读字符串变量", en = "read string variable", args = [8] }
+278 = { name = "展开 $str 引用", en = "expand $str references", args = [4] }
+285 = { name = "输入：逻辑键", en = "input: logical key", args = [4] }
+286 = { name = "输入设置", en = "input settings", args = [0] }
+294 = { name = "创建运动控制器", en = "create motion controller", args = [0] }
+295 = { name = "释放运动控制器", en = "release motion controller", args = [4] }
+296 = { name = "运动控制器操作", en = "motion controller op", args = [4] }
+297 = { name = "运动控制器操作", en = "motion controller op" }
+298 = { name = "运动控制器操作", en = "motion controller op", args = [8] }
+299 = { name = "运动控制器操作", en = "motion controller op", args = [40] }
+300 = { name = "运动控制器操作", en = "motion controller op" }
+301 = { name = "运动控制器操作", en = "motion controller op", args = [40] }
+302 = { name = "运动控制器操作", en = "motion controller op", args = [40] }
+303 = { name = "运动控制器操作", en = "motion controller op" }
+305 = { name = "运动控制器操作", en = "motion controller op" }
+306 = { name = "运动控制器操作", en = "motion controller op" }
+307 = { name = "运动控制器操作", en = "motion controller op", args = [12] }
+308 = { name = "运动控制器操作", en = "motion controller op", args = [8] }
+309 = { name = "运动控制器操作", en = "motion controller op" }
+310 = { name = "运动控制器操作", en = "motion controller op", args = [8] }
+311 = { name = "运动控制器操作", en = "motion controller op", args = [4] }
+312 = { name = "运动控制器操作", en = "motion controller op" }
+313 = { name = "运动控制器操作", en = "motion controller op", args = [8] }
+314 = { name = "运动控制器操作", en = "motion controller op", args = [4] }
+315 = { name = "运动快照", en = "motion snapshot", args = [4] }
+316 = { name = "重新捕获运动快照", en = "recapture motion snapshot", args = [8] }
+317 = { name = "释放运动快照", en = "release motion snapshot", args = [4] }
+319 = { name = "小数四舍五入", en = "round float", args = [4] }
+323 = { name = "创建剧本上下文", en = "create scenario context", args = [0] }
+324 = { name = "释放剧本上下文", en = "release scenario context", args = [4] }
+325 = { name = "装载剧本", en = "load scenario", args = [8] }
+326 = { name = "查剧本记录", en = "query scenario record", args = [12] }
+327 = { name = "取剧本记录文字", en = "get scenario record text", args = [16] }
+328 = { name = "剧本登记表：设置", en = "scenario registry: set", args = [12] }
+329 = { name = "剧本记录表：追加", en = "scenario log: append", args = [12] }
+330 = { name = "剧本登记表：清空", en = "scenario registry: clear", args = [4] }
+331 = { name = "剧本记录表：清空", en = "scenario log: clear", args = [4] }
+332 = { name = "剧本登记表：查询", en = "scenario registry: query", args = [8] }
+339 = { name = "列表区域", en = "list region", args = [24] }
+340 = { name = "图像列表立即更新", en = "update image list now", args = [4] }
+341 = { name = "图像列表清空", en = "clear image list", args = [4] }
+342 = { name = "图像列表操作", en = "image list op", args = [4] }
+347 = { name = "声音：速度向量", en = "audio: velocity vector", args = [16] }
+348 = { name = "声音：多普勒系数", en = "audio: doppler factor", args = [8] }
+349 = { name = "声音操作", en = "audio op" }
+352 = { name = "向量归一化", en = "normalize vector" }
+353 = { name = "向量加", en = "vector add" }
+354 = { name = "向量减", en = "vector sub" }
+355 = { name = "向量长度", en = "vector length" }
+356 = { name = "向量长度平方", en = "vector length squared" }
+357 = { name = "向量缩放", en = "vector scale" }
+358 = { name = "向量变换", en = "transform vector", args = [8] }
+359 = { name = "读系统配置", en = "read system config", args = [16] }
+360 = { name = "写系统配置", en = "write system config" }
+365 = { name = "装载图像资源", en = "load image resource", args = [4] }
+366 = { name = "释放图像数据", en = "release image data", args = [4] }
+368 = { name = "取图像帧", en = "get image frame", args = [12] }
+389 = { name = "清空存档容器", en = "clear save container", args = [4] }
+392 = { name = "消息正文（去控制码）", en = "message text (strip codes)", args = [8] }
+393 = { name = "菜单项启用", en = "enable menu item", args = [4] }
+400 = { name = "INT 类别表", en = "INT category table", args = [8] }
+401 = { name = "输入设置", en = "input settings", args = [4] }
+403 = { name = "输入设置", en = "input settings" }
+404 = { name = "输入设置", en = "input settings", args = [0] }
+419 = { name = "新建序列集合", en = "create sequence set", args = [0] }
+420 = { name = "释放序列集合", en = "release sequence set", args = [4] }
+421 = { name = "清空序列集合", en = "clear sequence set" }
+422 = { name = "序列集合：登记", en = "sequence set: register", args = [8] }
+423 = { name = "序列集合：查询", en = "sequence set: query", args = [8] }
+385 = { name = "存档：剧本登记表 / 历史表", en = "save: scenario registry / history", args = [20] }
+424 = { name = "存档：保存序列集合", en = "save: store sequence set", args = [12] }
+425 = { name = "存档：恢复序列集合", en = "save: restore sequence set", args = [12] }
+426 = { name = "粒子控制", en = "particle control", args = [8] }
+427 = { name = "粒子控制", en = "particle control", args = [8] }
+434 = { name = "预读：清空", en = "preload: clear", args = [0] }
+435 = { name = "预读：登记", en = "preload: register", args = [12] }
+436 = { name = "预读：开始", en = "preload: start", args = [0] }
+437 = { name = "预读：是否完成", en = "preload: is done", args = [4] }
+438 = { name = "预读：推进", en = "preload: step", args = [0] }
+440 = { name = "结束全部运动", en = "stop all motions", args = [4] }
+455 = { name = "背景复制 / 清除", en = "background copy / clear", args = [8] }
+462 = { name = "列表优先级：读", en = "list priority: read" }
+463 = { name = "列表优先级：写", en = "list priority: write" }
+464 = { name = "列表动画重启", en = "restart list animation", args = [8] }
+465 = { name = "调试模式", en = "debug mode", args = [0] }
+469 = { name = "存档：删除记录", en = "save: delete record", args = [8] }
+515 = { name = "新建字典", en = "create dictionary", args = [0] }
+516 = { name = "释放字典", en = "release dictionary", args = [4] }
+517 = { name = "字典：写", en = "dictionary: write", args = [12] }
+518 = { name = "字典：读", en = "dictionary: read", args = [8] }
+519 = { name = "取命令参数", en = "get command argument", args = [12] }
+533 = { name = "标记配置已改", en = "mark config dirty" }
+534 = { name = "图像列表自动更新", en = "image list auto update", args = [8] }
+536 = { name = "图像属性", en = "image properties", args = [28] }
+539 = { name = "解析整数序列", en = "parse integer list", args = [12] }
+540 = { name = "词项偏移", en = "token offset", args = [8] }
+542 = { name = "补建画布面块", en = "ensure canvas surface", args = [0] }
+568 = { name = "离屏绘制", en = "offscreen draw", args = [8] }
+572 = { name = "列表命令", en = "list command", args = [4] }
+586 = { name = "运动控制器设置", en = "motion controller settings", args = [8] }
+590 = { name = "打开 XML", en = "open XML", args = [4] }
+591 = { name = "释放 XML", en = "release XML", args = [4] }
+592 = { name = "XML 读整数", en = "XML read int", args = [12] }
+593 = { name = "XML 读字符串", en = "XML read string", args = [12] }
+594 = { name = "装载分组表", en = "load group table", args = [4] }
+595 = { name = "释放分组表", en = "release group table", args = [4] }
+596 = { name = "分组表查询", en = "query group table", args = [20] }
+597 = { name = "分组表查询", en = "query group table", args = [20] }
+598 = { name = "取第一个逗号词", en = "take first comma token", args = [8] }
+611 = { name = "消息窗口配置", en = "message window config", args = [8] }
+612 = { name = "消息窗口配置", en = "message window config", args = [8] }
+613 = { name = "消息窗口配置", en = "message window config", args = [8] }
+614 = { name = "消息：设置正文", en = "message: set body", args = [8] }
+615 = { name = "消息：清空", en = "message: clear", args = [4] }
+616 = { name = "消息：整页剩余", en = "message: page remaining" }
+617 = { name = "消息：强制完成", en = "message: force finish", args = [4] }
+618 = { name = "消息操作", en = "message op" }
+619 = { name = "消息：分隔上限", en = "message: split limit", args = [8] }
+620 = { name = "消息：字体图像", en = "message: font image", args = [8] }
+621 = { name = "消息：字符帧", en = "message: glyph frame", args = [12] }
+625 = { name = "列表动画", en = "list animation", args = [12] }
+629 = { name = "打开文件或网址", en = "open file or URL", args = [12] }
+630 = { name = "FES：执行块", en = "FES: execute block", args = [16] }
+633 = { name = "装载名称表", en = "load name table", args = [4] }
+634 = { name = "释放名称表", en = "release name table", args = [4] }
+635 = { name = "名称表：查名字", en = "name table: lookup", args = [8] }
+636 = { name = "名称表：取行", en = "name table: get row", args = [8] }
+637 = { name = "名称表：取字段", en = "name table: get field" }
+638 = { name = "名称表：附加文字", en = "name table: extra text" }
+645 = { name = "FES：写参数", en = "FES: write param", args = [12] }
+646 = { name = "FES：读参数", en = "FES: read param", args = [8] }
+663 = { name = "重建输出画面", en = "rebuild output surface" }
+675 = { name = "新建字典", en = "create dictionary" }
+676 = { name = "释放字典", en = "release dictionary" }
+695 = { name = "消息：分隔启用", en = "message: enable split" }
+739 = { name = "取绘图设置", en = "get render settings", args = [8] }
+741 = { name = "是否全屏", en = "is fullscreen", args = [0] }
+789 = { name = "共享数值区槽数", en = "shared value slot count", args = [0] }
+790 = { name = "读配置项", en = "read config item", args = [16] }
+848 = { name = "按钮：指针选择", en = "button: pointer select", args = [8] }
+849 = { name = "按钮：移动通知", en = "button: move notify", args = [8] }
+863 = { name = "新建记录栈", en = "create record stack", args = [8] }
+864 = { name = "释放记录栈", en = "release record stack", args = [4] }
+865 = { name = "记录栈：压入", en = "record stack: push", args = [8] }
+866 = { name = "记录栈：弹出", en = "record stack: pop", args = [8] }
+867 = { name = "记录栈：个数", en = "record stack: count", args = [4] }
+868 = { name = "复制记录栈", en = "copy record stack", args = [8] }
+880 = { name = "列表变量", en = "list variable", args = [16] }
+882 = { name = "FES：名称表写", en = "FES: name table write", args = [12] }
+883 = { name = "FES：名称表查", en = "FES: name table lookup" }
+884 = { name = "消息：当前分隔剩余", en = "message: current split remaining" }
+885 = { name = "新建字典", en = "create dictionary", args = [0] }
+886 = { name = "释放字典", en = "release dictionary", args = [4] }
+888 = { name = "字典：读（格式化键）", en = "dictionary: read (formatted key)" }
+889 = { name = "字典：清空", en = "dictionary: clear", args = [4] }
+890 = { name = "字典：序列化长度", en = "dictionary: serialized length", args = [4] }
+893 = { name = "字典：第 n 个键", en = "dictionary: nth key" }
+894 = { name = "新建字典", en = "create dictionary", args = [0] }
+895 = { name = "释放字典", en = "release dictionary", args = [4] }
+896 = { name = "字典：写（格式化键）", en = "dictionary: write (formatted key)", args = [12] }
+897 = { name = "字典：读（格式化键）", en = "dictionary: read (formatted key)", args = [8] }
+898 = { name = "字典：清空", en = "dictionary: clear", args = [4] }
+899 = { name = "字典：序列化长度", en = "dictionary: serialized length", args = [4] }
+902 = { name = "字典：第 n 个键", en = "dictionary: nth key", args = [12] }
+935 = { name = "声音设置", en = "audio settings" }
+936 = { name = "声音设置", en = "audio settings", args = [24] }
+937 = { name = "取消滚轮重复", en = "cancel wheel repeat", args = [0] }
+938 = { name = "新建声音分类", en = "create audio category", args = [0] }
+991 = { name = "剧本历史：保存", en = "scenario history: save", args = [12] }
+992 = { name = "剧本历史：恢复", en = "scenario history: restore", args = [16] }
+994 = { name = "剧本历史：裁剪", en = "scenario history: trim", args = [12] }
+999 = { name = "是否自动模式", en = "is auto mode", args = [0] }
+
+[motion]
+0 = { name = "调试输出", en = "debug output", args = [4] }
+1 = { name = "sin", args = [4] }
+2 = { name = "cos", args = [4] }
+3 = { name = "tan" }
+4 = { name = "asin" }
+5 = { name = "acos", args = [4] }
+6 = { name = "atan" }
+7 = { name = "atan2", args = [8] }
+8 = { name = "ceil" }
+9 = { name = "fabs", args = [4] }
+10 = { name = "floor" }
+11 = { name = "fmod" }
+12 = { name = "sqrt" }
+13 = { name = "pow" }
+14 = { name = "角度转弧度", en = "degrees to radians", args = [4] }
+15 = { name = "弧度转角度", en = "radians to degrees" }
+16 = { name = "整数绝对值", en = "integer abs", args = [4] }
+17 = { name = "小数四舍五入", en = "round float", args = [4] }
+18 = { name = "绕 X 旋转", en = "rotate X" }
+19 = { name = "绕 Y 旋转", en = "rotate Y" }
+20 = { name = "绕 Z 旋转", en = "rotate Z" }
+21 = { name = "分量加", en = "component add" }
+22 = { name = "分量乘", en = "component mul" }
+23 = { name = "矩阵旋转", en = "matrix rotate", args = [0, 16] }
+24 = { name = "矩阵平移", en = "matrix translate" }
+25 = { name = "矩阵缩放", en = "matrix scale" }
+26 = { name = "单位矩阵", en = "identity matrix", args = [4] }
+27 = { name = "矩阵求逆", en = "matrix inverse" }
+28 = { name = "复制矩阵", en = "copy matrix" }
+29 = { name = "矩阵乘", en = "matrix multiply" }
+30 = { name = "矩阵逐分量减", en = "matrix component sub" }
+31 = { name = "向量归一化", en = "normalize vector" }
+32 = { name = "向量加", en = "vector add" }
+33 = { name = "向量减", en = "vector sub" }
+34 = { name = "向量长度", en = "vector length" }
+35 = { name = "向量长度平方", en = "vector length squared" }
+36 = { name = "向量缩放", en = "vector scale" }
+37 = { name = "向量变换", en = "transform vector" }
+38 = { name = "结束运动", en = "end motion", args = [0] }
+39 = { name = "随机整数", en = "random integer" }
+40 = { name = "随机小数", en = "random float" }
+41 = { name = "五点分段插值", en = "5-point piecewise interpolation", args = [20] }
+42 = { name = "三角波", en = "triangle wave", args = [8] }
+43 = { name = "欧拉角矩阵", en = "Euler angle matrix", args = [16] }
+44 = { name = "相对旋转", en = "relative rotation", args = [12] }
+
+[particle]
+0 = { name = "调试输出", en = "debug output" }
+1 = { name = "累计时间", en = "elapsed time", args = [0] }
+2 = { name = "上次累计时间", en = "previous elapsed time", args = [0] }
+3 = { name = "换算帧数", en = "to frame count" }
+4 = { name = "帧率", en = "frame rate" }
+5 = { name = "表面宽高", en = "surface size", args = [8] }
+6 = { name = "sin", args = [4] }
+7 = { name = "cos", args = [4] }
+8 = { name = "tan" }
+9 = { name = "asin" }
+10 = { name = "acos" }
+11 = { name = "atan" }
+12 = { name = "atan2", args = [8] }
+13 = { name = "ceil" }
+14 = { name = "绝对值", en = "abs", args = [4] }
+15 = { name = "floor" }
+16 = { name = "fmod", args = [8] }
+17 = { name = "sqrt" }
+18 = { name = "pow" }
+19 = { name = "角度转弧度", en = "degrees to radians", args = [4] }
+20 = { name = "弧度转角度", en = "radians to degrees" }
+21 = { name = "整数绝对值", en = "integer abs" }
+22 = { name = "四边形绕 X 旋转", en = "quad rotate X" }
+23 = { name = "四边形绕 Y 旋转", en = "quad rotate Y" }
+24 = { name = "四边形绕 Z 旋转", en = "quad rotate Z", args = [8] }
+25 = { name = "四边形平移", en = "quad translate", args = [16] }
+26 = { name = "四边形缩放", en = "quad scale", args = [16] }
+27 = { name = "设置四边形偏移", en = "set quad offset", args = [12] }
+28 = { name = "取四边形偏移", en = "get quad offset", args = [12] }
+29 = { name = "设置四角 UV", en = "set quad UVs" }
+30 = { name = "读四边形", en = "read quad", args = [4] }
+31 = { name = "写四边形", en = "write quad", args = [4] }
+32 = { name = "结束粒子", en = "end particle", args = [0] }
+33 = { name = "随机整数", en = "random integer", args = [0] }
+34 = { name = "随机小数", en = "random float", args = [0] }
+35 = { name = "复制参数", en = "copy params", args = [4] }
+36 = { name = "当前四边形编号", en = "current quad id", args = [0] }
+37 = { name = "两点距离", en = "point distance", args = [24] }
+38 = { name = "投影边界", en = "projection bounds", args = [20] }
+39 = { name = "四边形标记", en = "quad flag", args = [8] }
+40 = { name = "四边形数量减一", en = "decrement quad count", args = [0] }
+41 = { name = "按时间线性插值", en = "linear interpolate by time", args = [20] }
+42 = { name = "四舍五入", en = "round" }
+43 = { name = "三角波", en = "triangle wave" }
+44 = { name = "恢复四边形快照", en = "restore quad snapshot" }
+45 = { name = "保存四边形快照", en = "save quad snapshot" }
+46 = { name = "源对象编号", en = "source object id" }
+47 = { name = "源对象颜色", en = "source object color" }
+48 = { name = "源对象二维坐标", en = "source object 2D pos" }
+49 = { name = "源对象三维坐标", en = "source object 3D pos", args = [12] }
+50 = { name = "渲染模式", en = "render mode", args = [4] }

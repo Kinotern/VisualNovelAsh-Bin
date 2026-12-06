@@ -1,0 +1,27 @@
+[package]
+name = "vnab"
+description = "vnab 轻量级启动器与命令行入口：命令行任务直接执行，双击或 `vnab gui` 按需加载 lib/vnab_gui.dll"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "vnab"
+path = "src/main.rs"
+
+[build-dependencies]
+embed-resource.workspace = true
+
+[dependencies]
+vnab-core.workspace = true
+vnab-cli.workspace = true
+vnab-media.workspace = true
+libloading.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[lints]
+workspace = true

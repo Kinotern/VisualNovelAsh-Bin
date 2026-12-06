@@ -1,0 +1,59 @@
+# 每次推送、拉取请求：格式、clippy、测试、发布构建。样本测试要游戏文件，这里不跑。
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # 检查时不用编插件的 DLL。
+      VNAB_SKIP_PLUGINS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      # 版本、组件照 rust-toolchain.toml。
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
+      - run: cargo build -p vnab-media-dll --release --locked
+      - run: cargo test --workspace --release --locked
+
+  build:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: 收集
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vnab\lib, vnab\plugin | Out-Null
+          Copy-Item target\release\vnab.exe vnab
+          Copy-Item target\release\lib\*.dll vnab\lib
+          Copy-Item target\release\plugin\vnab_*.dll vnab\plugin
+          Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md vnab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vnab-windows-x64
+          path: vnab
+          if-no-files-found: error

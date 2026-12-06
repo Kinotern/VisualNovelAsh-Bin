@@ -1,0 +1,16 @@
+[package]
+name = "vnab-studio"
+description = "vnab 类 Adobe 媒体检视工作区组件：停靠面板、标尺、通道与直方图、调色板、元数据树、状态栏"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+vnab-core.workspace = true
+anyhow.workspace = true
+gpui.workspace = true
+
+[lints]
+workspace = true

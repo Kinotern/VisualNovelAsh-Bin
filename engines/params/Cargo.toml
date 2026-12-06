@@ -1,0 +1,34 @@
+[package]
+name = "vnab-params"
+description = "vnab 引擎插件：アトリエかぐや「params 系」（params.dat / LINK / scr / message.dat / 图片 / 存档）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vnab-core.workspace = true
+vnab-kit.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+encoding_rs.workspace = true
+iced-x86.workspace = true
+image.workspace = true
+memmap2.workspace = true
+png.workspace = true
+rayon.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+vnab-media.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[lints]
+workspace = true

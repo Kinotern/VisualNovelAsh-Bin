@@ -1,0 +1,4 @@
+# 一行放得下就不换行：参数列表、调用链和结构体字面量都优先保持单行。
+max_width = 160
+use_small_heuristics = "Max"
+fn_params_layout = "Compressed"

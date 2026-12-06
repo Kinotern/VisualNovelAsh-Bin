@@ -1,0 +1,33 @@
+[package]
+name = "vnab-core"
+description = "vnab 通用层：任务（进度 / 取消 / 错误汇总）、界面语言、写入保护、字素截断、脚本 IR、浏览模型"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+crc32fast.workspace = true
+encoding_rs.workspace = true
+iced-x86.workspace = true
+inventory.workspace = true
+libloading.workspace = true
+memchr.workspace = true
+memmap2.workspace = true
+rayon.workspace = true
+regex.workspace = true
+rmp-serde.workspace = true
+rustc-hash.workspace = true
+serde_bytes.workspace = true
+serde.workspace = true
+toml.workspace = true
+unicode-segmentation.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "vnab-cli"
+description = "vnab 命令行：按插件分派命令、终端进度与日志、Ctrl+C 取消、交互菜单"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+vnab-core.workspace = true
+anyhow.workspace = true
+console.workspace = true
+ctrlc.workspace = true
+indicatif.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "vnab-plugins"
+description = "构建全部主体运行库（lib/）与引擎插件（plugin/）DLL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[lints]
+workspace = true

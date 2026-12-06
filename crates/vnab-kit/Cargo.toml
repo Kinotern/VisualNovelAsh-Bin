@@ -1,0 +1,20 @@
+[package]
+name = "vnab-kit"
+description = "引擎插件的公共件：命令行骨架和帮助、字节读写。只给引擎用，宿主不依赖它"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+vnab-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+iced-x86.workspace = true
+rayon.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

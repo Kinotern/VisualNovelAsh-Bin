@@ -1,0 +1,19 @@
+[package]
+name = "vnab-media-dll"
+description = "vnab 独立 FFmpeg 媒体解码与探测动态库（lib/vnab_media.dll），供主程序与全部引擎插件共享"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[lib]
+name = "vnab_media"
+crate-type = ["cdylib"]
+
+[build-dependencies]
+cc.workspace = true
+
+[lints]
+workspace = true

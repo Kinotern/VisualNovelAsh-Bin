@@ -1,0 +1,14 @@
+/target
+/.bk
+/gpp_tools
+/docs
+/ai-docs
+*.old
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+/.vscode/
+/.idea/
+*.swp
+*.swo

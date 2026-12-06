@@ -1,0 +1,34 @@
+[package]
+name = "vnab-gui"
+description = "vnab 桌面界面动态库（lib/vnab_gui.dll）：GPUI 资源浏览器与立绘查看器"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "vnab_gui"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vnab-core.workspace = true
+vnab-media.workspace = true
+vnab-model.workspace = true
+vnab-cli.workspace = true
+vnab-studio.workspace = true
+anyhow.workspace = true
+encoding_rs.workspace = true
+gif.workspace = true
+gpui.workspace = true
+image.workspace = true
+serde.workspace = true
+rmp-serde.workspace = true
+toml.workspace = true
+unicode-segmentation.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[lints]
+workspace = true

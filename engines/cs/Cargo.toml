@@ -1,0 +1,31 @@
+[package]
+name = "vnab-cs"
+description = "vnab 的 CatSystem2 引擎插件：INT 封包 / HG 图片 / CST 剧本 / KCS 脚本 / ANM / FES / 数据表 / 存档 / 立绘"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vnab-core.workspace = true
+vnab-kit.workspace = true
+anyhow.workspace = true
+blowfish.workspace = true
+clap.workspace = true
+flate2.workspace = true
+jpeg-decoder.workspace = true
+memmap2.workspace = true
+png.workspace = true
+rayon.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+vnab-media.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,178 @@
+# VisualNovelAsh-Bin（vnab）
+
+面向视觉小说（Visual Novel）的资源浏览器、立绘查看器、无损解包回封与本地化工具套件。
+
+`vnab` 以 **无损解析 → 可编辑文本导出 → 逐字节一致回编 → 可视化浏览与鉴赏** 为核心设计目标，采用轻量化 CLI 主程序 + 按需动态加载的桌面界面与媒体运行库 + C ABI 引擎插件体系，在保持原游戏目录严格只读的前提下，完成跨引擎的资源检视、脚本与文本提取回注、修图回封、静态脱壳与跨引擎移植导出。
+
+---
+
+## 支持引擎
+
+全部引擎均以独立 DLL 插件（`plugin/vnab_<id>.dll`）形式交付，完整格式清单可通过 `vnab support` 生成。
+
+| 引擎 | 插件 | 典型封包 / 图像 / 脚本格式 |
+| --- | --- | --- |
+| **BGI / Ethornell** | `vnab_bgi.dll` | `.arc`（ARC1/ARC2/Hunex）、DSC/BSE/SDC；CBG v1/v2、`CompressedBG_MT`、`BF_Movie`；BW 音频；v1 编译脚本、`._bp`、`.gdb`、`._bsi` |
+| **BISHOP** | `vnab_bishop.dll` | `.bsa` / `.mod`（BSArc v1–v3，含 `.link` 别名）；`.bsg`（`BSS-Graphics` / `BSS-Composition`）；`bsxx.dat`（BSXScript 3.3）、`cg.dat`、`scene.dat`、`save/no*` |
+| **CatSystem2** | `vnab_cs.dll` | `.int`（KIF）；`.hg3` / `.hg2` / `.anm`；`.cst`（CatScene）、`.kcs`、`.fes`、`.qdb`、`.kx2`、`.dat` |
+| **EAGLS** | `vnab_eagls.dll` | `.idx` / `.pak`；`.gr` / `.bmp`；`.dat` 脚本与存档状态块；脚本联动配乐视频 |
+| **KiriKiri 2 / Z** | `vnab_krkr.dll` | `.xp3`（含 Hxv4 等过滤器与哈希名还原）；`.tlg` / `.pimg` / `.pbd` / `.dref` / `.ktx` / `.l2d`；`.ks` / `.tjs` / `.scn` / `.psb` / `.stand` / `.sinfo` |
+| **Atelier Kaguya params** | `vnab_params.dll` | `.arc`（LINK）；`.ap` / `.ap0` / `.ap2` / `.ap3` / `.anm` / `.plt`；`.scr`（Ver5–5.3）、`message.dat`、`params.dat` |
+| **YU-RIS** | `vnab_yuris.dll` | `.ypf`；`.ycg`；`.ybn`（支持源码路径层级还原与 `YS_BIN/#148` 密钥派生）；`.ymv` |
+
+---
+
+## 核心特性
+
+- **Miller 分栏资源浏览器（GPUI）**：仿 macOS Finder 多栏浏览，支持路径地址栏跳转与目录补全、双正则全局搜索（内容正则 + 对象路径正则）、中英双语实时切换与浅色/深色主题。
+- **引擎原生虚拟路径（VFS）**：按各引擎运行时的真实挂载与覆盖顺序合并单作资源，自动追踪 `update` / `update · 同原版` 覆盖链、标注未引用项与 Hxv4 哈希名，并结合静态反汇编挂载 `.exe` 硬编码引用文件。
+- **图片目录缩略图网格**：含图片的分栏可一键在「列表 ↔ 缩略图网格」间切换，后台 LIFO 工作池并发解码全引擎图像格式并配以有界 LRU 纹理缓存，零阻塞浏览。
+- **代码级文本阅读、差异比对与多行编辑**：
+  - 支持三层语法分类着色（`vnab` 工具注释 `#!`/`//!`/`;!`、游戏原生注释 `#`/`//`/`;`、脚本头指令 `#encoding` 等）与内联控制符高亮（`%...;`、`#hex;`、`{\xHH}`、`[tag]`）。
+  - 工具注释行在编辑模式中自动只读保护，且不计入差异块、变更行统计与全局搜索。
+  - 内置 `update` 红绿差异视图（支持按块折叠）、严格 RFC 8259 JSON 格式化与缩进辅助线、类 VS Code 虚拟化多行编辑器（`CodeEditor`，完整支持 Windows 中日文 IME）。
+- **分层图与类 Adobe 检视工作区**：仿 Photoshop 样式的图层面板（眼睛显隐、Alt 独显、逐层像素检视、搜索筛选与所见即所得导出），搭配 Studio 右侧停靠检视面板（RGBA 通道、像素标尺、参考线与全格式元数据检视）。
+- **Live2D Cubism 无损编辑与实时骨架分析**：支持 `moc3`（v1–v4，大小端）与全部 Cubism JSON 导出为可编辑 TOML 并逐字节一致回编；GUI 提供骨骼、弯曲笼、网格线框、命中区叠加、参数滑块、双向信息流与表情/动作驱动。
+- **独立立绘查看器**：按游戏数据自动划分为 **立绘 / CG / 其他** 三个独立页签，支持多维筛选芯片、分层差分合成、动画原速回放与批量导出。
+- **全格式字体检视与音视频转码**：零安装 DirectWrite 内存加载 OpenType / TrueType / TTC / WOFF / WOFF2（含缺字红框与 Unicode 区块覆盖）；内置纯 LGPL FFmpeg 运行库（`lib/vnab_media.dll`）提供流式播放与 WAV / FLAC / MP3 / M4A / OGG / MP4 / MKV 转码导出。
+- **静态 PE 检测与无执行脱壳**：纯静态分析 PE 头、节表熵值、导入导出表与保护特征，支持 **MPRESS、SdWrap（SoftDenchi）、Enigma Virtual Box、Enigma Protector（x86/x64）与 SteamStub 3.1** 的静态脱壳，绝不运行目标程序且绝不覆盖原文件。
+- **无损 `workplace/` 工作流与 `vnab-port` v2**：严格隔离原稿（`txt`）与工作稿（`wk`），提供标准化修图流水线与引擎中立的移植数据包导出。
+
+---
+
+## 架构与分发目录
+
+`vnab` 将命令行入口、桌面图形界面、音视频解码栈与七大引擎插件彻底解耦：日常命令行任务直接运行轻量化 `vnab.exe`（约 6.9 MB），零图形栈开销；双击或执行 `vnab gui` 时按需加载 `lib/vnab_gui.dll`；所有引擎插件统一通过 C ABI 13 与宿主通信。
+
+```mermaid
+flowchart LR
+    EXE["vnab.exe (~6.9 MB)\n轻量化 CLI 与启动器"]
+    GUI["lib/vnab_gui.dll\nGPUI 桌面浏览器与立绘查看器 (GUI ABI 1)"]
+    MEDIA["lib/vnab_media.dll\n纯 LGPL FFmpeg 解码与转码 (Media ABI 3)"]
+    PLUGINS["plugin/vnab_*.dll\n7 个独立引擎插件 (Plugin C ABI 13)"]
+    CACHE["cache/\nhost/ 与 engine/ 本地可移植缓存池"]
+
+    EXE -->|"双击 / vnab gui 按需加载"| GUI
+    EXE -->|"音视频解码 / 转码"| MEDIA
+    GUI -->|"流式媒体与转码"| MEDIA
+    EXE -->|"C ABI 13"| PLUGINS
+    GUI -->|"C ABI 13"| PLUGINS
+    EXE -.->|"Scope::host"| CACHE
+    GUI -.->|"Scope::host"| CACHE
+    PLUGINS -.->|"Scope::engine"| CACHE
+```
+
+发布与运行时目录结构如下（仅需携带 `vnab.exe`、`lib/` 与 `plugin/`）：
+
+```text
+<vnab 目录>/
+├─ vnab.exe                  # 轻量化主程序入口（CLI + 交互菜单 + GUI 启动器）
+├─ lib/
+│  ├─ vnab_gui.dll           # GPUI 桌面浏览器与立绘查看器运行库
+│  └─ vnab_media.dll         # 内置纯 LGPL FFmpeg 音视频解码与转码运行库
+├─ plugin/
+│  ├─ vnab_bgi.dll           # BGI / Ethornell 插件
+│  ├─ vnab_bishop.dll        # BISHOP (BSX) 插件
+│  ├─ vnab_cs.dll            # CatSystem2 插件
+│  ├─ vnab_eagls.dll         # EAGLS 插件
+│  ├─ vnab_krkr.dll          # KiriKiri 2/Z 插件
+│  ├─ vnab_params.dll        # Atelier Kaguya params 插件
+│  └─ vnab_yuris.dll         # YU-RIS 插件
+└─ cache/                    # 本地可移植缓存池（自动按 host/ 与 engine/<id>/ 分域）
+```
+
+> 引擎插件加载器仅识别 `plugin/vnab_*.dll`，因此可以将 `vnab` 放置在游戏目录旁使用而不会误加载游戏自身的 DLL。
+
+---
+
+## 构建与快速开始
+
+### 环境要求
+
+- **Rust**：`1.99.0`（已由 `rust-toolchain.toml` 自动锁定，Edition 2024）
+- **工具链**：Windows MSVC 构建工具与 **Windows SDK**（Release 构建会通过 SDK 内的 `fxc.exe` 预编译 GPUI 着色器，构建脚本会自动搜索本机所有已安装 SDK 路径）
+- **FFmpeg**：已随 `third_party/ffmpeg` 静态编入 `lib/vnab_media.dll`，运行时无需额外安装外部 FFmpeg DLL
+
+### 编译
+
+```powershell
+# 发布构建：生成 vnab.exe、lib/*.dll 与 plugin/vnab_*.dll
+cargo build --release
+
+# 日常开发构建：关闭 LTO、启用增量编译，构建速度更快
+cargo build --profile fast
+```
+
+构建完成后，可执行文件位于 `target\release\vnab.exe`，运行库与引擎插件自动输出至同级 `lib\` 与 `plugin\` 目录。若仅需编译检查或运行核心单元测试而跳过 DLL 构建，可设置环境变量 `$env:VNAB_SKIP_PLUGINS = "1"`。
+
+### 使用方式
+
+**图形界面**
+
+- 直接双击 `vnab.exe` 打开资源浏览器（若程序位于某游戏目录内，将自动从该游戏目录开始）。
+- 从命令行启动指定目录或立绘查看器：
+
+```powershell
+vnab gui "D:\Games\MyVisualNovel"
+vnab gui --viewer "D:\Games\MyVisualNovel"
+```
+
+**命令行**
+
+原游戏目录始终只读，全部导出与回封产物默认写入工作目录 `<游戏目录>\workplace`（可通过 `-w <工作目录>` 重定向）：
+
+```powershell
+# 进入交互式菜单
+vnab
+
+# 查看全部顶层命令或特定引擎命令帮助
+vnab -h
+vnab krkr -h
+
+# 自动识别游戏所属引擎并运行引擎命令
+vnab identify "D:\Games\MyVisualNovel"
+vnab -g "D:\Games\MyVisualNovel" -w "E:\Work\MyVN" info
+vnab -g "D:\Games\MyVisualNovel" -w "E:\Work\MyVN" msg export
+
+# 双正则全局搜索（内容关键词 + 目标路径过滤）
+vnab search -g "D:\Games\MyVisualNovel" "主人公" --target "\.(ks|scn)$"
+
+# 静态 PE 信息检测与脱壳（默认输出 <原名>.crack.exe，绝不覆盖原文件）
+vnab pe "D:\Games\MyVisualNovel\game.exe"
+vnab unpack "D:\Games\MyVisualNovel\game.exe"
+
+# 导出引擎中立的移植数据包（vnab-port v2）
+vnab port -g "D:\Games\MyVisualNovel" -o "E:\Work\port_out"
+
+# 查看已加载的引擎插件或输出格式支持表
+vnab plugins
+vnab support
+```
+
+### 运行测试
+
+```powershell
+# 核心单元测试与架构 / 术语文案守卫测试（先构建媒体 DLL 以覆盖转码往返测试）
+cargo build -p vnab-media-dll --profile fast
+$env:VNAB_SKIP_PLUGINS = "1"
+cargo test --workspace --profile fast
+```
+
+面向真实游戏目录的样本回归测试默认标记为 `#[ignore]`，以环境变量指定只读样本路径（输出自动写入临时目录）后即可按需执行：
+
+```powershell
+$env:VNAB_BGI_SAMPLES    = "D:\Samples\BGI"
+$env:VNAB_BISHOP_SAMPLES = "D:\Samples\BISHOP"
+$env:VNAB_CS_SAMPLES     = "D:\Samples\CatSystem2"
+$env:VNAB_EAGLS_SAMPLES  = "D:\Samples\EAGLS"
+$env:VNAB_KRKR_SAMPLES   = "D:\Samples\KiriKiri"
+$env:VNAB_PARAMS_SAMPLES = "D:\Samples\Kaguya"
+$env:VNAB_YURIS_SAMPLES  = "D:\Samples\Yuris"
+cargo test --release -- --ignored
+```
+
+---
+
+## 许可证
+
+本项目基于 [MIT](LICENSE) 许可证开源。`third_party/` 目录及各上游依赖遵循各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

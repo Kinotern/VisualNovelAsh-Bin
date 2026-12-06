@@ -1,0 +1,66 @@
+# 第三方声明
+
+## vnlens
+
+本项目的脚本 IR 模型（`crates/vnab-core/src/ir/`）参考并改编自
+[vnlens](https://github.com/bfloat16/vnlens)；分层架构、引擎识别流程（PE 证据 → 目录布局 → 冲突报错）、
+任务取消与进度、格式支持表的写法也参照了它。YU-RIS 插件（`engines/yuris`）参考了它对 YPF、YBN、YCG、YSMV 的说明和识别规则（实现另写，
+按 exe 的静态分析核对）。KiriKiri 插件（`engines/krkr`）的 XP3、Cxdec / Hxv4、TLG、PSB、TJS2 参考了它的 krkr 部分（提交 158be36，其中 Hxv4 部分改编自 xp3-brute；实现另写，用样本的 Adler-32 核对）。vnlens 以 MIT 许可证发布（其 `Cargo.toml` 的
+`license = "MIT"`）。
+
+```
+MIT License
+
+Copyright (c) bfloat16
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## GPUI
+
+界面库 [GPUI](https://github.com/zed-industries/zed)（Zed Industries，Apache-2.0）。单行输入框
+`crates/vnab-gui/src/input.rs` 改编自 GPUI 的 `examples/input.rs`（Apache License 2.0，
+<https://www.apache.org/licenses/LICENSE-2.0>）；改动：做成可复用组件、加了变更 / 提交 / 取消事件、
+深色样式、Ctrl 快捷键、去掉会 panic 的路径。
+
+## bcdec_rs
+
+压缩贴图（BC1–BC7）的解码用 [bcdec_rs](https://github.com/ScanMountGoat/image_dds)（MIT）。
+
+Live2D、E-mote 的求值（`crates/vnab-model`、`engines/krkr/src/emote`）按样本游戏里插件的静态分析另写，没有用它们的代码。
+Live2D、Cubism 是 Live2D Inc. 的商标，E-mote 是 M2 的商标；本项目和它们没有关系。
+
+## FFmpeg
+
+影片预览静态链接 `third_party/ffmpeg` 里只含解码器的 FFmpeg 9.0.2 构建（LGPL 2.1，许可证见
+`third_party/ffmpeg/COPYING.LGPLv2.1` 与 `LICENSE.md`，构建脚本见 `build.sh`）。
+
+## enigma-rs
+
+Enigma Protector（x86 / x64）的静态脱壳、配置投影推导、32 位节盐值搜索、IDEA-128 导入表恢复、VM 反虚拟化与加密 EVB 虚拟容器提取（`crates/vnab-core/src/unpack/enigma/`）移植自 [enigma-rs](https://github.com/bfloat16/enigma_rs)（Apache License 2.0，全文见 `third_party/enigma-rs/LICENSE-APACHE`）。改动：合并旧版 4 字节导入标志兼容逻辑（跳过零占位、地址字段重基址、同 API 去重与冲突检查）、新增基于 Windows 系统 `d3d11.dll` / `d3dcompiler_47.dll` 的 HLSL Compute Shader（`cs_5_0`）GPU 盐值搜索并保留多核 CPU 回退；补充 x86/x64 VM 库接口、任务取消、结构化中英日志和完整 EVB 文件输出；不启动输入程序或调用其授权逻辑。
+
+## GPUI（third_party/gpui）
+
+`third_party/gpui` 是 crates.io 上 gpui 0.2.2 的副本（Apache-2.0，许可证见其中的 `LICENSE-APACHE`），
+通过根 `Cargo.toml` 的 `[patch.crates-io]` 使用。改动：`build.rs`——release 构建预编译着色器时，
+原版只在 `GPUI_FXC_PATH`、`PATH` 和 `C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0` 里找 `fxc.exe`；
+这里另外按 `WindowsSdkBinPath` / `WindowsSdkDir` 和注册表 `KitsRoot10` 在所有已装的 Windows SDK 版本里找
+（新版本优先），找不到时报出怎么解决。另外 `src/taffy.rs` 两个浮点字面量写明了 `_f32`（rustc 将要拒绝原写法，语义不变）。删掉了没用到的 examples、tests。
+触摸：`PlatformInput::Touch`（Windows 的 `WM_POINTER*`，手指）、`App::set_input_filter`、`Window::dispatch_event_unfiltered`、`Window::scroll_axes_at`
+（`interactive.rs`、`app.rs`、`window.rs`、`elements/div.rs`、`elements/list.rs`、`platform/windows/events.rs`），手势在 `crates/vnab-gui/src/touch.rs`。

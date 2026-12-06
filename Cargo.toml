@@ -1,0 +1,95 @@
+[workspace]
+resolver = "3"
+members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop"]
+default-members = ["crates/vnab", "crates/vnab-plugins"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.0"
+license = "MIT"
+
+# 依赖版本统一在这里声明，成员用 `dep.workspace = true`。
+[workspace.dependencies]
+vnab-core = { path = "crates/vnab-core" }
+vnab-media = { path = "crates/vnab-media" }
+vnab-model = { path = "crates/vnab-model" }
+vnab-kit = { path = "crates/vnab-kit" }
+vnab-cli = { path = "crates/vnab-cli" }
+vnab-studio = { path = "crates/vnab-studio" }
+
+anyhow = "1"
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc"] }
+bcdec_rs = "0.2.1"
+blake2 = "0.10.6"
+blake3 = "1.8"
+blowfish = "0.9"
+brotli-decompressor = "5.0.3"
+cc = "1"
+chacha20poly1305 = "0.10"
+clap = { version = "4.6", features = ["derive", "unicode"] }
+console = "0.16"
+ctrlc = "3.4"
+cpal = "0.18.2"
+crc32fast = "1.5.5"
+embed-resource = "3"
+encoding_rs = "0.8"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+gif = "0.13"
+gpui = "=0.2.2"
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "encoder", "block_encoder", "instr_info", "code_asm", "intel"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp", "tga", "tiff", "ico", "dds", "qoi", "pnm", "ff", "hdr", "exr", "rayon"] }
+indicatif = "0.18"
+inventory = "0.3"
+jpeg-decoder = { version = "0.3", default-features = false }
+lewton = "0.10.2"
+libloading = "0.8.9"
+memchr = "2"
+memmap2 = "0.9.12"
+png = "0.18"
+rayon = "1.11"
+regex = "1"
+rustfft = "6.4.1"
+rmp-serde = "1.3.1"
+rustc-hash = "2.1.3"
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
+serde_json = "1"
+sha3 = "0.10"
+snap = "1.1"
+ttf-parser = "0.25.1"
+toml = { version = "0.9", features = ["preserve_order"] }
+unicode-segmentation = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Time", "Win32_System_SystemInformation", "Win32_System_Console", "Win32_System_LibraryLoader"] }
+
+[workspace.lints.rust]
+missing_debug_implementations = "allow"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+debug = 1
+
+# 日常开发：cargo build --profile fast
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# GPUI 0.2.2 放在 third_party/gpui，改了 build.rs 找 fxc.exe 的部分（在所有已装的 Windows SDK 里找，
+# 不只认 C 盘的一个版本），加了触摸输入和输入过滤器，见 THIRD_PARTY_NOTICES.md。
+[patch.crates-io]
+gpui = { path = "third_party/gpui" }

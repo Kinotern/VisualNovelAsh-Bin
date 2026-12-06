@@ -1,0 +1,21 @@
+[package]
+name = "vnab-model"
+description = "vnab 通用二维动态模型：网格光栅化、压缩贴图（KTX / BCn）、Live2D（moc3、motion3）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+vnab-core.workspace = true
+anyhow.workspace = true
+bcdec_rs.workspace = true
+flate2.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true
