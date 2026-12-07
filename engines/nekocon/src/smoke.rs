@@ -54,6 +54,77 @@ fn installed_game_samples() {
 }
 
 #[test]
+fn cri_resources_show_real_content() {
+    let Ok(dir) = std::env::var("NEKOCONNE_GAME") else {
+        return;
+    };
+    let game = NekoConneGame::open(&PathBuf::from(dir)).unwrap();
+    let settings = EngineSettings::new();
+    let task = Task::silent();
+    let locate = |name: &str| {
+        let i = game.files.iter().position(|n| n == name).unwrap();
+        game.loc(Place::Resource(Source::Catalog(i)), name)
+    };
+
+    let awb = locate("Sound/Bgm/bgm_advTop.awb");
+    let awb_content = game.load(&awb, &settings, &task).unwrap();
+    assert!(awb_content.info.contains("HCA tracks"));
+    let tracks = game.children(&awb, &settings).unwrap();
+    assert_eq!(tracks.len(), 1);
+    let hca = tracks[0].loc.read().unwrap();
+    let wav = cri::decode_hca(&hca).unwrap();
+    assert!(wav.starts_with(b"RIFF"));
+    assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize + 8, wav.len());
+    let (audio, _) = vnab_media::audio::decode_wav(&wav).unwrap();
+    assert!(audio.seconds() > 50.0);
+
+    let acb = locate("Sound/Bgm/bgm_advTop.acb");
+    assert!(matches!(game.load(&acb, &settings, &task).unwrap().body, Body::Text { .. }));
+
+    let usm = locate("Movie/110101.usm");
+    let content = game.load(&usm, &settings, &task).unwrap();
+    assert!(matches!(content.body, Body::Image(_)), "{:?}", content.body);
+    assert!(content.info.contains("1920×1080"));
+    let children = game.children(&usm, &settings).unwrap();
+    assert_eq!(children.len(), 1);
+    let fragment = game.load(&children[0].loc, &settings, &task).unwrap();
+    assert!(matches!(fragment.body, Body::Video(_)));
+    assert!(fragment.info.contains("not the full movie") || fragment.info.contains("非完整影片"));
+
+    for name in [
+        "Sound/Voice/voice_adv_10107_garden_thankYou.awb",
+        "Sound/Voice/voice_adv_10201_catLanguage_surprise.acb",
+        "Sound/Voice/voice_adv_19905_catLanguage_sadness.awb",
+        "Sound/Voice/voice_adv_25002_catLanguage_surprise.awb",
+    ] {
+        let pointer = locate(name);
+        let content = game.load(&pointer, &settings, &task).unwrap();
+        assert!(content.info.contains("Git LFS"), "{name}");
+        assert!(game.children(&pointer, &settings).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn awb_variants_across_catalog() {
+    let Ok(dir) = std::env::var("NEKOCONNE_GAME") else {
+        return;
+    };
+    let game = NekoConneGame::open(&PathBuf::from(dir)).unwrap();
+    let names: Vec<_> = game.files.iter().enumerate().filter(|(_, n)| n.ends_with(".awb")).collect();
+    let mut checked = 0;
+    for &(index, name) in names.iter().step_by(100).chain(names.iter().filter(|(_, n)| n.starts_with("Sound/Se/"))) {
+        let bytes = game.raw(Source::Catalog(index)).unwrap();
+        if bytes.starts_with(b"version https://git-lfs.github.com/spec/v1") {
+            continue;
+        }
+        let tracks = cri::awb_entries(&bytes).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        assert!(!tracks.is_empty(), "{name}");
+        checked += 1;
+    }
+    assert!(checked > 100);
+}
+
+#[test]
 fn main_unity_bundle_index() {
     let Ok(dir) = std::env::var("NEKOCONNE_GAME") else {
         return;

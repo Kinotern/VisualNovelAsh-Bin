@@ -21,5 +21,8 @@ base64 = "0.22"
 md-5 = "0.11"
 sha2 = "0.11"
 
+[dev-dependencies]
+vnab-media.workspace = true
+
 [lints]
 workspace = true

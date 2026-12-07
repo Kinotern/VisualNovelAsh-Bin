@@ -3,6 +3,7 @@
 extern crate vnab_core;
 
 mod common_strings;
+mod cri;
 pub mod dds;
 pub mod engine;
 pub mod game;

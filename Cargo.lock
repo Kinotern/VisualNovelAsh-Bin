@@ -6918,6 +6918,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "vnab-core",
+ "vnab-media",
 ]
 
 [[package]]

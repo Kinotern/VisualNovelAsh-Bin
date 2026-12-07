@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use vnab_core::Task;
-use vnab_core::browse::{Body, Content, Edit, EngineLoc, EngineSettings, Frame, Item, ItemKind, Loc, Media, Tag, Tool, prop};
+use vnab_core::browse::{Body, Content, Edit, EngineLoc, EngineSettings, Frame, Item, ItemKind, Loc, Media, MovieSource, Tag, Tool, prop};
 use vnab_core::engine::{Engine, Game};
 
-use crate::{dds, nekocore, unity};
+use crate::{cri, dds, nekocore, unity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -20,6 +20,8 @@ enum Source {
 enum Place {
     Folder { bundle: bool, prefix: String },
     Resource(Source),
+    AwbTrack { source: Source, index: usize },
+    UsmFragment(Source),
     Node { source: Source, node: usize },
     Class { source: Source, node: usize, id: i32 },
     Object { source: Source, node: usize, index: usize },
@@ -65,7 +67,7 @@ impl EngineLoc for NekoLoc {
     }
     fn read(&self) -> Result<Vec<u8>> {
         match &self.place {
-            Place::Resource(_) | Place::Node { .. } | Place::Object { .. } => {
+            Place::Resource(_) | Place::AwbTrack { .. } | Place::UsmFragment(_) | Place::Node { .. } | Place::Object { .. } => {
                 let path = self.raw_path.as_ref().context("resource path unavailable")?;
                 let mut data = std::fs::read(path)?;
                 if let Some(name) = &self.xor_name
@@ -84,6 +86,14 @@ impl EngineLoc for NekoLoc {
                 if let Place::Node { node, .. } = self.place {
                     let bundle = unity::Bundle::parse(&data)?;
                     return Ok(bundle.slice(bundle.nodes.get(node).context("node index out of range")?)?.to_vec());
+                }
+                if let Place::AwbTrack { index, .. } = self.place {
+                    let span = *cri::awb_entries(&data)?.get(index).context("AWB track index out of range")?;
+                    return Ok(span.bytes(&data)?.to_vec());
+                }
+                if let Place::UsmFragment(_) = self.place {
+                    let usm = cri::parse_usm(&data)?;
+                    return cri::ivf_fragment(&data, &usm);
                 }
                 Ok(data)
             }
@@ -195,7 +205,11 @@ impl NekoConneGame {
     }
     fn loc(&self, place: Place, label: impl Into<String>) -> Loc {
         let source = match place {
-            Place::Resource(s) | Place::Node { source: s, .. } | Place::Object { source: s, .. } => Some(s),
+            Place::Resource(s)
+            | Place::UsmFragment(s)
+            | Place::AwbTrack { source: s, .. }
+            | Place::Node { source: s, .. }
+            | Place::Object { source: s, .. } => Some(s),
             _ => None,
         };
         let raw_path = source.and_then(|s| self.path(s).ok());
@@ -203,7 +217,9 @@ impl NekoConneGame {
         let xor_name = source.and_then(|s| {
             self.entry(s).ok().and_then(|(name, bundle)| (bundle && s != Source::Main || name.to_ascii_lowercase().ends_with(".dds")).then(|| name.to_owned()))
         });
-        let container = matches!(place, Place::Folder { .. } | Place::Class { .. } | Place::Node { .. }) || matches!(place, Place::Resource(_)) && is_bundle;
+        let container = matches!(place, Place::Folder { .. } | Place::Class { .. } | Place::Node { .. })
+            || matches!(place, Place::Resource(_))
+                && (is_bundle || source.and_then(|s| self.entry(s).ok()).is_some_and(|(n, _)| n.ends_with(".awb") || n.ends_with(".usm")));
         Loc::Engine(Arc::new(NekoLoc { root: self.root.clone(), place, label: label.into(), raw_path, xor_name, container }))
     }
     fn item(&self, place: Place, name: String, kind: ItemKind, count: Option<usize>, media: Media) -> Item {
@@ -222,6 +238,10 @@ impl NekoConneGame {
                     Media::Image
                 } else if rest.to_ascii_lowercase().ends_with(".usm") {
                     Media::Video
+                } else if rest.to_ascii_lowercase().ends_with(".awb") {
+                    Media::Audio
+                } else if rest.to_ascii_lowercase().ends_with(".acb") {
+                    Media::Data
                 } else if rest.to_ascii_lowercase().ends_with(".json") || rest.to_ascii_lowercase().ends_with(".txt") {
                     Media::Text
                 } else {
@@ -230,7 +250,11 @@ impl NekoConneGame {
                 result.push(self.item(
                     Place::Resource(Source::Catalog(i)),
                     rest.to_owned(),
-                    if bundle { ItemKind::Archive } else { ItemKind::File },
+                    if bundle || rest.to_ascii_lowercase().ends_with(".awb") || rest.to_ascii_lowercase().ends_with(".usm") {
+                        ItemKind::Archive
+                    } else {
+                        ItemKind::File
+                    },
                     None,
                     media,
                 ));
@@ -508,15 +532,44 @@ impl Game for NekoConneGame {
                 match &n.place {
                     Place::Folder { bundle, prefix } => Ok(self.folder_items(*bundle, prefix)),
                     Place::Resource(source) => {
-                        let (_, is_bundle) = self.entry(*source)?;
+                        let (name, is_bundle) = self.entry(*source)?;
                         if is_bundle {
                             let parsed = self.parsed(*source)?;
                             let nodes = parsed.data_nodes();
                             if nodes.len() == 1 { self.class_items(*source, nodes[0]) } else { self.node_items(*source) }
+                        } else if name.ends_with(".awb") {
+                            let bytes = self.raw(*source)?;
+                            if bytes.starts_with(b"version https://git-lfs.github.com/spec/v1") {
+                                return Ok(Vec::new());
+                            }
+                            Ok(cri::awb_entries(&bytes)?
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, span)| {
+                                    let mut item = self.item(
+                                        Place::AwbTrack { source: *source, index },
+                                        format!("音轨 {:03}.hca", index + 1),
+                                        ItemKind::File,
+                                        None,
+                                        Media::Audio,
+                                    );
+                                    item.size = (span.end - span.start) as u64;
+                                    item
+                                })
+                                .collect())
+                        } else if name.ends_with(".usm") {
+                            Ok(vec![self.item(
+                                Place::UsmFragment(*source),
+                                tr!("VP9 片段（实验性）.ivf", "VP9 fragment (experimental).ivf").into(),
+                                ItemKind::File,
+                                None,
+                                Media::Video,
+                            )])
                         } else {
                             Ok(Vec::new())
                         }
                     }
+                    Place::AwbTrack { .. } | Place::UsmFragment(_) => Ok(Vec::new()),
                     Place::Node { source, node } => self.class_items(*source, *node),
                     Place::Class { source, node, id } => self.object_items(*source, *node, *id),
                     Place::Object { .. } => Ok(Vec::new()),
@@ -562,6 +615,51 @@ impl Game for NekoConneGame {
                 Body::Info(vec![format!("{} objects", self.object_items(source, node, id)?.len())]),
             )),
             Place::Object { source, node, index } => self.load_object(loc, source, node, index, task),
+            Place::AwbTrack { source, index } => {
+                let data = self.raw(source)?;
+                let entries = cri::awb_entries(&data)?;
+                let span = *entries.get(index).context("AWB track index out of range")?;
+                let bytes = span.bytes(&data)?.to_vec();
+                let mut notes = vec![
+                    prop(tr!("音轨", "Track"), index + 1),
+                    prop(tr!("偏移", "Offset"), format!("0x{:X}", span.start)),
+                    prop(tr!("长度", "Length"), bytes.len()),
+                ];
+                match cri::decode_hca(&bytes).and_then(|wav| vnab_core::media::decode_audio(&wav).map(|(a, _)| a)) {
+                    Ok(audio) => Ok(self.content(loc, bytes, format!("HCA · {:.2} s", audio.seconds()), notes, Body::Audio(Arc::new(audio)))),
+                    Err(e) => {
+                        notes.push(prop(tr!("预览", "Preview"), format!("{e:#}")));
+                        Ok(self.content(
+                            loc,
+                            bytes,
+                            "HCA audio".into(),
+                            notes,
+                            Body::Info(vec![
+                                tr!("此音轨可导出原始 HCA；当前解码器无法播放。", "The raw HCA track can be exported; the current decoder could not play it.")
+                                    .into(),
+                            ]),
+                        ))
+                    }
+                }
+            }
+            Place::UsmFragment(source) => {
+                let path = self.path(source)?;
+                let data = self.raw(source)?;
+                let usm = cri::parse_usm(&data)?;
+                let fragment = cri::ivf_fragment(&data, &usm)?;
+                let notes = vec![prop(
+                    tr!("状态", "Status"),
+                    tr!("实验性片段；后段可能出现花屏或缺帧", "Experimental fragment; later frames may be corrupt or missing"),
+                )];
+                let body = match cri::fragment_mp4(&path, &fragment) {
+                    Ok(mp4) => Body::Video(MovieSource::File(mp4)),
+                    Err(e) => Body::Info(vec![
+                        format!("{e:#}"),
+                        tr!("可导出此 IVF 片段；原始完整 USM 请从父项导出。", "Export this IVF fragment; export the original USM from the parent item.").into(),
+                    ]),
+                };
+                Ok(self.content(loc, fragment, tr!("USM VP9 片段预览，非完整影片", "USM VP9 fragment preview, not the full movie").into(), notes, body))
+            }
             Place::Resource(source) => {
                 let (name, is_bundle) = self.entry(source)?;
                 let path = self.path(source)?;
@@ -597,6 +695,50 @@ impl Game for NekoConneGame {
                     let frame = dds::decode(&bytes)?;
                     let info = format!("DDS BC7 · {}×{}", frame.width, frame.height);
                     return Ok(self.content(loc, bytes, info, notes, Body::Image(vec![frame])));
+                }
+                if bytes.starts_with(b"CRID") {
+                    let usm = cri::parse_usm(&bytes)?;
+                    let dims = usm.dimensions().map_or("?".into(), |(w, h)| format!("{w}×{h}"));
+                    notes.push(prop(tr!("画面", "Video"), format!("VP9 · {dims} · {} packets", usm.video_packets)));
+                    notes.push(prop(tr!("声明帧数", "Declared frames"), usm.declared_frames().map_or("?".into(), |n| n.to_string())));
+                    notes.push(prop(tr!("音频包", "Audio packets"), usm.audio_packets));
+                    notes.push(prop(tr!("字幕/统计包", "Subtitle/stat packets"), usm.subtitles));
+                    notes.push(prop(
+                        tr!("播放状态", "Playback status"),
+                        tr!(
+                            "完整 USM 播放尚未可靠；子项可查看实验性视频片段",
+                            "Full USM playback is not yet reliable; child item shows an experimental video fragment"
+                        ),
+                    ));
+                    let body = match cri::ivf_fragment(&bytes, &usm).and_then(|fragment| cri::first_usm_frame(&fragment)) {
+                        Ok(frame) => Body::Image(vec![frame]),
+                        Err(e) => Body::Info(vec![
+                            format!("{e:#}"),
+                            tr!("原始 USM 可导出，容器包结构已解析。", "The original USM can be exported; its packet structure was parsed.").into(),
+                        ]),
+                    };
+                    return Ok(self.content(loc, bytes, format!("CRI USM · VP9 · {dims}"), notes, body));
+                }
+                if bytes.starts_with(b"AFS2") {
+                    let entries = cri::awb_entries(&bytes)?;
+                    notes.push(prop(tr!("音轨", "Tracks"), entries.len()));
+                    return Ok(self.content(
+                        loc,
+                        bytes,
+                        format!("CRI AFS2 · {} HCA tracks", entries.len()),
+                        notes,
+                        Body::Info(vec![
+                            tr!(
+                                "展开此容器并选择音轨播放；导出父项可保留完整 AWB。",
+                                "Expand this archive and select a track to play; export the parent item to keep the complete AWB."
+                            )
+                            .into(),
+                        ]),
+                    ));
+                }
+                if bytes.starts_with(b"@UTF") {
+                    let lines = cri::acb_lines(&bytes)?;
+                    return Ok(self.content(loc, bytes, "CRI ACB cue sheet".into(), notes, Body::text(lines, None)));
                 }
                 if name.to_ascii_lowercase().ends_with(".json") || name.to_ascii_lowercase().ends_with(".txt") {
                     let text = String::from_utf8_lossy(&bytes).into_owned();
