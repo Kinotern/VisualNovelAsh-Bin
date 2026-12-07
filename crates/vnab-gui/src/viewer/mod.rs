@@ -56,14 +56,31 @@ fn window_title(game: &str) -> String {
 /// 复用主窗口已打开的 `Game` 实例以共享封包索引与恢复的文件名；CLI 传入 `work` 时覆盖默认导出工作目录。
 pub fn open_game(game: Arc<dyn Game>, settings: EngineSettings, name: String, work: Option<PathBuf>, cx: &mut App) {
     let source = Source { game, settings };
-    let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+    let screen = cx.primary_display().map(|d| {
+        let s = d.bounds().size;
+        (f32::from(s.width), f32::from(s.height))
+    });
+    let ((w, h), (min_w, min_h)) = viewer_window_geometry(screen);
+    let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(960.), px(600.))),
+        window_min_size: Some(size(px(min_w), px(min_h))),
         titlebar: Some(TitlebarOptions { title: Some(window_title(&name).into()), ..Default::default() }),
         ..Default::default()
     };
     let _ = cx.open_window(opts, move |window, cx| cx.new(|cx| Viewer::new(source, name, work, window, cx)));
+}
+
+/// Keep the native title bar and its window controls inside the visible display.
+fn viewer_window_geometry(screen: Option<(f32, f32)>) -> ((f32, f32), (f32, f32)) {
+    match screen {
+        Some((sw, sh)) if sw > 0. && sh > 0. => {
+            let width = 1440_f32.min(sw * 0.92);
+            let height = 900_f32.min(sh * 0.88);
+            ((width, height), (760_f32.min(sw * 0.75), 480_f32.min(sh * 0.75)))
+        }
+        _ => ((1440., 900.), (760., 480.)),
+    }
 }
 
 /// 切换页签时暂存的非当前页状态。
@@ -2036,7 +2053,17 @@ impl crate::preview::live2d::Live2dHost for Viewer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Detail, HashMap, compute_item_problem};
+    use super::{Detail, HashMap, compute_item_problem, viewer_window_geometry};
+
+    #[test]
+    fn viewer_window_fits_smaller_displays() {
+        for (sw, sh) in [(1536., 864.), (1366., 768.), (800., 600.), (1920., 1080.)] {
+            let ((w, h), (min_w, min_h)) = viewer_window_geometry(Some((sw, sh)));
+            assert!(w < sw && h < sh);
+            assert!(min_w <= w && min_h <= h);
+            assert!(w <= 1440. && h <= 900.);
+        }
+    }
 
     #[test]
     fn compute_item_problem_is_linear_and_deduplicates_reasons() {

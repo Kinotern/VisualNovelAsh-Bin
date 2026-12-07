@@ -16,9 +16,11 @@
 | **BISHOP** | `vnab_bishop.dll` | `.bsa` / `.mod`（BSArc v1–v3，含 `.link` 别名）；`.bsg`（`BSS-Graphics` / `BSS-Composition`）；`bsxx.dat`（BSXScript 3.3）、`cg.dat`、`scene.dat`、`save/no*` |
 | **CatSystem2** | `vnab_cs.dll` | `.int`（KIF）；`.hg3` / `.hg2` / `.anm`；`.cst`（CatScene）、`.kcs`、`.fes`、`.qdb`、`.kx2`、`.dat` |
 | **EAGLS** | `vnab_eagls.dll` | `.idx` / `.pak`；`.gr` / `.bmp`；`.dat` 脚本与存档状态块；脚本联动配乐视频 |
-| **KiriKiri 2 / Z** | `vnab_krkr.dll` | `.xp3`（含 Hxv4 等过滤器与哈希名还原）；`.tlg` / `.pimg` / `.pbd` / `.dref` / `.ktx` / `.l2d`；`.ks` / `.tjs` / `.scn` / `.psb` / `.stand` / `.sinfo` |
+| **KiriKiri 2 / Z** | `vnab_krkr.dll` | `.xp3`（含 Hxv4 等过滤器与哈希名还原）；`.tlg`（含 TLGmux 分块立绘与 TLGqoi 单图）/ `.pimg` / `.pbd` / `.dref` / `.ktx` / `.l2d`；`.ks` / `.tjs` / `.scn` / `.psb` / `.stand` / `.sinfo` |
 | **Atelier Kaguya params** | `vnab_params.dll` | `.arc`（LINK）；`.ap` / `.ap0` / `.ap2` / `.ap3` / `.anm` / `.plt`；`.scr`（Ver5–5.3）、`message.dat`、`params.dat` |
 | **YU-RIS** | `vnab_yuris.dll` | `.ypf`；`.ycg`；`.ybn`（支持源码路径层级还原与 `YS_BIN/#148` 密钥派生）；`.ymv` |
+| **GX4 / NeXAS** | `vnab_gx4.dll` | `.pac`（含 QuickLZ 与 Update 覆盖）；UnityFS 贴图、FSB5 Vorbis 语音、VideoClip；SPM 图集 |
+| **Amuse Craft / Softpal** | `vnab_softpal.dll` | `PAC ` 封包；GE-PGD 图片与 PGD3 差分；MIX/ANI/文本及索引 DAT 查看编辑和 PAC 回封；OGG、BMP、TGA、MPG、CSV |
 
 ---
 
@@ -42,14 +44,14 @@
 
 ## 架构与分发目录
 
-`vnab` 将命令行入口、桌面图形界面、音视频解码栈与七大引擎插件彻底解耦：日常命令行任务直接运行轻量化 `vnab.exe`（约 6.9 MB），零图形栈开销；双击或执行 `vnab gui` 时按需加载 `lib/vnab_gui.dll`；所有引擎插件统一通过 C ABI 13 与宿主通信。
+`vnab` 将命令行入口、桌面图形界面、音视频解码栈与九个引擎插件彻底解耦：日常命令行任务直接运行轻量化 `vnab.exe`（约 6.9 MB），零图形栈开销；双击或执行 `vnab gui` 时按需加载 `lib/vnab_gui.dll`；所有引擎插件统一通过 C ABI 13 与宿主通信。
 
 ```mermaid
 flowchart LR
     EXE["vnab.exe (~6.9 MB)\n轻量化 CLI 与启动器"]
     GUI["lib/vnab_gui.dll\nGPUI 桌面浏览器与立绘查看器 (GUI ABI 1)"]
     MEDIA["lib/vnab_media.dll\n纯 LGPL FFmpeg 解码与转码 (Media ABI 3)"]
-    PLUGINS["plugin/vnab_*.dll\n7 个独立引擎插件 (Plugin C ABI 13)"]
+    PLUGINS["plugin/vnab_*.dll\n9 个独立引擎插件 (Plugin C ABI 13)"]
     CACHE["cache/\nhost/ 与 engine/ 本地可移植缓存池"]
 
     EXE -->|"双击 / vnab gui 按需加载"| GUI
@@ -75,8 +77,10 @@ flowchart LR
 │  ├─ vnab_bishop.dll        # BISHOP (BSX) 插件
 │  ├─ vnab_cs.dll            # CatSystem2 插件
 │  ├─ vnab_eagls.dll         # EAGLS 插件
+│  ├─ vnab_gx4.dll           # GX4 / NeXAS 插件
 │  ├─ vnab_krkr.dll          # KiriKiri 2/Z 插件
 │  ├─ vnab_params.dll        # Atelier Kaguya params 插件
+│  ├─ vnab_softpal.dll       # Amuse Craft / Softpal 插件
 │  └─ vnab_yuris.dll         # YU-RIS 插件
 └─ cache/                    # 本地可移植缓存池（自动按 host/ 与 engine/<id>/ 分域）
 ```
@@ -110,6 +114,7 @@ cargo build --profile fast
 **图形界面**
 
 - 直接双击 `vnab.exe` 打开资源浏览器（若程序位于某游戏目录内，将自动从该游戏目录开始）。
+- 顶栏点 `EN` / `中` 可立即切换中文与英文；也可在「设置 → 界面语言」选择。选择会保存，下次启动继续使用。命令行沿用此设置，也可用 `VNAB_LANG=zh` 或 `VNAB_LANG=en` 临时覆盖。
 - 从命令行启动指定目录或立绘查看器：
 
 ```powershell
@@ -176,3 +181,4 @@ cargo test --release -- --ignored
 ## 许可证
 
 本项目基于 [MIT](LICENSE) 许可证开源。`third_party/` 目录及各上游依赖遵循各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+

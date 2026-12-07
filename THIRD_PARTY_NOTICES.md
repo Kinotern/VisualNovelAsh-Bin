@@ -32,6 +32,34 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## GARbro / GARbro-Mod
+
+`engines/softpal` 的 PAC 目录结构、GE-PGD 行预测和 PGD3 XOR 差分算法参考用户提供的
+GARbro-Mod 源码 `ArcFormats/Softpal/ArcPAC.cs`、`ImagePGD.cs`，并用 koikake 实盘重新实现与校验。
+原格式实现版权声明为 Copyright (C) 2016 by morkt，以 MIT 许可发布。
+
+```
+Copyright (C) 2016 by morkt
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## GPUI
 
 界面库 [GPUI](https://github.com/zed-industries/zed)（Zed Industries，Apache-2.0）。单行输入框
@@ -64,3 +92,38 @@ Enigma Protector（x86 / x64）的静态脱壳、配置投影推导、32 位节�
 （新版本优先），找不到时报出怎么解决。另外 `src/taffy.rs` 两个浮点字面量写明了 `_f32`（rustc 将要拒绝原写法，语义不变）。删掉了没用到的 examples、tests。
 触摸：`PlatformInput::Touch`（Windows 的 `WM_POINTER*`，手指）、`App::set_input_filter`、`Window::dispatch_event_unfiltered`、`Window::scroll_axes_at`
 （`interactive.rs`、`app.rs`、`window.rs`、`elements/div.rs`、`elements/list.rs`、`platform/windows/events.rs`），手势在 `crates/vnab-gui/src/touch.rs`。
+
+## vgmstream FSB Vorbis codebooks
+
+`engines/gx4/data/*.bin` 中的 FSB5 Vorbis setup packet 根据
+[vgmstream](https://github.com/vgmstream/vgmstream) 的 `vorbis_codebooks_fsb.h`
+选取本作所需的 15 份。原项目的版权与 ISC 式许可全文见
+`engines/gx4/data/LICENSE.vgmstream`。GX4 插件的封装与解码代码另写。
+
+```text
+Copyright (c) 2008-2025 Adam Gashlin, Fastelbja, Ronny Elfert, bnnm,
+                        Christopher Snowhill, NicknineTheEagle, bxaimc,
+                        Thealexbarney, CyberBotX, EdnessP, et al
+
+Portions Copyright (c) 2004-2008, Marko Kreen
+Portions Copyright 2001-2007  jagarl / Kazunori Ueno <jagarl@creator.club.ne.jp>
+Portions Copyright (c) 1998, Justin Frankel/Nullsoft Inc.
+Portions Copyright (C) 2006 Nullsoft, Inc.
+Portions Copyright (c) 2005-2007 Paul Hsieh
+Portions Copyright (C) 2000-2004 Leshade Entis, Entis-soft.
+Portions Public Domain originating with Sun Microsystems
+
+Permission to use, copy, modify, and distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+

@@ -52,6 +52,7 @@ pub mod tjs;
 mod tjs2;
 pub mod tjsdata;
 pub mod tlg;
+pub mod tlgqoi;
 pub mod viewer;
 pub mod xp3;
 

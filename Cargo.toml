@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop"]
+members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/softpal"]
 default-members = ["crates/vnab", "crates/vnab-plugins"]
 
 [workspace.package]

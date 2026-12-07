@@ -1,0 +1,24 @@
+[package]
+name = "vnab-softpal"
+description = "vnab 的 Amuse Craft / Softpal 引擎插件：PAC 封包与 PGD 图像"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vnab-core.workspace = true
+vnab-media.workspace = true
+anyhow.workspace = true
+encoding_rs.workspace = true
+image.workspace = true
+memmap2.workspace = true
+png.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

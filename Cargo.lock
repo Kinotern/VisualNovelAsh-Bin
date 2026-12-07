@@ -6798,6 +6798,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "vnab-gx4"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bcdec_rs",
+ "clap",
+ "encoding_rs",
+ "lewton",
+ "memmap2",
+ "png 0.18.1",
+ "rayon",
+ "serde",
+ "toml 0.9.12+spec-1.1.0",
+ "vnab-core",
+ "vnab-kit",
+ "vnab-media",
+]
+
+[[package]]
 name = "vnab-kit"
 version = "0.1.0"
 dependencies = [
@@ -6899,6 +6918,20 @@ dependencies = [
 [[package]]
 name = "vnab-plugins"
 version = "0.1.0"
+
+[[package]]
+name = "vnab-softpal"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "encoding_rs",
+ "image",
+ "memmap2",
+ "png 0.18.1",
+ "serde_json",
+ "vnab-core",
+ "vnab-media",
+]
 
 [[package]]
 name = "vnab-studio"

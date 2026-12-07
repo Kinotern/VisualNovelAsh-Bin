@@ -364,6 +364,7 @@ pub fn load(g: &Arc<Game>, cache: &Cache, loc: &Loc, read: Option<Codepage>, tas
             }
             let inspect = match f {
                 images::Format::Tlg => tlg::inspect(b),
+                images::Format::TlgMux | images::Format::TlgQoi => crate::tlgqoi::inspect(b),
                 images::Format::Ktx => vnab_model::texture::inspect_ktx(b),
                 _ => vnab_core::media::inspect_media(&name, b),
             };
@@ -840,6 +841,9 @@ fn image_format(f: crate::images::Format, b: &[u8]) -> (String, &'static str) {
         return (f.name().to_owned(), "");
     }
     if f != crate::images::Format::Tlg {
+        if matches!(f, crate::images::Format::TlgMux | crate::images::Format::TlgQoi) {
+            return (format!("{}（QOI）", f.name()), "");
+        }
         return (f.name().to_owned(), "");
     }
     let Ok(h) = crate::tlg::header(b) else { return ("TLG".to_owned(), "") };
