@@ -1,0 +1,1848 @@
+[
+  {
+    "class_id": 213,
+    "node": {
+      "type_name": "Sprite",
+      "name": "Base",
+      "meta": 32768,
+      "children": [
+        {
+          "type_name": "string",
+          "name": "m_Name",
+          "meta": 557057,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 540673,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 524289,
+                  "children": []
+                },
+                {
+                  "type_name": "char",
+                  "name": "data",
+                  "meta": 524289,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "Rectf",
+          "name": "m_Rect",
+          "meta": 0,
+          "children": [
+            {
+              "type_name": "float",
+              "name": "x",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "y",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "width",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "height",
+              "meta": 0,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "Vector2f",
+          "name": "m_Offset",
+          "meta": 2097152,
+          "children": [
+            {
+              "type_name": "float",
+              "name": "x",
+              "meta": 2097152,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "y",
+              "meta": 2097152,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "Vector4f",
+          "name": "m_Border",
+          "meta": 2097152,
+          "children": [
+            {
+              "type_name": "float",
+              "name": "x",
+              "meta": 2097152,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "y",
+              "meta": 2097152,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "z",
+              "meta": 2097152,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "w",
+              "meta": 2097152,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "float",
+          "name": "m_PixelsToUnits",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "Vector2f",
+          "name": "m_Pivot",
+          "meta": 2097152,
+          "children": [
+            {
+              "type_name": "float",
+              "name": "x",
+              "meta": 2097152,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "y",
+              "meta": 2097152,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "unsigned int",
+          "name": "m_Extrude",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_IsPolygon",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "pair",
+          "name": "m_RenderDataKey",
+          "meta": 0,
+          "children": [
+            {
+              "type_name": "GUID",
+              "name": "first",
+              "meta": 0,
+              "children": [
+                {
+                  "type_name": "unsigned int",
+                  "name": "data[0]",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "unsigned int",
+                  "name": "data[1]",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "unsigned int",
+                  "name": "data[2]",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "unsigned int",
+                  "name": "data[3]",
+                  "meta": 0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type_name": "SInt64",
+              "name": "second",
+              "meta": 0,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "vector",
+          "name": "m_AtlasTags",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 49152,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "string",
+                  "name": "data",
+                  "meta": 32768,
+                  "children": [
+                    {
+                      "type_name": "Array",
+                      "name": "Array",
+                      "meta": 16385,
+                      "children": [
+                        {
+                          "type_name": "int",
+                          "name": "size",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "char",
+                          "name": "data",
+                          "meta": 1,
+                          "children": []
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "PPtr<SpriteAtlas>",
+          "name": "m_SpriteAtlas",
+          "meta": 16384,
+          "children": [
+            {
+              "type_name": "int",
+              "name": "m_FileID",
+              "meta": 8388609,
+              "children": []
+            },
+            {
+              "type_name": "SInt64",
+              "name": "m_PathID",
+              "meta": 8388609,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "SpriteRenderData",
+          "name": "m_RD",
+          "meta": 49152,
+          "children": [
+            {
+              "type_name": "PPtr<Texture2D>",
+              "name": "texture",
+              "meta": 0,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "m_FileID",
+                  "meta": 8388609,
+                  "children": []
+                },
+                {
+                  "type_name": "SInt64",
+                  "name": "m_PathID",
+                  "meta": 8388609,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type_name": "PPtr<Texture2D>",
+              "name": "alphaTexture",
+              "meta": 0,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "m_FileID",
+                  "meta": 8388609,
+                  "children": []
+                },
+                {
+                  "type_name": "SInt64",
+                  "name": "m_PathID",
+                  "meta": 8388609,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type_name": "vector",
+              "name": "secondaryTextures",
+              "meta": 32768,
+              "children": [
+                {
+                  "type_name": "Array",
+                  "name": "Array",
+                  "meta": 49152,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "size",
+                      "meta": 0,
+                      "children": []
+                    },
+                    {
+                      "type_name": "SecondarySpriteTexture",
+                      "name": "data",
+                      "meta": 32768,
+                      "children": [
+                        {
+                          "type_name": "PPtr<Texture2D>",
+                          "name": "texture",
+                          "meta": 0,
+                          "children": [
+                            {
+                              "type_name": "int",
+                              "name": "m_FileID",
+                              "meta": 8388609,
+                              "children": []
+                            },
+                            {
+                              "type_name": "SInt64",
+                              "name": "m_PathID",
+                              "meta": 8388609,
+                              "children": []
+                            }
+                          ]
+                        },
+                        {
+                          "type_name": "string",
+                          "name": "name",
+                          "meta": 49152,
+                          "children": [
+                            {
+                              "type_name": "Array",
+                              "name": "Array",
+                              "meta": 16385,
+                              "children": [
+                                {
+                                  "type_name": "int",
+                                  "name": "size",
+                                  "meta": 1,
+                                  "children": []
+                                },
+                                {
+                                  "type_name": "char",
+                                  "name": "data",
+                                  "meta": 1,
+                                  "children": []
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type_name": "vector",
+              "name": "m_SubMeshes",
+              "meta": 32769,
+              "children": [
+                {
+                  "type_name": "Array",
+                  "name": "Array",
+                  "meta": 16385,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "size",
+                      "meta": 1,
+                      "children": []
+                    },
+                    {
+                      "type_name": "SubMesh",
+                      "name": "data",
+                      "meta": 1,
+                      "children": [
+                        {
+                          "type_name": "unsigned int",
+                          "name": "firstByte",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "unsigned int",
+                          "name": "indexCount",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "int",
+                          "name": "topology",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "unsigned int",
+                          "name": "baseVertex",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "unsigned int",
+                          "name": "firstVertex",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "unsigned int",
+                          "name": "vertexCount",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "AABB",
+                          "name": "localAABB",
+                          "meta": 1,
+                          "children": [
+                            {
+                              "type_name": "Vector3f",
+                              "name": "m_Center",
+                              "meta": 2097153,
+                              "children": [
+                                {
+                                  "type_name": "float",
+                                  "name": "x",
+                                  "meta": 2097153,
+                                  "children": []
+                                },
+                                {
+                                  "type_name": "float",
+                                  "name": "y",
+                                  "meta": 2097153,
+                                  "children": []
+                                },
+                                {
+                                  "type_name": "float",
+                                  "name": "z",
+                                  "meta": 2097153,
+                                  "children": []
+                                }
+                              ]
+                            },
+                            {
+                              "type_name": "Vector3f",
+                              "name": "m_Extent",
+                              "meta": 2097153,
+                              "children": [
+                                {
+                                  "type_name": "float",
+                                  "name": "x",
+                                  "meta": 2097153,
+                                  "children": []
+                                },
+                                {
+                                  "type_name": "float",
+                                  "name": "y",
+                                  "meta": 2097153,
+                                  "children": []
+                                },
+                                {
+                                  "type_name": "float",
+                                  "name": "z",
+                                  "meta": 2097153,
+                                  "children": []
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type_name": "vector",
+              "name": "m_IndexBuffer",
+              "meta": 32769,
+              "children": [
+                {
+                  "type_name": "Array",
+                  "name": "Array",
+                  "meta": 16385,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "size",
+                      "meta": 1,
+                      "children": []
+                    },
+                    {
+                      "type_name": "UInt8",
+                      "name": "data",
+                      "meta": 1,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type_name": "VertexData",
+              "name": "m_VertexData",
+              "meta": 32769,
+              "children": [
+                {
+                  "type_name": "unsigned int",
+                  "name": "m_VertexCount",
+                  "meta": 1,
+                  "children": []
+                },
+                {
+                  "type_name": "vector",
+                  "name": "m_Channels",
+                  "meta": 32769,
+                  "children": [
+                    {
+                      "type_name": "Array",
+                      "name": "Array",
+                      "meta": 16385,
+                      "children": [
+                        {
+                          "type_name": "int",
+                          "name": "size",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "ChannelInfo",
+                          "name": "data",
+                          "meta": 1,
+                          "children": [
+                            {
+                              "type_name": "UInt8",
+                              "name": "stream",
+                              "meta": 1,
+                              "children": []
+                            },
+                            {
+                              "type_name": "UInt8",
+                              "name": "offset",
+                              "meta": 1,
+                              "children": []
+                            },
+                            {
+                              "type_name": "UInt8",
+                              "name": "format",
+                              "meta": 1,
+                              "children": []
+                            },
+                            {
+                              "type_name": "UInt8",
+                              "name": "dimension",
+                              "meta": 1,
+                              "children": []
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type_name": "TypelessData",
+                  "name": "m_DataSize",
+                  "meta": 16385,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "size",
+                      "meta": 1,
+                      "children": []
+                    },
+                    {
+                      "type_name": "UInt8",
+                      "name": "data",
+                      "meta": 1,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type_name": "vector",
+              "name": "m_Bindpose",
+              "meta": 49153,
+              "children": [
+                {
+                  "type_name": "Array",
+                  "name": "Array",
+                  "meta": 16385,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "size",
+                      "meta": 1,
+                      "children": []
+                    },
+                    {
+                      "type_name": "Matrix4x4f",
+                      "name": "data",
+                      "meta": 1,
+                      "children": [
+                        {
+                          "type_name": "float",
+                          "name": "e00",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e01",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e02",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e03",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e10",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e11",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e12",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e13",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e20",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e21",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e22",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e23",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e30",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e31",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e32",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "e33",
+                          "meta": 1,
+                          "children": []
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type_name": "Rectf",
+              "name": "textureRect",
+              "meta": 0,
+              "children": [
+                {
+                  "type_name": "float",
+                  "name": "x",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "float",
+                  "name": "y",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "float",
+                  "name": "width",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "float",
+                  "name": "height",
+                  "meta": 0,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type_name": "Vector2f",
+              "name": "textureRectOffset",
+              "meta": 2097152,
+              "children": [
+                {
+                  "type_name": "float",
+                  "name": "x",
+                  "meta": 2097152,
+                  "children": []
+                },
+                {
+                  "type_name": "float",
+                  "name": "y",
+                  "meta": 2097152,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type_name": "Vector2f",
+              "name": "atlasRectOffset",
+              "meta": 2097152,
+              "children": [
+                {
+                  "type_name": "float",
+                  "name": "x",
+                  "meta": 2097152,
+                  "children": []
+                },
+                {
+                  "type_name": "float",
+                  "name": "y",
+                  "meta": 2097152,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type_name": "unsigned int",
+              "name": "settingsRaw",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "Vector4f",
+              "name": "uvTransform",
+              "meta": 2097152,
+              "children": [
+                {
+                  "type_name": "float",
+                  "name": "x",
+                  "meta": 2097152,
+                  "children": []
+                },
+                {
+                  "type_name": "float",
+                  "name": "y",
+                  "meta": 2097152,
+                  "children": []
+                },
+                {
+                  "type_name": "float",
+                  "name": "z",
+                  "meta": 2097152,
+                  "children": []
+                },
+                {
+                  "type_name": "float",
+                  "name": "w",
+                  "meta": 2097152,
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type_name": "float",
+              "name": "downscaleMultiplier",
+              "meta": 0,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "vector",
+          "name": "m_PhysicsShape",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 49152,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "vector",
+                  "name": "data",
+                  "meta": 32768,
+                  "children": [
+                    {
+                      "type_name": "Array",
+                      "name": "Array",
+                      "meta": 16384,
+                      "children": [
+                        {
+                          "type_name": "int",
+                          "name": "size",
+                          "meta": 0,
+                          "children": []
+                        },
+                        {
+                          "type_name": "Vector2f",
+                          "name": "data",
+                          "meta": 2097152,
+                          "children": [
+                            {
+                              "type_name": "float",
+                              "name": "x",
+                              "meta": 2097152,
+                              "children": []
+                            },
+                            {
+                              "type_name": "float",
+                              "name": "y",
+                              "meta": 2097152,
+                              "children": []
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "vector",
+          "name": "m_Bones",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 49152,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "SpriteBone",
+                  "name": "data",
+                  "meta": 32768,
+                  "children": [
+                    {
+                      "type_name": "string",
+                      "name": "name",
+                      "meta": 49152,
+                      "children": [
+                        {
+                          "type_name": "Array",
+                          "name": "Array",
+                          "meta": 16385,
+                          "children": [
+                            {
+                              "type_name": "int",
+                              "name": "size",
+                              "meta": 1,
+                              "children": []
+                            },
+                            {
+                              "type_name": "char",
+                              "name": "data",
+                              "meta": 1,
+                              "children": []
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type_name": "string",
+                      "name": "guid",
+                      "meta": 49152,
+                      "children": [
+                        {
+                          "type_name": "Array",
+                          "name": "Array",
+                          "meta": 16385,
+                          "children": [
+                            {
+                              "type_name": "int",
+                              "name": "size",
+                              "meta": 1,
+                              "children": []
+                            },
+                            {
+                              "type_name": "char",
+                              "name": "data",
+                              "meta": 1,
+                              "children": []
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type_name": "Vector3f",
+                      "name": "position",
+                      "meta": 2097152,
+                      "children": [
+                        {
+                          "type_name": "float",
+                          "name": "x",
+                          "meta": 2097152,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "y",
+                          "meta": 2097152,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "z",
+                          "meta": 2097152,
+                          "children": []
+                        }
+                      ]
+                    },
+                    {
+                      "type_name": "Quaternionf",
+                      "name": "rotation",
+                      "meta": 2097152,
+                      "children": [
+                        {
+                          "type_name": "float",
+                          "name": "x",
+                          "meta": 2097152,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "y",
+                          "meta": 2097152,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "z",
+                          "meta": 2097152,
+                          "children": []
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "w",
+                          "meta": 2097152,
+                          "children": []
+                        }
+                      ]
+                    },
+                    {
+                      "type_name": "float",
+                      "name": "length",
+                      "meta": 0,
+                      "children": []
+                    },
+                    {
+                      "type_name": "int",
+                      "name": "parentId",
+                      "meta": 0,
+                      "children": []
+                    },
+                    {
+                      "type_name": "ColorRGBA",
+                      "name": "color",
+                      "meta": 0,
+                      "children": [
+                        {
+                          "type_name": "unsigned int",
+                          "name": "rgba",
+                          "meta": 1,
+                          "children": []
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "vector",
+          "name": "m_ScriptableObjects",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 16384,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "PPtr<MonoBehaviour>",
+                  "name": "data",
+                  "meta": 0,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "m_FileID",
+                      "meta": 8388609,
+                      "children": []
+                    },
+                    {
+                      "type_name": "SInt64",
+                      "name": "m_PathID",
+                      "meta": 8388609,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "class_id": 28,
+    "node": {
+      "type_name": "Texture2D",
+      "name": "Base",
+      "meta": 32768,
+      "children": [
+        {
+          "type_name": "string",
+          "name": "m_Name",
+          "meta": 557057,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 540673,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 524289,
+                  "children": []
+                },
+                {
+                  "type_name": "char",
+                  "name": "data",
+                  "meta": 524289,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "bool",
+          "name": "m_IsAlphaChannelOptional",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_Width",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_Height",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "unsigned int",
+          "name": "m_CompleteImageSize",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_MipsStripped",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_TextureFormat",
+          "meta": 1,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_MipCount",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_IsReadable",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_IsPreProcessed",
+          "meta": 1,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_IgnoreMipmapLimit",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "string",
+          "name": "m_MipmapLimitGroupName",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 16385,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 1,
+                  "children": []
+                },
+                {
+                  "type_name": "char",
+                  "name": "data",
+                  "meta": 1,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "bool",
+          "name": "m_StreamingMipmaps",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_StreamingMipmapsPriority",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_ImageCount",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_TextureDimension",
+          "meta": 1,
+          "children": []
+        },
+        {
+          "type_name": "GLTextureSettings",
+          "name": "m_TextureSettings",
+          "meta": 0,
+          "children": [
+            {
+              "type_name": "int",
+              "name": "m_FilterMode",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "int",
+              "name": "m_Aniso",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "m_MipBias",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "int",
+              "name": "m_WrapU",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "int",
+              "name": "m_WrapV",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "int",
+              "name": "m_WrapW",
+              "meta": 0,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "int",
+          "name": "m_LightmapFormat",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_ColorSpace",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "vector",
+          "name": "m_PlatformBlob",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 16384,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "UInt8",
+                  "name": "data",
+                  "meta": 0,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "TypelessData",
+          "name": "image data",
+          "meta": 16385,
+          "children": [
+            {
+              "type_name": "int",
+              "name": "size",
+              "meta": 1,
+              "children": []
+            },
+            {
+              "type_name": "UInt8",
+              "name": "data",
+              "meta": 1,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "StreamingInfo",
+          "name": "m_StreamData",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "UInt64",
+              "name": "offset",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "unsigned int",
+              "name": "size",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "string",
+              "name": "path",
+              "meta": 32768,
+              "children": [
+                {
+                  "type_name": "Array",
+                  "name": "Array",
+                  "meta": 16385,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "size",
+                      "meta": 1,
+                      "children": []
+                    },
+                    {
+                      "type_name": "char",
+                      "name": "data",
+                      "meta": 1,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "class_id": 687078895,
+    "node": {
+      "type_name": "SpriteAtlas",
+      "name": "Base",
+      "meta": 32768,
+      "children": [
+        {
+          "type_name": "string",
+          "name": "m_Name",
+          "meta": 557057,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 540673,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 524289,
+                  "children": []
+                },
+                {
+                  "type_name": "char",
+                  "name": "data",
+                  "meta": 524289,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "vector",
+          "name": "m_PackedSprites",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 16384,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "PPtr<Sprite>",
+                  "name": "data",
+                  "meta": 0,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "m_FileID",
+                      "meta": 8388609,
+                      "children": []
+                    },
+                    {
+                      "type_name": "SInt64",
+                      "name": "m_PathID",
+                      "meta": 8388609,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "vector",
+          "name": "m_PackedSpriteNamesToIndex",
+          "meta": 49152,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 49152,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "string",
+                  "name": "data",
+                  "meta": 32768,
+                  "children": [
+                    {
+                      "type_name": "Array",
+                      "name": "Array",
+                      "meta": 16385,
+                      "children": [
+                        {
+                          "type_name": "int",
+                          "name": "size",
+                          "meta": 1,
+                          "children": []
+                        },
+                        {
+                          "type_name": "char",
+                          "name": "data",
+                          "meta": 1,
+                          "children": []
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "map",
+          "name": "m_RenderDataMap",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 32768,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 0,
+                  "children": []
+                },
+                {
+                  "type_name": "pair",
+                  "name": "data",
+                  "meta": 32768,
+                  "children": [
+                    {
+                      "type_name": "pair",
+                      "name": "first",
+                      "meta": 0,
+                      "children": [
+                        {
+                          "type_name": "GUID",
+                          "name": "first",
+                          "meta": 0,
+                          "children": [
+                            {
+                              "type_name": "unsigned int",
+                              "name": "data[0]",
+                              "meta": 0,
+                              "children": []
+                            },
+                            {
+                              "type_name": "unsigned int",
+                              "name": "data[1]",
+                              "meta": 0,
+                              "children": []
+                            },
+                            {
+                              "type_name": "unsigned int",
+                              "name": "data[2]",
+                              "meta": 0,
+                              "children": []
+                            },
+                            {
+                              "type_name": "unsigned int",
+                              "name": "data[3]",
+                              "meta": 0,
+                              "children": []
+                            }
+                          ]
+                        },
+                        {
+                          "type_name": "SInt64",
+                          "name": "second",
+                          "meta": 0,
+                          "children": []
+                        }
+                      ]
+                    },
+                    {
+                      "type_name": "SpriteAtlasData",
+                      "name": "second",
+                      "meta": 32768,
+                      "children": [
+                        {
+                          "type_name": "PPtr<Texture2D>",
+                          "name": "texture",
+                          "meta": 0,
+                          "children": [
+                            {
+                              "type_name": "int",
+                              "name": "m_FileID",
+                              "meta": 8388609,
+                              "children": []
+                            },
+                            {
+                              "type_name": "SInt64",
+                              "name": "m_PathID",
+                              "meta": 8388609,
+                              "children": []
+                            }
+                          ]
+                        },
+                        {
+                          "type_name": "PPtr<Texture2D>",
+                          "name": "alphaTexture",
+                          "meta": 0,
+                          "children": [
+                            {
+                              "type_name": "int",
+                              "name": "m_FileID",
+                              "meta": 8388609,
+                              "children": []
+                            },
+                            {
+                              "type_name": "SInt64",
+                              "name": "m_PathID",
+                              "meta": 8388609,
+                              "children": []
+                            }
+                          ]
+                        },
+                        {
+                          "type_name": "Rectf",
+                          "name": "textureRect",
+                          "meta": 0,
+                          "children": [
+                            {
+                              "type_name": "float",
+                              "name": "x",
+                              "meta": 0,
+                              "children": []
+                            },
+                            {
+                              "type_name": "float",
+                              "name": "y",
+                              "meta": 0,
+                              "children": []
+                            },
+                            {
+                              "type_name": "float",
+                              "name": "width",
+                              "meta": 0,
+                              "children": []
+                            },
+                            {
+                              "type_name": "float",
+                              "name": "height",
+                              "meta": 0,
+                              "children": []
+                            }
+                          ]
+                        },
+                        {
+                          "type_name": "Vector2f",
+                          "name": "textureRectOffset",
+                          "meta": 2097152,
+                          "children": [
+                            {
+                              "type_name": "float",
+                              "name": "x",
+                              "meta": 2097152,
+                              "children": []
+                            },
+                            {
+                              "type_name": "float",
+                              "name": "y",
+                              "meta": 2097152,
+                              "children": []
+                            }
+                          ]
+                        },
+                        {
+                          "type_name": "Vector2f",
+                          "name": "atlasRectOffset",
+                          "meta": 2097152,
+                          "children": [
+                            {
+                              "type_name": "float",
+                              "name": "x",
+                              "meta": 2097152,
+                              "children": []
+                            },
+                            {
+                              "type_name": "float",
+                              "name": "y",
+                              "meta": 2097152,
+                              "children": []
+                            }
+                          ]
+                        },
+                        {
+                          "type_name": "Vector4f",
+                          "name": "uvTransform",
+                          "meta": 2097152,
+                          "children": [
+                            {
+                              "type_name": "float",
+                              "name": "x",
+                              "meta": 2097152,
+                              "children": []
+                            },
+                            {
+                              "type_name": "float",
+                              "name": "y",
+                              "meta": 2097152,
+                              "children": []
+                            },
+                            {
+                              "type_name": "float",
+                              "name": "z",
+                              "meta": 2097152,
+                              "children": []
+                            },
+                            {
+                              "type_name": "float",
+                              "name": "w",
+                              "meta": 2097152,
+                              "children": []
+                            }
+                          ]
+                        },
+                        {
+                          "type_name": "float",
+                          "name": "downscaleMultiplier",
+                          "meta": 0,
+                          "children": []
+                        },
+                        {
+                          "type_name": "unsigned int",
+                          "name": "settingsRaw",
+                          "meta": 0,
+                          "children": []
+                        },
+                        {
+                          "type_name": "vector",
+                          "name": "secondaryTextures",
+                          "meta": 32768,
+                          "children": [
+                            {
+                              "type_name": "Array",
+                              "name": "Array",
+                              "meta": 49152,
+                              "children": [
+                                {
+                                  "type_name": "int",
+                                  "name": "size",
+                                  "meta": 0,
+                                  "children": []
+                                },
+                                {
+                                  "type_name": "SecondarySpriteTexture",
+                                  "name": "data",
+                                  "meta": 32768,
+                                  "children": [
+                                    {
+                                      "type_name": "PPtr<Texture2D>",
+                                      "name": "texture",
+                                      "meta": 0,
+                                      "children": [
+                                        {
+                                          "type_name": "int",
+                                          "name": "m_FileID",
+                                          "meta": 8388609,
+                                          "children": []
+                                        },
+                                        {
+                                          "type_name": "SInt64",
+                                          "name": "m_PathID",
+                                          "meta": 8388609,
+                                          "children": []
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type_name": "string",
+                                      "name": "name",
+                                      "meta": 49152,
+                                      "children": [
+                                        {
+                                          "type_name": "Array",
+                                          "name": "Array",
+                                          "meta": 16385,
+                                          "children": [
+                                            {
+                                              "type_name": "int",
+                                              "name": "size",
+                                              "meta": 1,
+                                              "children": []
+                                            },
+                                            {
+                                              "type_name": "char",
+                                              "name": "data",
+                                              "meta": 1,
+                                              "children": []
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "string",
+          "name": "m_Tag",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 16385,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 1,
+                  "children": []
+                },
+                {
+                  "type_name": "char",
+                  "name": "data",
+                  "meta": 1,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "bool",
+          "name": "m_IsVariant",
+          "meta": 16384,
+          "children": []
+        }
+      ]
+    }
+  }
+]
