@@ -95,9 +95,11 @@ Enigma Protector（x86 / x64）的静态脱壳、配置投影推导、32 位节�
 
 ## vgmstream FSB Vorbis codebooks
 
-`engines/gx4/data/*.bin` 中的 FSB5 Vorbis setup packet 根据
-[vgmstream](https://github.com/vgmstream/vgmstream) 的 `vorbis_codebooks_fsb.h`
-选取本作所需的 15 份。原项目的版权与 ISC 式许可全文见
+`engines/gx4/src/setup_packets.rs` 中的 15 份 FSB5 Vorbis setup packet
+从 [vgmstream](https://github.com/vgmstream/vgmstream) 固定提交
+`3a833c7bde6b2dab5f6051aa0863cb475e54acf7` 的
+`src/coding/libs/vorbis_codebooks_fsb.h` 提取为 Rust 文本源码。
+`scripts/generate-gx4-setup.ps1` 可重建和逐字节核对；原项目的版权与 ISC 式许可全文见
 `engines/gx4/data/LICENSE.vgmstream`。GX4 插件的封装与解码代码另写。
 
 ```text

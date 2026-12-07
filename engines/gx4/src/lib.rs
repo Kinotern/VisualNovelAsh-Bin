@@ -13,6 +13,7 @@ pub mod common_strings;
 pub mod engine;
 pub mod gallery;
 pub mod fsb;
+mod setup_packets;
 pub mod game;
 pub mod lz4;
 pub mod pac;

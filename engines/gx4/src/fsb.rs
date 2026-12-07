@@ -179,24 +179,7 @@ pub fn vorbis_sample(bytes: &[u8]) -> Result<VorbisSample<'_>> {
 }
 
 fn setup_packet(id: u32) -> Option<&'static [u8]> {
-    Some(match id {
-        0x08474b3b => include_bytes!("../data/08474b3b.bin"),
-        0x1751f4d5 => include_bytes!("../data/1751f4d5.bin"),
-        0x203c9fa1 => include_bytes!("../data/203c9fa1.bin"),
-        0x41e240a0 => include_bytes!("../data/41e240a0.bin"),
-        0x5d041107 => include_bytes!("../data/5d041107.bin"),
-        0x61f44196 => include_bytes!("../data/61f44196.bin"),
-        0x6b88bd52 => include_bytes!("../data/6b88bd52.bin"),
-        0x782ee3ee => include_bytes!("../data/782ee3ee.bin"),
-        0x7d121031 => include_bytes!("../data/7d121031.bin"),
-        0x84199294 => include_bytes!("../data/84199294.bin"),
-        0xb720b682 => include_bytes!("../data/b720b682.bin"),
-        0xd6e0bbd4 => include_bytes!("../data/d6e0bbd4.bin"),
-        0xd8220d13 => include_bytes!("../data/d8220d13.bin"),
-        0xdddcadec => include_bytes!("../data/dddcadec.bin"),
-        0xf20a3571 => include_bytes!("../data/f20a3571.bin"),
-        _ => return None,
-    })
+    crate::setup_packets::packet(id)
 }
 
 fn ogg_crc(bytes: &[u8]) -> u32 {
