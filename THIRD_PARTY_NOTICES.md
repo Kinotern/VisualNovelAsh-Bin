@@ -76,8 +76,10 @@ Live2D、Cubism 是 Live2D Inc. 的商标，E-mote 是 M2 的商标；本项目�
 
 ## FFmpeg
 
-影片预览静态链接 `third_party/ffmpeg` 里只含解码器的 FFmpeg 9.0.2 构建（LGPL 2.1，许可证见
-`third_party/ffmpeg/COPYING.LGPLv2.1` 与 `LICENSE.md`，构建脚本见 `build.sh`）。
+音视频预览与转码使用静态链接于 `lib/vnab_media.dll` 的 FFmpeg 9.1（LGPL 2.1 或更新版本）。
+仓库内的 `third_party/ffmpeg/include` 与 `lib` 是按 `build.sh` 从 [FFmpeg 9.1 官方源码](https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz) 构建的 Windows x64 MSVC 静态库；源码 SHA-256 为 `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`。
+构建只启用纯 LGPL 组件，含 CRI HCA、USM、IVF 的解封装及 HCA/VP9 解码；运行时不需外部 `ffmpeg.exe`。
+许可证见 `third_party/ffmpeg/COPYING.LGPLv2.1` 与 `LICENSE.md`，可复现的配置及构建命令见 `build.sh`。
 
 ## enigma-rs
 

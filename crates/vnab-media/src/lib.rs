@@ -21,6 +21,11 @@ impl vnab_core::media::Provider for Decoders {
         audio::decode_any(bytes)
     }
 
+    fn decode_hca(&self, bytes: &[u8], key: u64, subkey: u16) -> anyhow::Result<(vnab_core::browse::Audio, String)> {
+        let (audio, label, _) = dll::decode_audio_ffmpeg_key(bytes, key, subkey)?;
+        Ok((audio, label))
+    }
+
     fn decode_audio_inspect(&self, bytes: &[u8]) -> anyhow::Result<(vnab_core::browse::Audio, String, Option<vnab_core::inspect::InspectReport>)> {
         let (a, fmt, rep) = audio::decode_any_with_inspect(bytes)?;
         Ok((a, fmt, (!rep.is_empty()).then_some(rep)))

@@ -15,7 +15,7 @@ pub type SeekFn = unsafe extern "C" fn(*mut c_void, i64, c_int) -> i64;
 pub type ProgressFn = unsafe extern "C" fn(*mut c_void, f64, f64) -> c_int;
 
 /// 媒体 DLL 接口版本号；导出表变动时递增。
-pub const MEDIA_ABI: u32 = 3;
+pub const MEDIA_ABI: u32 = 4;
 
 unsafe extern "C" {
     fn vm_open(
@@ -26,7 +26,7 @@ unsafe extern "C" {
     fn vm_probe_meta(v: *mut MediaStream, out_json: *mut *mut c_char, out_len: *mut c_int) -> c_int;
     fn vm_free_buf(p: *mut c_void);
     fn vm_decode_audio_mem(
-        data: *const u8, len: c_int, out_rate: *mut c_int, out_channels: *mut c_int, out_pcm: *mut *mut f32, out_frames: *mut c_int,
+        data: *const u8, len: c_int, key: u64, subkey: u32, out_rate: *mut c_int, out_channels: *mut c_int, out_pcm: *mut *mut f32, out_frames: *mut c_int,
         out_meta_json: *mut *mut c_char, out_meta_len: *mut c_int, err: *mut c_char, err_len: c_int,
     ) -> c_int;
     fn vm_audio_error(v: *mut MediaStream) -> *const c_char;
@@ -57,8 +57,20 @@ pub struct MediaApi {
     pub info: unsafe extern "C" fn(*mut MediaStream, *mut c_int, *mut c_int, *mut f64, *mut f64, *mut c_int),
     pub probe_meta: unsafe extern "C" fn(*mut MediaStream, *mut *mut c_char, *mut c_int) -> c_int,
     pub free_buf: unsafe extern "C" fn(*mut c_void),
-    pub decode_audio_mem:
-        unsafe extern "C" fn(*const u8, c_int, *mut c_int, *mut c_int, *mut *mut f32, *mut c_int, *mut *mut c_char, *mut c_int, *mut c_char, c_int) -> c_int,
+    pub decode_audio_mem: unsafe extern "C" fn(
+        *const u8,
+        c_int,
+        u64,
+        u32,
+        *mut c_int,
+        *mut c_int,
+        *mut *mut f32,
+        *mut c_int,
+        *mut *mut c_char,
+        *mut c_int,
+        *mut c_char,
+        c_int,
+    ) -> c_int,
     pub audio_error: unsafe extern "C" fn(*mut MediaStream) -> *const c_char,
     pub bad: unsafe extern "C" fn(*mut MediaStream) -> i64,
     pub next: unsafe extern "C" fn(*mut MediaStream, *mut f64) -> c_int,

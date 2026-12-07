@@ -216,6 +216,13 @@ impl crate::media::Provider for HostMedia {
         Ok((a, fmt))
     }
 
+    fn decode_hca(&self, bytes: &[u8], key: u64, subkey: u16) -> Result<(Audio, String)> {
+        let (remote, peer) = *HOST.get().context("no plugin host")?;
+        let a = remote.call(To { method: method::DECODE_HCA, peer, ..To::default() }, &(key, subkey), &[bytes]).0?;
+        let (audio, format): (AudioOut, String) = a.get()?;
+        Ok((audio.get(&a)?, format))
+    }
+
     fn decode_audio_inspect(&self, bytes: &[u8]) -> Result<(Audio, String, Option<crate::inspect::InspectReport>)> {
         let (remote, peer) = *HOST.get().context("no plugin host")?;
         let a = remote.call(To { method: method::DECODE_AUDIO, peer, ..To::default() }, &(), &[bytes]).0?;

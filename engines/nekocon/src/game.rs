@@ -625,7 +625,9 @@ impl Game for NekoConneGame {
                     prop(tr!("偏移", "Offset"), format!("0x{:X}", span.start)),
                     prop(tr!("长度", "Length"), bytes.len()),
                 ];
-                match cri::decode_hca(&bytes).and_then(|wav| vnab_core::media::decode_audio(&wav).map(|(a, _)| a)) {
+                let subkey = cri::awb_subkey(&data)?;
+                notes.push(prop(tr!("AWB 子密钥", "AWB subkey"), subkey));
+                match cri::decode_hca(&bytes, subkey) {
                     Ok(audio) => Ok(self.content(loc, bytes, format!("HCA · {:.2} s", audio.seconds()), notes, Body::Audio(Arc::new(audio)))),
                     Err(e) => {
                         notes.push(prop(tr!("预览", "Preview"), format!("{e:#}")));
@@ -643,7 +645,6 @@ impl Game for NekoConneGame {
                 }
             }
             Place::UsmFragment(source) => {
-                let path = self.path(source)?;
                 let data = self.raw(source)?;
                 let usm = cri::parse_usm(&data)?;
                 let fragment = cri::ivf_fragment(&data, &usm)?;
@@ -651,13 +652,7 @@ impl Game for NekoConneGame {
                     tr!("状态", "Status"),
                     tr!("实验性片段；后段可能出现花屏或缺帧", "Experimental fragment; later frames may be corrupt or missing"),
                 )];
-                let body = match cri::fragment_mp4(&path, &fragment) {
-                    Ok(mp4) => Body::Video(MovieSource::File(mp4)),
-                    Err(e) => Body::Info(vec![
-                        format!("{e:#}"),
-                        tr!("可导出此 IVF 片段；原始完整 USM 请从父项导出。", "Export this IVF fragment; export the original USM from the parent item.").into(),
-                    ]),
-                };
+                let body = Body::Video(MovieSource::Bytes(Arc::new(fragment.clone())));
                 Ok(self.content(loc, fragment, tr!("USM VP9 片段预览，非完整影片", "USM VP9 fragment preview, not the full movie").into(), notes, body))
             }
             Place::Resource(source) => {

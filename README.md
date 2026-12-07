@@ -53,7 +53,7 @@ NekoConne 用“打开文件夹”选择游戏根目录；左侧显示原名 `�
 flowchart LR
     EXE["vnab.exe (~6.9 MB)\n轻量化 CLI 与启动器"]
     GUI["lib/vnab_gui.dll\nGPUI 桌面浏览器与立绘查看器 (GUI ABI 1)"]
-    MEDIA["lib/vnab_media.dll\n纯 LGPL FFmpeg 解码与转码 (Media ABI 3)"]
+    MEDIA["lib/vnab_media.dll\n纯 LGPL FFmpeg 解码与转码 (Media ABI 4)"]
     PLUGINS["plugin/vnab_*.dll\n9 个独立引擎插件 (Plugin C ABI 13)"]
     CACHE["cache/\nhost/ 与 engine/ 本地可移植缓存池"]
 

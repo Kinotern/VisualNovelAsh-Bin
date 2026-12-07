@@ -335,6 +335,13 @@ fn dispatch(i: &In<'_>, _: &mut Vec<ItemError>) -> Result<Out> {
             let a = s.audio(&Arc::new(audio));
             Out::with(&(a, format, inspect), s.blobs)
         }
+        method::DECODE_HCA => {
+            let (key, subkey): (u64, u16) = i.args()?;
+            let (audio, format) = crate::media::decode_hca(i.blob(0)?, key, subkey)?;
+            let mut s = Sender { blobs: Vec::new(), keep: &|_| 0 };
+            let a = s.audio(&Arc::new(audio));
+            Out::with(&(a, format), s.blobs)
+        }
         method::PROBE_VIDEO => {
             let remote = PEERS.read().unwrap_or_else(PoisonError::into_inner).get(i.peer as usize).copied().context("unknown plugin")?;
             let movie = movie_in(remote, i.args()?, i)?;

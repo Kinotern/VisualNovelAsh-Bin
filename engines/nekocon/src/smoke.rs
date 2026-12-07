@@ -71,12 +71,28 @@ fn cri_resources_show_real_content() {
     assert!(awb_content.info.contains("HCA tracks"));
     let tracks = game.children(&awb, &settings).unwrap();
     assert_eq!(tracks.len(), 1);
+    assert!(matches!(game.load(&tracks[0].loc, &settings, &task).unwrap().body, Body::Audio(_)));
     let hca = tracks[0].loc.read().unwrap();
-    let wav = cri::decode_hca(&hca).unwrap();
-    assert!(wav.starts_with(b"RIFF"));
-    assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize + 8, wav.len());
-    let (audio, _) = vnab_media::audio::decode_wav(&wav).unwrap();
+    vnab_media::link();
+    let awb_bytes = game.raw(Source::Catalog(game.files.iter().position(|n| n == "Sound/Bgm/bgm_advTop.awb").unwrap())).unwrap();
+    let audio = cri::decode_hca(&hca, cri::awb_subkey(&awb_bytes).unwrap()).unwrap();
     assert!(audio.seconds() > 50.0);
+    let samples = &audio.channels[0];
+    let rms = (samples.iter().map(|v| v * v).sum::<f32>() / samples.len() as f32).sqrt();
+    let peak = samples.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+    assert!(rms < 0.3 && peak < 1.0, "HCA still sounds encrypted: rms={rms}, peak={peak}");
+    for name in ["Sound/Voice/voice_adv_10101_achievement.awb", "Sound/Se/me_battle.awb"] {
+        let parent = locate(name);
+        let source = Source::Catalog(game.files.iter().position(|n| n == name).unwrap());
+        let subkey = cri::awb_subkey(&game.raw(source).unwrap()).unwrap();
+        let track = game.children(&parent, &settings).unwrap().remove(0);
+        let bytes = track.loc.read().unwrap();
+        let audio = cri::decode_hca(&bytes, subkey).unwrap();
+        let samples = &audio.channels[0];
+        let rms = (samples.iter().map(|v| v * v).sum::<f32>() / samples.len() as f32).sqrt();
+        let peak = samples.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
+        assert!(rms < 0.3 && peak < 1.0, "{name} still sounds encrypted: rms={rms}, peak={peak}");
+    }
 
     let acb = locate("Sound/Bgm/bgm_advTop.acb");
     assert!(matches!(game.load(&acb, &settings, &task).unwrap().body, Body::Text { .. }));

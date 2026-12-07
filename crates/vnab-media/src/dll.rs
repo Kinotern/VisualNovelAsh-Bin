@@ -12,7 +12,7 @@ use vnab_core::browse::Audio;
 use vnab_core::inspect::{InspectReport, MetaSection};
 use vnab_core::media::VideoProbe;
 
-pub(crate) const MEDIA_ABI: u32 = 3;
+pub(crate) const MEDIA_ABI: u32 = 4;
 
 #[repr(C)]
 pub(crate) struct MediaStream {
@@ -32,8 +32,20 @@ pub(crate) struct MediaApi {
     pub info: unsafe extern "C" fn(*mut MediaStream, *mut c_int, *mut c_int, *mut f64, *mut f64, *mut c_int),
     pub probe_meta: unsafe extern "C" fn(*mut MediaStream, *mut *mut c_char, *mut c_int) -> c_int,
     pub free_buf: unsafe extern "C" fn(*mut c_void),
-    pub decode_audio_mem:
-        unsafe extern "C" fn(*const u8, c_int, *mut c_int, *mut c_int, *mut *mut f32, *mut c_int, *mut *mut c_char, *mut c_int, *mut c_char, c_int) -> c_int,
+    pub decode_audio_mem: unsafe extern "C" fn(
+        *const u8,
+        c_int,
+        u64,
+        u32,
+        *mut c_int,
+        *mut c_int,
+        *mut *mut f32,
+        *mut c_int,
+        *mut *mut c_char,
+        *mut c_int,
+        *mut c_char,
+        c_int,
+    ) -> c_int,
     pub audio_error: unsafe extern "C" fn(*mut MediaStream) -> *const c_char,
     pub bad: unsafe extern "C" fn(*mut MediaStream) -> i64,
     pub next: unsafe extern "C" fn(*mut MediaStream, *mut f64) -> c_int,
@@ -198,6 +210,10 @@ struct AudioMetaJson {
 
 /// 通过 `vnab_media.dll` 的 FFmpeg 解码内存中的音频（压缩 WAV / MP3 / AAC / WMA / AC3 / Opus 等）并生成检视报告。
 pub(crate) fn decode_audio_ffmpeg(bytes: &[u8]) -> Result<(Audio, String, InspectReport)> {
+    decode_audio_ffmpeg_key(bytes, 0, 0)
+}
+
+pub(crate) fn decode_audio_ffmpeg_key(bytes: &[u8], key: u64, subkey: u16) -> Result<(Audio, String, InspectReport)> {
     let a = api()?;
     let len = c_int::try_from(bytes.len()).context(tr!("音频文件过大", "Audio file is too large"))?;
     let (mut rate, mut ch, mut frames) = (0 as c_int, 0 as c_int, 0 as c_int);
@@ -207,7 +223,20 @@ pub(crate) fn decode_audio_ffmpeg(bytes: &[u8]) -> Result<(Audio, String, Inspec
     let mut err = [0 as c_char; 256];
     // SAFETY: input slice and output pointers are valid; returned buffers are freed via `a.free_buf`.
     let r = unsafe {
-        (a.decode_audio_mem)(bytes.as_ptr(), len, &mut rate, &mut ch, &mut pcm, &mut frames, &mut meta_ptr, &mut meta_len, err.as_mut_ptr(), err.len() as c_int)
+        (a.decode_audio_mem)(
+            bytes.as_ptr(),
+            len,
+            key,
+            u32::from(subkey),
+            &mut rate,
+            &mut ch,
+            &mut pcm,
+            &mut frames,
+            &mut meta_ptr,
+            &mut meta_len,
+            err.as_mut_ptr(),
+            err.len() as c_int,
+        )
     };
     let meta = if !meta_ptr.is_null() && meta_len > 0 {
         // SAFETY: `meta_ptr` is non-null and points to `meta_len > 0` bytes allocated by `vnab_media.dll`.

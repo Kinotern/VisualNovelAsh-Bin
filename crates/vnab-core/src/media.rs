@@ -224,6 +224,10 @@ pub struct VideoInfo {
 pub trait Provider: Send + Sync {
     /// 解码音频（WAV/ADPCM、OGG Vorbis、OGG Opus、MP3、AAC、WMA、FLAC 等），返回采样数据与简短格式说明。
     fn decode_audio(&self, bytes: &[u8]) -> Result<(Audio, String)>;
+    /// Decode CRI HCA with the game key and the AWB header's subkey.
+    fn decode_hca(&self, _bytes: &[u8], _key: u64, _subkey: u16) -> Result<(Audio, String)> {
+        anyhow::bail!("{}", tr!("当前媒体后端不支持加密 HCA", "Current media provider does not support encrypted HCA"))
+    }
     /// 解码音频并附带完整结构化元数据报告（RIFF 块、Vorbis/Opus 标签、循环点、Cue 点）。
     fn decode_audio_inspect(&self, bytes: &[u8]) -> Result<(Audio, String, Option<InspectReport>)> {
         let (a, fmt) = self.decode_audio(bytes)?;
@@ -261,6 +265,11 @@ fn provider() -> Result<&'static dyn Provider> {
 /// 解码音频，返回采样数据与格式说明（如 `OGG Vorbis`、`PCM 16 位`）。
 pub fn decode_audio(bytes: &[u8]) -> Result<(Audio, String)> {
     provider()?.decode_audio(bytes)
+}
+
+/// Decode a CRI HCA stream using a game-specific key and per-AWB subkey.
+pub fn decode_hca(bytes: &[u8], key: u64, subkey: u16) -> Result<(Audio, String)> {
+    provider()?.decode_hca(bytes, key, subkey)
 }
 
 /// 解码音频并返回完整结构化元数据报告。

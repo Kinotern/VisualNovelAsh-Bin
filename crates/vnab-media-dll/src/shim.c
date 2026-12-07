@@ -504,7 +504,7 @@ static int64_t mem_seek(void *opaque, int64_t offset, int whence) {
 }
 
 int vm_decode_audio_mem(
-    const uint8_t *data, int len,
+    const uint8_t *data, int len, uint64_t hca_key, uint32_t hca_subkey,
     int *out_rate, int *out_channels, float **out_pcm, int *out_frames,
     char **out_meta_json, int *out_meta_len, char *err, int err_len
 ) {
@@ -535,7 +535,18 @@ int vm_decode_audio_mem(
     size_t pcm_frames = 0, pcm_cap = 0;
     JsonBuf meta = {0};
 
-    if ((code = avformat_open_input(&fmt, NULL, NULL, NULL)) < 0) { fmt = NULL; set_err(err, err_len, "open audio", code); goto fail; }
+    AVDictionary *open_opts = NULL;
+    const AVInputFormat *input_format = NULL;
+    if (hca_key || hca_subkey) {
+        input_format = av_find_input_format("hca");
+        if (!input_format || hca_subkey > UINT16_MAX) { code = AVERROR(EINVAL); set_err(err, err_len, "HCA demuxer/key", code); goto fail; }
+        av_dict_set_int(&open_opts, "hca_lowkey", (int64_t)(hca_key & UINT32_MAX), 0);
+        av_dict_set_int(&open_opts, "hca_highkey", (int64_t)(hca_key >> 32), 0);
+        av_dict_set_int(&open_opts, "hca_subkey", hca_subkey, 0);
+    }
+    code = avformat_open_input(&fmt, NULL, input_format, &open_opts);
+    av_dict_free(&open_opts);
+    if (code < 0) { fmt = NULL; set_err(err, err_len, "open audio", code); goto fail; }
     if ((code = avformat_find_stream_info(fmt, NULL)) < 0) { set_err(err, err_len, "find audio stream", code); goto fail; }
     int ai = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
     if (ai < 0) { code = ai; set_err(err, err_len, "no audio stream", code); goto fail; }

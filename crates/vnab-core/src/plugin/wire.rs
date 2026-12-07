@@ -104,6 +104,7 @@ pub mod method {
     pub const PROBE_VIDEO: u32 = 112;
     pub const INSPECT_MEDIA: u32 = 113;
     pub const VIDEO_FRAME: u32 = 114;
+    pub const DECODE_HCA: u32 = 115;
 }
 
 #[derive(Serialize, Deserialize)]

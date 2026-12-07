@@ -37,8 +37,8 @@ impl Engine for NekoConneEngine {
         Support {
             archive: vec!["UnityFS v8", "name-only XOR resource cache"],
             image: vec!["DDS DX10 BC7", "Texture2D BC1/BC3/BC7/RGBA"],
-            audio: vec!["CRI AWB/HCA (FFmpeg 9)"],
-            video: vec!["CRI USM first frame / experimental VP9 fragment (FFmpeg 9)"],
+            audio: vec!["CRI AWB/HCA (bundled FFmpeg 9.1, encrypted type 56)"],
+            video: vec!["CRI USM first frame / experimental VP9 fragment (bundled FFmpeg 9.1)"],
             script: vec!["TextAsset", "type tree"],
         }
     }
