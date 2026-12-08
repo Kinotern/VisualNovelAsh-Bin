@@ -658,11 +658,14 @@ fn layer(v: &Value, parent: usize, names: &HashMap<String, usize>, out: &mut Vec
     ensure!(KINDS.contains(&kind), "{}", trf!("图层 {label} 的种类 {kind} 不支持", "layer {label} has unsupported type {kind}"));
     let order = numbers(Some(need(v, "transformOrder").with_context(at)?));
     ensure!(order.len() == 4, "{}", trf!("图层 {label} 的变换次序不是 4 项", "layer {label} transform order does not have 4 items"));
-    let frames = list(v, "frameList").with_context(at)?.iter().map(|f| frame(f, names).with_context(at)).collect::<Result<Vec<_>>>()?;
+    let frames = list(v, "frameList").with_context(at)?.iter().map(|f| frame(f, names, kind).with_context(at)).collect::<Result<Vec<_>>>()?;
     let composite = match v.get("stencilCompositeMaskLayerList").filter(|x| !x.is_nil()) {
         Some(x) => x.list().with_context(at)?.iter().map(|s| s.as_str().map(str::to_owned).with_context(at)).collect::<Result<Vec<_>>>()?,
         None => Vec::new(),
     };
+    // Windows 图集版省略不变形图层的 meshDivision；原版对应值为 10。
+    let mesh = if kind == 3 { 0 } else { num(v, "meshTransform").with_context(at)? as i64 };
+    let division = if mesh == 0 && v.get("meshDivision").is_none() { 10.0 } else { num(v, "meshDivision").with_context(at)? };
     let here = out.len();
     out.push(Layer {
         parent,
@@ -673,9 +676,9 @@ fn layer(v: &Value, parent: usize, names: &HashMap<String, usize>, out: &mut Vec
         stencil: optional(v, "stencilType").with_context(at)? as i64,
         order: std::array::from_fn(|i| order.get(i).map_or(i as i64, |n| *n as i64)),
         // 子动作自己不变形。
-        mesh: if kind == 3 { 0 } else { num(v, "meshTransform").with_context(at)? as i64 },
+        mesh,
         sync: optional(v, "meshSyncChildMask").with_context(at)? as i64,
-        division: num(v, "meshDivision").with_context(at)?,
+        division,
         combine: flag("meshCombine").with_context(at)?,
         parameter: index(need(v, "parameterize").with_context(at)?).with_context(at)?,
         composite,
@@ -713,9 +716,14 @@ fn source(s: &str, names: &HashMap<String, usize>) -> Result<Source> {
 
 /// Windows 图集模型把完整来源路径拆成 src（类别或资源组）与 icon（项名）。
 /// `0x80000` 标记子动作；`blank` 和贴图资源组也采用这种写法。
-fn frame_source(c: &Value, names: &HashMap<String, usize>, mask: i64) -> Result<Source> {
-    if mask == 0 && c.get("src").is_none_or(Value::is_nil) {
-        return Ok(Source::None);
+fn frame_source(c: &Value, names: &HashMap<String, usize>, mask: i64, layer_kind: i64) -> Result<Source> {
+    // Windows 转换器会删除布局和形状帧的 src，不论该帧还有没有坐标、角度等变换。
+    if c.get("src").is_none() && mask & 0x80000 == 0 {
+        match layer_kind {
+            1 => return Ok(Source::Shape),
+            2 => return Ok(Source::Layout),
+            _ => {}
+        }
     }
     let src = string(c, "src")?;
     if mask & 0x80000 != 0 {
@@ -768,7 +776,7 @@ fn empty(time: f64) -> Frame {
     }
 }
 
-fn frame(v: &Value, names: &HashMap<String, usize>) -> Result<Frame> {
+fn frame(v: &Value, names: &HashMap<String, usize>, layer_kind: i64) -> Result<Frame> {
     let kind = num(v, "type")? as i64;
     let time = num(v, "time")?;
     let content = v.get("content").filter(|c| !c.is_nil());
@@ -826,7 +834,7 @@ fn frame(v: &Value, names: &HashMap<String, usize>) -> Result<Frame> {
         null: false,
         tween,
         step: if tween && has(0x400_0000) { num(c, "ti")? } else { 0.0 },
-        source: frame_source(c, names, mask)?,
+        source: frame_source(c, names, mask, layer_kind)?,
         blend,
         origin: pair(1, "ox", "oy", 0.0)?,
         color,
@@ -1403,25 +1411,63 @@ pub mod tests {
     }
 
     #[test]
-    fn frame_without_src_is_valid_only_with_empty_mask() {
+    fn windows_layout_and_shape_frames_restore_omitted_sources() {
         let names = HashMap::new();
-        let layout = frame(&key(0.0, 2, &[("mask", Value::int(0))]), &names).unwrap();
-        assert_eq!(layout.source, Source::None);
-        let incomplete = frame(&key(0.0, 2, &[("mask", Value::int(1))]), &names);
-        assert!(format!("{:#}", incomplete.unwrap_err()).contains("src"));
+        for mask in [0, 2, 18] {
+            let mut content = vec![("mask", Value::int(mask))];
+            if mask & 2 != 0 {
+                content.push(("coord", Value::List(vec![Value::int(0), Value::int(100), Value::int(0)])));
+            }
+            if mask & 16 != 0 {
+                content.push(("angle", Value::int(-8)));
+            }
+            let layout = frame(&key(0.0, 2, &content), &names, 2).unwrap();
+            assert_eq!(layout.source, Source::Layout);
+        }
+        let shape = frame(&key(0.0, 2, &[("mask", Value::int(0))]), &names, 1).unwrap();
+        assert_eq!(shape.source, Source::Shape);
+        for kind in [0, 3, 6] {
+            let incomplete = frame(&key(0.0, 2, &[("mask", Value::int(0))]), &names, kind);
+            assert!(format!("{:#}", incomplete.unwrap_err()).contains("src"));
+        }
+        let submotion = frame(&key(0.0, 2, &[("mask", Value::int(0x80000))]), &names, 2);
+        assert!(format!("{:#}", submotion.unwrap_err()).contains("src"));
+    }
+
+    #[test]
+    fn mesh_division_defaults_only_when_mesh_is_disabled() {
+        let mut value = layer_of("layout", 2, vec![key(0.0, 2, &[("mask", Value::int(0))])], Vec::new(), &[]);
+        let Value::Dict(fields) = &mut value else { panic!("layer must be a dictionary") };
+        fields.retain(|(name, _)| name != "meshDivision");
+        let mut layers = Vec::new();
+        layer(&value, 0, &HashMap::new(), &mut layers).unwrap();
+        assert_eq!(layers[0].division, 10.0);
+
+        let Value::Dict(fields) = &mut value else { unreachable!() };
+        let Some((_, mesh)) = fields.iter_mut().find(|(name, _)| name == "meshTransform") else { panic!("meshTransform missing") };
+        *mesh = Value::int(1);
+        assert!(format!("{:#}", layer(&value, 0, &HashMap::new(), &mut Vec::new()).unwrap_err()).contains("meshDivision"));
+
+        let Value::Dict(fields) = &mut value else { unreachable!() };
+        *fields.iter_mut().find(|(name, _)| name == "meshTransform").unwrap().1 = Value::int(0);
+        fields.push(("meshDivision".into(), Value::str("bad")));
+        assert!(format!("{:#}", layer(&value, 0, &HashMap::new(), &mut Vec::new()).unwrap_err()).contains("meshDivision"));
     }
 
     #[test]
     fn submotion_mask_accepts_full_and_split_references() {
         let names = HashMap::new();
-        let full =
-            frame(&key(0.0, 2, &[("mask", Value::int(0x80001)), ("src", Value::str("motion/part/m")), ("ox", Value::int(0)), ("oy", Value::int(0))]), &names)
-                .unwrap();
-        let split = frame(&key(0.0, 2, &[("mask", Value::int(0x80000)), ("src", Value::str("part")), ("icon", Value::str("m"))]), &names).unwrap();
+        let full = frame(
+            &key(0.0, 2, &[("mask", Value::int(0x80001)), ("src", Value::str("motion/part/m")), ("ox", Value::int(0)), ("oy", Value::int(0))]),
+            &names,
+            3,
+        )
+        .unwrap();
+        let split = frame(&key(0.0, 2, &[("mask", Value::int(0x80000)), ("src", Value::str("part")), ("icon", Value::str("m"))]), &names, 3).unwrap();
         assert_eq!(full.source, Source::Motion("part".into(), "m".into()));
         assert_eq!(split.source, full.source);
         assert_eq!(split.unknown_mask(), 0);
-        let no_icon = frame(&key(0.0, 2, &[("mask", Value::int(0x80000)), ("src", Value::str("part"))]), &names);
+        let no_icon = frame(&key(0.0, 2, &[("mask", Value::int(0x80000)), ("src", Value::str("part"))]), &names, 3);
         assert!(format!("{:#}", no_icon.unwrap_err()).contains("icon"));
 
         let mut psb = sample();
@@ -1460,12 +1506,13 @@ pub mod tests {
     #[test]
     fn split_blank_and_atlas_icon_sources_resolve() {
         let names = HashMap::from([("tex/21".to_owned(), 7usize)]);
-        let blank = frame(&key(0.0, 2, &[("mask", Value::int(0)), ("src", Value::str("blank")), ("icon", Value::str("32:32:16:16"))]), &names).unwrap();
+        let blank = frame(&key(0.0, 2, &[("mask", Value::int(0)), ("src", Value::str("blank")), ("icon", Value::str("32:32:16:16"))]), &names, 0).unwrap();
         assert_eq!(blank.source, Source::Blank([32.0, 32.0, 16.0, 16.0]));
-        let icon = frame(&key(0.0, 2, &[("mask", Value::int(0x20000)), ("bm", Value::int(0)), ("src", Value::str("tex")), ("icon", Value::str("21"))]), &names)
-            .unwrap();
+        let icon =
+            frame(&key(0.0, 2, &[("mask", Value::int(0x20000)), ("bm", Value::int(0)), ("src", Value::str("tex")), ("icon", Value::str("21"))]), &names, 0)
+                .unwrap();
         assert_eq!(icon.source, Source::Icon(7));
-        assert!(frame(&key(0.0, 2, &[("mask", Value::int(0)), ("src", Value::str("tex")), ("icon", Value::str("missing"))]), &names).is_err());
+        assert!(frame(&key(0.0, 2, &[("mask", Value::int(0)), ("src", Value::str("tex")), ("icon", Value::str("missing"))]), &names, 0).is_err());
     }
 
     #[test]

@@ -1363,7 +1363,7 @@ pub mod tests {
     use crate::xp3::tests::create;
 
     #[test]
-    fn nekopara_vol1_opens_three_emote_psb_layouts() {
+    fn nekopara_vol1_opens_emote_psb_layouts() {
         let Ok(root) = std::env::var("NEKOPARA_VOL1_GAME") else { return };
         let work = crate::samples::TempDir::new("nekopara-psb");
         let game = Game::open_full(Some(root.into()), Some(work.0.clone()), false, OpenOptions::default(), &Task::silent()).unwrap();
@@ -1373,6 +1373,7 @@ pub mod tests {
             ("emote.xp3", "アズキ/e-mote3.0アズキ私服a.psb"),
             ("emotewin.xp3", "アズキ/dx_e-mote3.0アズキ私服a.psb"),
             ("emotewin_low.xp3", "アズキ/dxlow_e-mote3.0アズキ私服a_test.psb"),
+            ("emotewin.xp3", "バニラ/dx_e-mote3.0バニラ私服a_鈴あり.psb"),
         ] {
             let archive_index = game.archives.iter().position(|a| a.name() == archive_name).unwrap();
             let archive = &game.archives[archive_index];
