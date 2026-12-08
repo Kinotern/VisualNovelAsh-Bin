@@ -112,6 +112,8 @@ pub enum Msg {
     },
     Preview {
         req: u64,
+        /// E-mote 首帧已到、完整动画仍在后台生成。
+        pending: bool,
         result: Result<PreviewData, String>,
     },
     Background {
@@ -509,7 +511,32 @@ fn trim_layered(mut l: Layered) -> anyhow::Result<Layered> {
 /// 渲染单个变体的预览（按需裁边）；分层变体（[`Gallery::layered`]）在开启裁边时仍保留完整图层数据供图层面板使用。
 pub fn preview(gallery: Arc<dyn Gallery>, item: String, variant: String, trim: bool, req: u64, task: Task, tx: Sender<Msg>) {
     std::thread::spawn(move || {
+        // 长 E-mote 时间线先显示一张静图，避免完整帧序列生成期间舞台一直空白。
+        if gallery.info(&item, &variant).is_some_and(|info| info.kind == "E-mote" && info.frames > 1) {
+            let first = (|| -> anyhow::Result<Option<PreviewData>> {
+                task.check()?;
+                let Some(frame) = gallery.thumb(&item, &variant, 1024)? else { return Ok(None) };
+                task.check()?;
+                let frames = if trim { logic::trim_frames(vec![frame])? } else { vec![frame] };
+                let size = frames.first().map_or((0, 0), |f| (f.width, f.height));
+                let images = crate::preview::render_images(&frames, Some(&task))?;
+                Ok(Some(PreviewData {
+                    images,
+                    size,
+                    delays: vec![0],
+                    frames: frames.into_iter().map(Arc::new).collect(),
+                    layered: None,
+                    animation: None,
+                    live2d: None,
+                    video: None,
+                }))
+            })();
+            if let Ok(Some(data)) = first {
+                let _ = tx.send(Msg::Preview { req, pending: true, result: Ok(data) });
+            }
+        }
         let result = (|| -> anyhow::Result<PreviewData> {
+            task.check()?;
             match gallery.media(&item, &variant, &task)? {
                 Some(GalleryMedia::Live2d { live2d, motion }) => {
                     let bundle = crate::preview::live2d::decode_bundle(&live2d, &task).map(Arc::new).map_err(|e| err_text(&e));
@@ -587,7 +614,7 @@ pub fn preview(gallery: Arc<dyn Gallery>, item: String, variant: String, trim: b
             })
         })()
         .map_err(|e| err_text(&e));
-        let _ = tx.send(Msg::Preview { req, result });
+        let _ = tx.send(Msg::Preview { req, pending: false, result });
     });
 }
 

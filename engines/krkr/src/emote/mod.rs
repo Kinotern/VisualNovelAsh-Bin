@@ -139,7 +139,7 @@ pub enum Source {
 }
 
 /// `Frame` 已知的 `content.mask` 标志位掩码（其余位视为未知位并在检视报告中告警）。
-pub const KNOWN_FRAME_MASK: i64 = 0x0602_FFFF;
+pub const KNOWN_FRAME_MASK: i64 = 0x060A_FFFF;
 
 /// 一个关键帧。
 #[derive(Debug, Clone)]
@@ -253,8 +253,25 @@ pub struct Icon {
     /// 资源（像素）。
     pixel: Value,
     compress: String,
+    atlas: Option<Atlas>,
     /// `icon` 字典中除标准字段（`pixel` / `width` / `height` / `originX` / `originY` / `compress`）之外的附加键值。
     pub extra: Vec<(String, Value)>,
+}
+
+/// Windows E-mote 图集中的矩形；`RGBA8` 资源按 BGRA 字节存储。
+#[derive(Debug, Clone, Copy)]
+struct Atlas {
+    width: usize,
+    height: usize,
+    left: usize,
+    top: usize,
+    format: AtlasFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AtlasFormat {
+    Rgba8,
+    Dxt5,
 }
 
 /// 打开的模型。
@@ -281,11 +298,31 @@ impl Model {
             v.dict().with_context(|| trf!("动作文件的 {what} 不是字典", "{what} in the motion file is not a dictionary"))
         }
         for (set, s) in dict(need(&p.root, "source")?, "source")? {
+            let texture = s.get("texture").filter(|v| !v.is_nil());
             for (key, v) in dict(need(s, "icon")?, "icon")? {
                 let name = format!("{set}/{key}");
                 let at = || trf!("图 {name}", "image {name}");
-                // 贴图集（没有自己的像素）不支持。
-                let pixel = need(v, "pixel").with_context(at)?.clone();
+                let atlas = if v.get("pixel").is_none_or(Value::is_nil) {
+                    let tex = texture.with_context(at)?;
+                    let format = match string(tex, "type")?.as_str() {
+                        "RGBA8" => AtlasFormat::Rgba8,
+                        "DXT5" => AtlasFormat::Dxt5,
+                        other => bail!("{}", trf!("图 {name} 的图集格式 {other} 暂不支持", "image {name} has unsupported atlas format {other}")),
+                    };
+                    let coord = |src: &Value, field: &str| -> Result<usize> {
+                        let n = num(src, field)?;
+                        ensure!(
+                            n.is_finite() && (0.0..=MAX_SIDE).contains(&n) && n.fract() == 0.0,
+                            "{}",
+                            trf!("图 {name} 的 {field} 不是有效像素坐标", "image {name} has an invalid {field} pixel coordinate")
+                        );
+                        Ok(n as usize)
+                    };
+                    Some(Atlas { width: coord(tex, "width")?, height: coord(tex, "height")?, left: coord(v, "left")?, top: coord(v, "top")?, format })
+                } else {
+                    None
+                };
+                let pixel = need(if atlas.is_some() { texture.context("texture")? } else { v }, "pixel").with_context(at)?.clone();
                 ensure!(p.resource(&pixel).is_some(), "{}", trf!("图 {name} 的像素不是资源块", "the pixels of image {name} are not a resource"));
                 names.insert(name.clone(), icons.len());
                 const ICON_STD_KEYS: [&str; 6] = ["pixel", "width", "height", "originX", "originY", "compress"];
@@ -295,6 +332,7 @@ impl Model {
                     origin: [num(v, "originX").with_context(at)?, num(v, "originY").with_context(at)?],
                     pixel,
                     compress: if v.get("compress").is_some_and(|c| !c.is_nil()) { string(v, "compress").with_context(at)? } else { String::new() },
+                    atlas,
                     name,
                     extra,
                 });
@@ -391,13 +429,35 @@ impl Icon {
         ensure!(w >= 1.0 && h >= 1.0 && w <= MAX_SIDE && h <= MAX_SIDE, "{}: {w}×{h}", self.name);
         let (width, height) = (w as u32, h as u32);
         let need = width as usize * height as usize * 4;
-        let mut px = match self.compress.as_str() {
-            "RL" => run_length(b, need).with_context(|| self.name.clone())?,
-            "" => b.get(..need).with_context(|| self.name.clone())?.to_vec(),
-            c => bail!("{}: {c}", self.name),
+        let mut px = if let Some(a) = self.atlas {
+            ensure!(
+                a.left + width as usize <= a.width && a.top + height as usize <= a.height,
+                "{}",
+                trf!("图 {0} 超出图集范围", "image {0} runs outside its atlas", self.name)
+            );
+            match a.format {
+                AtlasFormat::Rgba8 => {
+                    ensure!(b.len() >= a.width * a.height * 4, "{}", trf!("图 {} 的图集像素不完整", "image {} has a truncated atlas", self.name));
+                    let mut out = Vec::with_capacity(need);
+                    for y in 0..height as usize {
+                        let start = ((a.top + y) * a.width + a.left) * 4;
+                        out.extend_from_slice(&b[start..start + width as usize * 4]);
+                    }
+                    out
+                }
+                AtlasFormat::Dxt5 => decode_dxt5_icon(b, a, width as usize, height as usize).with_context(|| self.name.clone())?,
+            }
+        } else {
+            match self.compress.as_str() {
+                "RL" => run_length(b, need).with_context(|| self.name.clone())?,
+                "" => b.get(..need).with_context(|| self.name.clone())?.to_vec(),
+                c => bail!("{}: {c}", self.name),
+            }
         };
         // 像素是 BGRA。
-        px.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c.swap(0, 2));
+        if self.atlas.is_none_or(|a| a.format == AtlasFormat::Rgba8) {
+            px.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c.swap(0, 2));
+        }
         Ok(texture::Image { width, height, rgba: px })
     }
 
@@ -420,6 +480,30 @@ impl Icon {
         }
         let mut bgra = img.rgba.clone();
         bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c.swap(0, 2));
+        if let Some(a) = self.atlas {
+            ensure!(
+                a.format == AtlasFormat::Rgba8,
+                "{}",
+                trf!("图 {} 所在的 DXT5 图集暂不支持编辑写回", "image {} is in a DXT5 atlas that cannot be edited", self.name)
+            );
+            let slot = match &self.pixel {
+                Value::Res(n) => p.resources.get_mut(*n as usize),
+                Value::Extra(n) => p.extras.get_mut(*n as usize),
+                _ => None,
+            };
+            let data = slot.with_context(|| trf!("动作文件缺少贴图资源 {}", "motion file missing icon resource {}", self.name))?;
+            ensure!(
+                a.left + width as usize <= a.width && a.top + height as usize <= a.height && data.len() >= a.width * a.height * 4,
+                "{}",
+                trf!("图 {0} 超出图集范围", "image {0} runs outside its atlas", self.name)
+            );
+            for y in 0..height as usize {
+                let start = ((a.top + y) * a.width + a.left) * 4;
+                let from = y * width as usize * 4;
+                data[start..start + width as usize * 4].copy_from_slice(&bgra[from..from + width as usize * 4]);
+            }
+            return Ok(true);
+        }
         let encoded = match self.compress.as_str() {
             "RL" => encode_run_length(&bgra),
             "" => bgra,
@@ -433,6 +517,29 @@ impl Icon {
         *slot.with_context(|| trf!("动作文件缺少贴图资源 {}", "motion file missing icon resource {}", self.name))? = encoded;
         Ok(true)
     }
+}
+
+/// 只解码与图标相交的 BC3/DXT5 4×4 块，避免为每个图标展开整张图集。
+fn decode_dxt5_icon(data: &[u8], atlas: Atlas, width: usize, height: usize) -> Result<Vec<u8>> {
+    let blocks_w = atlas.width.div_ceil(4);
+    let blocks_h = atlas.height.div_ceil(4);
+    ensure!(data.len() >= blocks_w * blocks_h * 16, "{}", tr!("DXT5 图集数据不完整", "truncated DXT5 atlas"));
+    let mut out = vec![0u8; width * height * 4];
+    for by in atlas.top / 4..(atlas.top + height).div_ceil(4) {
+        for bx in atlas.left / 4..(atlas.left + width).div_ceil(4) {
+            let offset = (by * blocks_w + bx) * 16;
+            let mut rgba = [0u8; 64];
+            bcdec_rs::bc3(&data[offset..offset + 16], &mut rgba, 16);
+            for y in (by * 4).max(atlas.top)..((by + 1) * 4).min(atlas.top + height) {
+                for x in (bx * 4).max(atlas.left)..((bx + 1) * 4).min(atlas.left + width) {
+                    let src = ((y % 4) * 4 + x % 4) * 4;
+                    let dst = ((y - atlas.top) * width + x - atlas.left) * 4;
+                    out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// 按 4 字节一组的行程压缩：高位为 1 的重复后面一组（低 7 位 + 3 次），否则照抄（低 7 位 + 1 组）。
@@ -604,6 +711,34 @@ fn source(s: &str, names: &HashMap<String, usize>) -> Result<Source> {
     bail!("{}", trf!("无法识别帧内容 {s}", "unknown frame source {s}"))
 }
 
+/// Windows 图集模型把完整来源路径拆成 src（类别或资源组）与 icon（项名）。
+/// `0x80000` 标记子动作；`blank` 和贴图资源组也采用这种写法。
+fn frame_source(c: &Value, names: &HashMap<String, usize>, mask: i64) -> Result<Source> {
+    if mask == 0 && c.get("src").is_none_or(Value::is_nil) {
+        return Ok(Source::None);
+    }
+    let src = string(c, "src")?;
+    if mask & 0x80000 != 0 {
+        if src.starts_with("motion/") {
+            return source(&src, names);
+        }
+        let name = string(c, "icon")?;
+        ensure!(
+            !src.is_empty() && !src.contains('/') && !name.is_empty(),
+            "{}",
+            tr!("子动作引用的角色或动作名为空、格式不对", "invalid character or motion name in sub-motion reference")
+        );
+        return Ok(Source::Motion(src, name));
+    }
+    if src == "blank" {
+        return source(&format!("blank/{}", string(c, "icon")?), names);
+    }
+    if src.contains('/') || src == "layout" {
+        return source(&src, names);
+    }
+    source(&format!("src/{src}/{}", string(c, "icon")?), names)
+}
+
 /// 空的一帧。
 fn empty(time: f64) -> Frame {
     Frame {
@@ -691,7 +826,7 @@ fn frame(v: &Value, names: &HashMap<String, usize>) -> Result<Frame> {
         null: false,
         tween,
         step: if tween && has(0x400_0000) { num(c, "ti")? } else { 0.0 },
-        source: source(&string(c, "src")?, names)?,
+        source: frame_source(c, names, mask)?,
         blend,
         origin: pair(1, "ox", "oy", 0.0)?,
         color,
@@ -818,6 +953,16 @@ impl Package {
     /// 各帧和每帧多少毫秒。长的少取些帧、缩小一些，免得占太多内存。
     pub fn frames(&self, play: &Play, max: u32, task: &Task) -> Result<(Vec<Image>, u32)> {
         let (step, count) = self.sampling(play);
+        self.frames_at(play, max, step, count, task)
+    }
+
+    /// 交互预览：保持动作总时长，减少长时间线的光栅化帧数。
+    pub fn preview_frames(&self, play: &Play, max: u32, task: &Task) -> Result<(Vec<Image>, u32)> {
+        let (step, count) = self.preview_sampling(play);
+        self.frames_at(play, max, step, count, task)
+    }
+
+    fn frames_at(&self, play: &Play, max: u32, step: usize, count: usize, task: &Task) -> Result<(Vec<Image>, u32)> {
         let list = self.draws(play, step, count, task)?;
         let mut view = View::of(&list, max)?;
         let bytes = view.width * view.scale * view.height * view.scale * 4.0 * count as f64;
@@ -835,11 +980,24 @@ impl Package {
         Ok((out, (1000.0 * step as f64 / TICKS).round() as u32))
     }
 
-    /// 取哪些引擎帧：每一帧都取（引擎一秒 [`TICKS`] 帧，照它自己的帧率放；不另外隔帧取）。返回（隔几帧取一张、取多少张）。
-    /// 帧多、画布大时由 [`BUDGET`] 把画面缩小，不少取帧。
+    /// 导出使用全部引擎帧（60 fps）。
     pub fn sampling(&self, play: &Play) -> (usize, usize) {
         let n = self.model.length(play).min(7200);
         (1, n.max(1))
+    }
+
+    /// 预览按动作长度抽样，短动作保留 60 fps，长动作约 20–30 fps；极长动作限制在约 900 张图。
+    /// 每次模拟仍逐个引擎帧推进，只减少昂贵的求值、光栅化和纹理上传。
+    pub fn preview_sampling(&self, play: &Play) -> (usize, usize) {
+        let n = self.model.length(play).min(7200);
+        let step = if n <= 180 {
+            1
+        } else if n <= 600 {
+            2
+        } else {
+            3.max(n.div_ceil(900))
+        };
+        (step, n.max(1).div_ceil(step))
     }
 }
 
@@ -1245,6 +1403,72 @@ pub mod tests {
     }
 
     #[test]
+    fn frame_without_src_is_valid_only_with_empty_mask() {
+        let names = HashMap::new();
+        let layout = frame(&key(0.0, 2, &[("mask", Value::int(0))]), &names).unwrap();
+        assert_eq!(layout.source, Source::None);
+        let incomplete = frame(&key(0.0, 2, &[("mask", Value::int(1))]), &names);
+        assert!(format!("{:#}", incomplete.unwrap_err()).contains("src"));
+    }
+
+    #[test]
+    fn submotion_mask_accepts_full_and_split_references() {
+        let names = HashMap::new();
+        let full =
+            frame(&key(0.0, 2, &[("mask", Value::int(0x80001)), ("src", Value::str("motion/part/m")), ("ox", Value::int(0)), ("oy", Value::int(0))]), &names)
+                .unwrap();
+        let split = frame(&key(0.0, 2, &[("mask", Value::int(0x80000)), ("src", Value::str("part")), ("icon", Value::str("m"))]), &names).unwrap();
+        assert_eq!(full.source, Source::Motion("part".into(), "m".into()));
+        assert_eq!(split.source, full.source);
+        assert_eq!(split.unknown_mask(), 0);
+        let no_icon = frame(&key(0.0, 2, &[("mask", Value::int(0x80000)), ("src", Value::str("part"))]), &names);
+        assert!(format!("{:#}", no_icon.unwrap_err()).contains("icon"));
+
+        let mut psb = sample();
+        let path = [
+            crate::psb::Step::Key("object".into()),
+            crate::psb::Step::Key("all".into()),
+            crate::psb::Step::Key("motion".into()),
+            crate::psb::Step::Key("top".into()),
+            crate::psb::Step::Key("layer".into()),
+            crate::psb::Step::At(0),
+            crate::psb::Step::Key("frameList".into()),
+            crate::psb::Step::At(0),
+            crate::psb::Step::Key("content".into()),
+        ];
+        {
+            let Some(Value::Dict(content)) = psb.root.pick_mut(&path) else { panic!("sample call frame missing") };
+            for (k, v) in content.iter_mut() {
+                if k == "mask" {
+                    *v = Value::int(0x8_0400);
+                } else if k == "src" {
+                    *v = Value::str("part");
+                }
+            }
+            content.push(("icon".into(), Value::str("m")));
+        }
+        let model = Model::open(&psb).unwrap();
+        assert!(inspect(&model).warnings.iter().all(|warning| !warning.contains("0x80000")));
+        {
+            let Some(Value::Dict(content)) = psb.root.pick_mut(&path) else { panic!("sample call frame missing") };
+            let Some((_, icon)) = content.iter_mut().find(|(k, _)| k == "icon") else { panic!("sample icon missing") };
+            *icon = Value::str("missing");
+        }
+        assert!(format!("{:#}", Model::open(&psb).unwrap_err()).contains("part/missing"));
+    }
+
+    #[test]
+    fn split_blank_and_atlas_icon_sources_resolve() {
+        let names = HashMap::from([("tex/21".to_owned(), 7usize)]);
+        let blank = frame(&key(0.0, 2, &[("mask", Value::int(0)), ("src", Value::str("blank")), ("icon", Value::str("32:32:16:16"))]), &names).unwrap();
+        assert_eq!(blank.source, Source::Blank([32.0, 32.0, 16.0, 16.0]));
+        let icon = frame(&key(0.0, 2, &[("mask", Value::int(0x20000)), ("bm", Value::int(0)), ("src", Value::str("tex")), ("icon", Value::str("21"))]), &names)
+            .unwrap();
+        assert_eq!(icon.source, Source::Icon(7));
+        assert!(frame(&key(0.0, 2, &[("mask", Value::int(0)), ("src", Value::str("tex")), ("icon", Value::str("missing"))]), &names).is_err());
+    }
+
+    #[test]
     fn icon_encode_into_raw_and_rl_round_trips() {
         // RL 行程编码往返：包含超长重复段（>130 像素）与混合字面量段（>128 像素）。
         let mut mixed = Vec::new();
@@ -1288,6 +1512,52 @@ pub mod tests {
             let decoded = Model::open(&rebuilt).unwrap().icons.iter().find(|ic| ic.name == "body/a").unwrap().decode(&rebuilt).unwrap();
             assert_eq!(decoded.rgba, edited);
         }
+    }
+
+    #[test]
+    fn atlas_icons_crop_and_write_only_their_rectangle() {
+        let mut psb = sample();
+        let raw = run_length(&psb.resources[0], 4 * 4 * 4).unwrap();
+        let mut atlas = vec![0x35; 8 * 8 * 4];
+        for y in 0..4 {
+            atlas[((y + 1) * 8 + 2) * 4..((y + 1) * 8 + 6) * 4].copy_from_slice(&raw[y * 16..(y + 1) * 16]);
+        }
+        psb.resources[0] = atlas.clone();
+        if let Some(Value::Dict(source)) = psb.root.pick_mut(&[crate::psb::Step::Key("source".into()), crate::psb::Step::Key("body".into())]) {
+            source.push(("texture".into(), d(&[("width", Value::int(8)), ("height", Value::int(8)), ("type", Value::str("RGBA8")), ("pixel", Value::Res(0))])));
+        }
+        if let Some(Value::Dict(icon)) = psb.root.pick_mut(&[
+            crate::psb::Step::Key("source".into()),
+            crate::psb::Step::Key("body".into()),
+            crate::psb::Step::Key("icon".into()),
+            crate::psb::Step::Key("a".into()),
+        ]) {
+            icon.retain(|(k, _)| k != "pixel" && k != "compress");
+            icon.extend([("left".into(), Value::int(2)), ("top".into(), Value::int(1))]);
+        }
+        let model = Model::open(&psb).unwrap();
+        let icon = &model.icons[0];
+        let orig = icon.decode(&psb).unwrap();
+        assert_eq!(orig.rgba[0..4], [255, 0, 0, 128]);
+        let mut edited = orig.rgba.clone();
+        edited[0..4].copy_from_slice(&[4, 5, 6, 7]);
+        assert!(icon.encode_into(&mut psb, &Image { width: 4, height: 4, rgba: edited.clone() }).unwrap());
+        let first = (1 * 8 + 2) * 4;
+        assert_eq!(&psb.resources[0][..first], &atlas[..first]);
+        assert_eq!(&psb.resources[0][first + 4..], &atlas[first + 4..]);
+        let rebuilt = Psb::parse(&psb.build().unwrap()).unwrap();
+        let decoded = Model::open(&rebuilt).unwrap().icons[0].decode(&rebuilt).unwrap();
+        assert_eq!(decoded.rgba, edited);
+    }
+
+    #[test]
+    fn dxt5_atlas_decodes_unaligned_icon_rectangle() {
+        let block = vnab_model::bcn::bc3(&[[255, 0, 0, 255]; 16]);
+        let data = block.repeat(4);
+        let atlas = Atlas { width: 8, height: 8, left: 3, top: 2, format: AtlasFormat::Dxt5 };
+        let cropped = decode_dxt5_icon(&data, atlas, 3, 4).unwrap();
+        assert_eq!(cropped.len(), 3 * 4 * 4);
+        assert!(cropped.as_chunks::<4>().0.iter().all(|pixel| *pixel == [255, 0, 0, 255]));
     }
 
     #[test]

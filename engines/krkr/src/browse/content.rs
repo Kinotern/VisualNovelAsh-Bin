@@ -1088,7 +1088,7 @@ fn script_content(
     let mut psb_holder = match kind {
         Kind::Psb => Some(match parsed_psb {
             Some(p) => p,
-            None => Psb::parse(&bytes)?,
+            None => g.parse_psb(&bytes)?,
         }),
         _ => None,
     };

@@ -370,7 +370,7 @@ PIMG 是 PSB 里的图层图：根字典有画布 `width`/`height`、图层列�
 | `read_encoding` | 没有记号的文本按什么编码读；空或 `auto` 用引擎自己的读取编码 | `browse/mod.rs:27`、`browse/mod.rs:32-38` |
 | `write_encoding` | 写回编码（只用于本来不是 Unicode 的文本，默认与原来相同） | `browse/mod.rs:29`、`cmd/mod.rs:191-192` |
 | 全局「虚拟路径」开关 | 根目录列出的是「全部封包合并、算上 update」还是真实磁盘 | `browse/mod.rs:98`（`virtual_paths(settings)`，定义在核心 crate） |
-| `psb_key` | 加密 PSB 的 32 位十六进制密钥，`--psb-key` 或设置 | `game.rs:260-261`、`cmd/mod.rs:196-201` |
+| `psb_key` | 加密 PSB 的 32 位密钥；裸数字按十进制，`0x` 前缀按十六进制；NEKOPARA Vol. 1 经 XP3 验证后自动使用 `742877301`，显式设置优先 | `game.rs`、`cmd/mod.rs` |
 | `datapack_iv` | DataPack（`.dat`/存档）的 AES-CBC IV，明文或 `hex:` | `game.rs:262-263`、`cmd/mod.rs:203-217` |
 | `filter` | 强制指定过滤器（游戏里找不到或多种都匹配时） | `game.rs:275`、`cmd/mod.rs:222-229` |
 

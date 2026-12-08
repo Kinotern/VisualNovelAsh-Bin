@@ -684,6 +684,41 @@ impl Viewer {
         bar
     }
 
+    /// 从 PSB 进入的模型：直接按动作名切换，播放/暂停与逐帧继续使用下方动画控制。
+    fn motion_buttons(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let focus = self.focus_file.as_ref()?;
+        let (cat, item) = self.item?;
+        if !self.cats.get(cat)?.items.get(item)?.label.eq_ignore_ascii_case(super::focused_model_label(focus)) {
+            return None;
+        }
+        let mut row = crate::scrollbar::area_x_with("emote-motion-scroll", &self.motion_scroll)
+            .flex_none()
+            .h(px(46.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px(px(10.))
+            .pb(px(crate::scrollbar::GUTTER))
+            .child(div().flex_none().text_size(px(11.5)).text_color(rgb(secondary())).child(tr!("动作", "Motions")));
+        if self.variants.is_empty() {
+            row = row.child(muted(tr!("没有可用动作", "No available motions")));
+        }
+        for (index, (key, label)) in self.variants.iter().enumerate() {
+            let selected = self.variant.as_ref() == Some(key);
+            let key = key.clone();
+            row = row.child(chip(("emote-motion", index), label.clone(), selected).max_w(px(240.)).tooltip(tip(label.clone())).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    // 重复点击同一按钮也从头播放；加载下一动作时先移除旧画面。
+                    this.drop_preview(cx);
+                    this.settings.playing = true;
+                    this.select_variant(key.clone());
+                    cx.notify();
+                },
+            )));
+        }
+        Some(div().flex_none().border_b_1().border_color(rgb(border())).bg(rgb(panel())).child(row).into_any_element())
+    }
+
     /// 空页签提示文案。
     fn empty_page_note(&self) -> (String, String) {
         let title = match self.page {
@@ -1183,6 +1218,21 @@ impl Viewer {
             )
             .when_some(message, |s, m| {
                 s.child(div().absolute().size_full().flex().items_center().justify_center().p(px(20.)).text_size(px(13.)).text_color(rgb(secondary())).child(m))
+            })
+            .when(self.motion_loading, |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .bottom(px(8.))
+                        .left(px(8.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .bg(rgba(0x000000bb))
+                        .text_color(rgb(0xffffff))
+                        .text_size(px(11.5))
+                        .child(tr!("正在准备动画…", "Preparing animation…")),
+                )
             })
             .when(image.is_some(), |s| {
                 s.child(
@@ -1847,7 +1897,7 @@ impl Render for Viewer {
                     let center: AnyElement = if self.video.is_some() { self.video_stage(cx) } else { self.stage(cx).into_any_element() };
                     main_row = main_row.child(center).when(!info_folded, |d| d.child(handle(PanelKind::Info, cx))).child(self.info_panel(window, cx));
                 }
-                div().flex_1().min_h_0().flex().flex_col().child(self.page_tabs(cx)).child(main_row).into_any_element()
+                div().flex_1().min_h_0().flex().flex_col().child(self.page_tabs(cx)).children(self.motion_buttons(cx)).child(main_row).into_any_element()
             }
         };
         let mut root = div()

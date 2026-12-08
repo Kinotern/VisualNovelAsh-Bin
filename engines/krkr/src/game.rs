@@ -13,6 +13,9 @@ use crate::names::{self, Names};
 use crate::xp3::{self, Archive};
 use crate::{ops, text};
 
+/// NEKOPARA Vol. 1 的 E-mote PSB 正文密钥；XP3 过滤方案经 Adler-32 校验后才使用。
+const NEKOPARA_VOL1_PSB_KEY: u32 = 742_877_301;
+
 /// 小写扩展名（不含点）。
 pub fn ext_of(name: &str) -> String {
     let leaf = name.rsplit(['/', '\\']).next().unwrap_or(name);
@@ -257,7 +260,7 @@ pub struct Game {
     same_as_base_cache: std::sync::Mutex<HashMap<(usize, usize), bool>>,
     /// 启动脚本里挂载的自动搜索路径，按先后（读不出来是空的）。
     pub mounts: Vec<crate::autopath::Mount>,
-    /// 用户指定的 PSB 解密密钥（`--psb-key` / 设置 `psb_key`），用于 `MDF` / 加密 PSB。
+    /// PSB 解密密钥；显式设置优先，NEKOPARA Vol. 1 可由已验证的 XP3 方案自动选择。
     pub psb_key: Option<u32>,
     /// 用户指定的 DataPack（`.dat`）AES-CBC IV（`--datapack-iv` / 设置 `datapack_iv`）。
     pub datapack_iv: Vec<u8>,
@@ -701,6 +704,7 @@ impl Game {
                 intra_active_dups.insert(latest);
             }
         }
+        let psb_key = psb_key.or_else(|| archives.iter().any(|a| matches!(a.scheme.as_ref(), Some(Scheme::NekoparaVol1))).then_some(NEKOPARA_VOL1_PSB_KEY));
         Ok(Self {
             root,
             work,
@@ -1357,6 +1361,41 @@ pub fn hxv4_domain(found: &[Found]) -> &str {
 pub mod tests {
     use super::*;
     use crate::xp3::tests::create;
+
+    #[test]
+    fn nekopara_vol1_opens_three_emote_psb_layouts() {
+        let Ok(root) = std::env::var("NEKOPARA_VOL1_GAME") else { return };
+        let work = crate::samples::TempDir::new("nekopara-psb");
+        let game = Game::open_full(Some(root.into()), Some(work.0.clone()), false, OpenOptions::default(), &Task::silent()).unwrap();
+        let cache = crate::compose::Cache::default();
+        assert_eq!(game.psb_key, Some(NEKOPARA_VOL1_PSB_KEY));
+        for (archive_name, prefix) in [
+            ("emote.xp3", "アズキ/e-mote3.0アズキ私服a.psb"),
+            ("emotewin.xp3", "アズキ/dx_e-mote3.0アズキ私服a.psb"),
+            ("emotewin_low.xp3", "アズキ/dxlow_e-mote3.0アズキ私服a_test.psb"),
+        ] {
+            let archive_index = game.archives.iter().position(|a| a.name() == archive_name).unwrap();
+            let archive = &game.archives[archive_index];
+            let index = archive.entries.iter().position(|e| e.name == prefix).unwrap();
+            // 与静态预览使用同一密钥；动作查看器和分层图实际经此缓存读取。
+            let psb = cache.psb(&game, archive_index, index).unwrap();
+            let model = crate::emote::Model::open(&psb).unwrap();
+            let refs: Vec<_> = model
+                .objects
+                .values()
+                .flat_map(|motions| motions.values())
+                .flat_map(|motion| &motion.layers)
+                .flat_map(|layer| &layer.frames)
+                .filter(|frame| frame.mask & 0x80000 != 0)
+                .collect();
+            assert_eq!(refs.len(), 22, "{archive_name}");
+            assert!(refs.iter().all(|frame| matches!(&frame.source, crate::emote::Source::Motion(..))), "{archive_name}");
+            assert!(crate::emote::inspect(&model).warnings.iter().all(|warning| !warning.contains("0x80000")), "{archive_name}");
+            let icon = model.icons.first().unwrap();
+            let image = icon.decode(&psb).unwrap();
+            assert!(image.width > 0 && image.height > 0, "{archive_name}");
+        }
+    }
 
     /// 带 oFFs 的 PNG。
     fn png_at(w: u32, h: u32, rgba: [u8; 4], at: Option<(i32, i32)>) -> Vec<u8> {

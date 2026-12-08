@@ -914,6 +914,11 @@ pub fn locate(this: &mut Browser, at: &crate::search::Where) {
     p.scroll.scroll_to_item(vrow, ScrollStrategy::Center);
 }
 
+/// 已解码为 E-mote 动作模型的 PSB 才显示交互动作入口。
+fn is_emote_content(content: &Content) -> bool {
+    content.inspect.as_deref().is_some_and(|report| report.sections.iter().any(|section| section.id == "emote_header"))
+}
+
 /// 渲染整个右侧预览面板。
 pub fn view(this: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> AnyElement {
     let Some(p) = &this.preview else {
@@ -1006,7 +1011,25 @@ pub fn view(this: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> A
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(vnab_core::text::truncate(&p.content.name, 90)),
         );
-    let actions_row = div().flex().items_center().gap_2().flex_wrap().child(text::mode_tabs(this, cx)).child(div().flex_1()).child(text::search_bar(this, cx));
+    let actions_row = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .flex_wrap()
+        .child(text::mode_tabs(this, cx))
+        .when(p.game.is_some() && is_emote_content(&p.content), |row| {
+            row.child(chip("emote-viewer", tr!("动作查看器", "Motion viewer"), false).on_click(cx.listener(|this, _, _, cx| {
+                let Some(preview) = this.preview.as_ref().filter(|p| is_emote_content(&p.content)) else { return };
+                let Some(game) = preview.game.clone() else { return };
+                let member = preview.content.name.rsplit(['/', '\\']).next().unwrap_or(&preview.content.name).to_owned();
+                let root = game.root();
+                let title = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let settings = this.settings.engine(game.engine().id());
+                crate::viewer::open_game_focused(game, settings, title, None, member, cx);
+            })))
+        })
+        .child(div().flex_1())
+        .child(text::search_bar(this, cx));
     let header = div()
         .id("preview-header")
         .flex()

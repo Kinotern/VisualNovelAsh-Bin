@@ -169,7 +169,7 @@ impl EngineLoc for KrkrLoc {
                     Some(a) => arc.game.picture(a, *index).with_context(|| member.clone())?,
                     None => arc.open()?.read(*index).with_context(|| member.clone())?,
                 };
-                let psb = crate::psb::Psb::parse(&bytes).with_context(|| member.clone())?;
+                let psb = arc.game.parse_psb(&bytes).with_context(|| member.clone())?;
                 psb.resources
                     .get(*res_index)
                     .cloned()
@@ -249,7 +249,7 @@ pub fn package_items(arc: &ArcRef, index: usize, member: &str, shown: &str, dir:
 pub fn dpak_items(arc: &ArcRef, index: usize, member: &str, shown: &str, cache: &crate::compose::Cache) -> Result<Vec<Item>> {
     let psb = match arc.game.index_of(&arc.path) {
         Some(a) => cache.psb(&arc.game, a, index).with_context(|| member.to_owned())?,
-        None => Arc::new(crate::psb::Psb::parse(&arc.open()?.read(index).with_context(|| member.to_owned())?)?),
+        None => Arc::new(arc.game.parse_psb(&arc.open()?.read(index).with_context(|| member.to_owned())?)?),
     };
     let pack_size = arc.open().ok().and_then(|a| a.entries.get(index).map(|e| e.size)).unwrap_or(0);
     let label = shown.rsplit('/').next().unwrap_or(shown).to_owned();

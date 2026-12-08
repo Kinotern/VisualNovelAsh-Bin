@@ -17,7 +17,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
         "Archive filter (when none is found in the game, or several match): plain, nekopara1, byte:<shift>, pair, rolling:<hex seed>:<period>",
     ),
     ("密钥", "KEY"),
-    ("加密 PSB 的 32 位十六进制密钥（如 0x12345678）", "32-bit hexadecimal key for encrypted PSB files (e.g. 0x12345678)"),
+    ("加密 PSB 的 32 位密钥：十进制，或带 0x 前缀的十六进制", "32-bit PSB key: decimal or 0x-prefixed hexadecimal"),
     ("向量", "IV"),
     ("DataPack（.dat / 存档）的 AES-CBC 初始向量（明文或 hex:<十六进制>）", "AES-CBC IV for DataPack (.dat / saves), plain text or hex:<hex bytes>"),
     ("目录", "DIR"),

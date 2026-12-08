@@ -97,7 +97,7 @@ impl Cache {
         if let Some((_, _, p)) = lock().iter().find(|(k, t, _)| *k == (a, i) && *t == tag) {
             return Ok(p.clone());
         }
-        let p = Arc::new(Psb::parse(&game.picture(a, i)?)?);
+        let p = Arc::new(game.parse_psb(&game.picture(a, i)?)?);
         let mut list = lock();
         list.retain(|(k, _, _)| *k != (a, i));
         list.push_back(((a, i), tag, p.clone()));

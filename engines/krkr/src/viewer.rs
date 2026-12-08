@@ -1047,7 +1047,7 @@ impl Viewer {
     fn motion_file(&self, at: (usize, usize)) -> Result<Arc<emote::Package>> {
         let arc = self.game.archive(at.0)?;
         let tag = self.game.picture_tag(at.0, at.1);
-        emote::cached(&format!("{}|{}|{tag:?}", arc.path.display(), at.1), || self.cache.psb(&self.game, at.0, at.1))
+        emote::cached(&format!("{}|{}|{:?}|{tag:?}", arc.path.display(), at.1, self.game.psb_key), || self.cache.psb(&self.game, at.0, at.1))
     }
 
     /// 动态模型的各个动作（打开了才知道，记下来）。
@@ -1514,7 +1514,7 @@ impl Gallery for Viewer {
                 Ok(Some(GalleryMedia::Animation { frames, anim }))
             }
             Shape::Emote { at, play: Some(play) } => {
-                let (list, delay) = self.motion_file(*at)?.frames(play, MOTION_SIDE, task)?;
+                let (list, delay) = self.motion_file(*at)?.preview_frames(play, MOTION_SIDE, task)?;
                 let frames: Vec<Frame> = list.into_iter().map(|i| Frame { delay_ms: delay, ..frame(i) }).collect();
                 let steps: Vec<AnimStep> = (0..frames.len()).map(|idx| AnimStep { frame: Some(idx), ticks: delay.max(1) }).collect();
                 let anim = Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 };
@@ -1588,7 +1588,7 @@ impl Gallery for Viewer {
         let (g, i, p) = self.picture(item, variant).ok()?;
         if let Shape::Emote { at, play } = &p.shape {
             let file = self.motion_file(*at).ok()?;
-            let frames = play.as_ref().map_or(1, |p| file.sampling(p).1);
+            let frames = play.as_ref().map_or(1, |p| file.preview_sampling(p).1);
             let group = format!("{} · {}", Self::group_title(g), i.title);
             return Some(GalleryInfo { group, kind: "E-mote".to_owned(), frames, ..Default::default() });
         }

@@ -1540,7 +1540,7 @@ pub fn export(g: &Game, out: &Path, options: &PortOptions, task: &Task) -> Resul
                         }
                         Kind::Other => package_resources(r, name, b, options.resources)?,
                         Kind::Psb => {
-                            let p = Psb::parse(&b)?;
+                            let p = g.parse_psb(&b)?;
                             if scn::is_scn(&p) {
                                 scns.lock().map_err(|_| anyhow::anyhow!("{}", tr!("内部互斥锁已损坏", "internal mutex poisoned")))?.push(*m);
                                 return Ok(Done::Scn);
@@ -1636,7 +1636,7 @@ pub fn export(g: &Game, out: &Path, options: &PortOptions, task: &Task) -> Resul
                     Ok("tjs2")
                 }
                 Kind::Psb => {
-                    let p = Psb::parse(&bytes)?;
+                    let p = g.parse_psb(&bytes)?;
                     w.scene(&scn_scene(&scene_id(&name), &source, &p, &env, &mut col)?)?;
                     if options.ir {
                         w.ir(&name, &ir::scn(&p)?)?;

@@ -77,7 +77,7 @@ struct Cli {
     /// 封包的过滤器（游戏里找不到、或几种都匹配时）：plain、nekopara1、byte:<右移位数>、pair、rolling:<十六进制种子>:<周期>
     #[arg(long, global = true, value_name = "过滤器")]
     filter: Option<String>,
-    /// 加密 PSB 的 32 位十六进制密钥（如 0x12345678）
+    /// 加密 PSB 的 32 位密钥：十进制，或带 0x 前缀的十六进制
     #[arg(long, global = true, value_name = "密钥")]
     psb_key: Option<String>,
     /// DataPack（.dat / 存档）的 AES-CBC 初始向量（明文或 hex:<十六进制>）
@@ -193,11 +193,14 @@ enum ScrCmd {
     },
 }
 
-/// 解析 `--psb-key` / 设置 `psb_key`（十六进制 32 位无符号数，可选 `0x` 前缀）。
+/// 解析 `--psb-key` / 设置 `psb_key`：裸数字是十进制，`0x` 前缀或含 A-F 的旧写法是十六进制。
 pub(crate) fn parse_psb_key(spec: &str) -> Result<u32> {
     let trimmed = spec.trim();
-    let hex = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")).unwrap_or(trimmed);
-    u32::from_str_radix(hex, 16).with_context(|| trf!("PSB 密钥格式不对：{spec}（应为 32 位十六进制数）", "bad PSB key: {spec} (expected 32-bit hex)"))
+    let prefixed = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X"));
+    let radix = if prefixed.is_some() || trimmed.bytes().any(|b| matches!(b, b'a'..=b'f' | b'A'..=b'F')) { 16 } else { 10 };
+    u32::from_str_radix(prefixed.unwrap_or(trimmed), radix).with_context(|| {
+        trf!("PSB 密钥格式不对：{spec}（应为 32 位十进制数或带 0x 前缀的十六进制数）", "bad PSB key: {spec} (expected 32-bit decimal or 0x-prefixed hex)")
+    })
 }
 
 /// 解析 `--datapack-iv` / 设置 `datapack_iv`（`hex:<十六进制>` 或原样 UTF-8 字节）。
@@ -414,6 +417,9 @@ pub fn facts(game: &Game) -> Vec<Fact> {
                 out.push(fact(Cat::Key, tr!("来源", "Source"), from));
             }
         }
+    }
+    if let Some(key) = game.psb_key {
+        out.push(fact(Cat::Key, tr!("PSB 密钥", "PSB key"), format!("{key} (0x{key:08X})")));
     }
     if game.archives.iter().any(|a| a.is_hxv4()) {
         let ((kf, tf), (kd, td)) = game.names.tally(&game.archives);
@@ -1466,6 +1472,14 @@ mod tests {
     use super::*;
     use crate::images;
     use crate::keys::Scheme;
+
+    #[test]
+    fn psb_key_accepts_freemote_decimal_and_explicit_hex() {
+        assert_eq!(parse_psb_key("742877301").unwrap(), 0x2C47_6875);
+        assert_eq!(parse_psb_key("0x2C476875").unwrap(), 742_877_301);
+        assert_eq!(parse_psb_key("2C476875").unwrap(), 742_877_301);
+        assert!(parse_psb_key("4294967296").is_err());
+    }
 
     fn run_in(dir: &Path, args: &[&str]) {
         let mut v = vec!["-g".to_owned(), dir.display().to_string()];

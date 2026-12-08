@@ -52,9 +52,27 @@ fn window_title(game: &str) -> String {
     format!("{} — {game}", tr!("立绘查看器", "Character viewer"))
 }
 
+/// 图库中的 E-mote 条目使用去扩展名的标题；预览则保留 PSB/MTN 文件名。
+fn focused_model_label(file: &str) -> &str {
+    let leaf = file.rsplit(['/', '\\', '>']).next().unwrap_or(file);
+    match leaf.rsplit_once('.') {
+        Some((stem, ext)) if ext.eq_ignore_ascii_case("psb") || ext.eq_ignore_ascii_case("mtn") => stem,
+        _ => leaf,
+    }
+}
+
 /// 为指定游戏打开查看器（`name` 为游戏目录名）：窗口立即弹出并在内部构建图库（显示阶段进度）。
 /// 复用主窗口已打开的 `Game` 实例以共享封包索引与恢复的文件名；CLI 传入 `work` 时覆盖默认导出工作目录。
 pub fn open_game(game: Arc<dyn Game>, settings: EngineSettings, name: String, work: Option<PathBuf>, cx: &mut App) {
+    open_game_with_focus(game, settings, name, work, None, cx);
+}
+
+/// 从 E-mote PSB 预览进入查看器；索引加载完毕后定位该模型并显示动作按钮。
+pub fn open_game_focused(game: Arc<dyn Game>, settings: EngineSettings, name: String, work: Option<PathBuf>, member: String, cx: &mut App) {
+    open_game_with_focus(game, settings, name, work, Some(member), cx);
+}
+
+fn open_game_with_focus(game: Arc<dyn Game>, settings: EngineSettings, name: String, work: Option<PathBuf>, focus_file: Option<String>, cx: &mut App) {
     let source = Source { game, settings };
     let screen = cx.primary_display().map(|d| {
         let s = d.bounds().size;
@@ -68,7 +86,7 @@ pub fn open_game(game: Arc<dyn Game>, settings: EngineSettings, name: String, wo
         titlebar: Some(TitlebarOptions { title: Some(window_title(&name).into()), ..Default::default() }),
         ..Default::default()
     };
-    let _ = cx.open_window(opts, move |window, cx| cx.new(|cx| Viewer::new(source, name, work, window, cx)));
+    let _ = cx.open_window(opts, move |window, cx| cx.new(|cx| Viewer::new(source, name, work, focus_file, window, cx)));
 }
 
 /// Keep the native title bar and its window controls inside the visible display.
@@ -258,6 +276,9 @@ pub struct Viewer {
     from_cache: usize,
 
     item: Option<(usize, usize)>,
+    /// 从封包 PSB 预览进入时聚焦的文件名；用完整标签匹配，重复名称拒绝猜测。
+    focus_file: Option<String>,
+    motion_scroll: ScrollHandle,
     facets: Vec<Facet>,
     chosen: BTreeMap<String, String>,
     variants: Vec<(String, String)>,
@@ -274,6 +295,8 @@ pub struct Viewer {
     preview: Option<PreviewData>,
     preview_key: Option<Key>,
     preview_err: Option<String>,
+    /// 已显示 E-mote 首帧，完整动画仍在后台准备。
+    motion_loading: bool,
     preview_req: u64,
     preview_task: Task,
     /// 当前显示的分层图像及其共享图层面板状态。
@@ -358,7 +381,7 @@ impl Drop for Viewer {
 }
 
 impl Viewer {
-    fn new(source: Source, name: String, work_override: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(source: Source, name: String, work_override: Option<PathBuf>, focus_file: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (mut settings, init_status) = match ViewerSettings::path().and_then(|p| ViewerSettings::load(&p)) {
             Ok(s) => (s, String::new()),
             Err(e) => (ViewerSettings::default(), format!("{e:#}")),
@@ -512,6 +535,8 @@ impl Viewer {
             details_took: None,
             from_cache: 0,
             item: None,
+            focus_file,
+            motion_scroll: ScrollHandle::new(),
             facets: Vec::new(),
             chosen: BTreeMap::new(),
             variants: Vec::new(),
@@ -525,6 +550,7 @@ impl Viewer {
             preview: None,
             preview_key: None,
             preview_err: None,
+            motion_loading: false,
             preview_req: 0,
             preview_task: Task::silent(),
             layered: None,
@@ -610,10 +636,37 @@ impl Viewer {
             self.add_detail(k, d);
         }
         self.phase = Phase::Ready;
+        let focus = self.focus_file.as_ref().map(|name| {
+            let name = focused_model_label(name);
+            self.all_cats
+                .iter()
+                .flat_map(|cat| cat.items.iter().filter(move |item| item.label.eq_ignore_ascii_case(name)).map(move |item| (cat.shelf, item.key.clone())))
+                .collect::<Vec<_>>()
+        });
+        if let Some(matches) = &focus
+            && matches.len() != 1
+        {
+            let name = self.focus_file.as_deref().unwrap_or_default();
+            self.phase = Phase::Failed(if matches.is_empty() {
+                trf!("图库中找不到动作模型 {name}", "The gallery has no motion model named {name}")
+            } else {
+                trf!(
+                    "图库中有 {} 个同名动作模型 {name}，无法确定当前文件",
+                    "The gallery has {} motion models named {name}; the selected file is ambiguous",
+                    matches.len()
+                )
+            });
+            return;
+        }
+        let focus = focus.and_then(|matches| matches.into_iter().next());
         // 优先打开该游戏上次停留的页签，否则选择首个非空页签。
         let remembered = self.settings.last_page.get(&self.name).and_then(|k| page_of(k));
-        let page =
-            remembered.filter(|p| self.page_count(*p).0 > 0).or_else(|| Shelf::ALL.into_iter().find(|p| self.page_count(*p).0 > 0)).unwrap_or(Shelf::Sprite);
+        let page = focus
+            .as_ref()
+            .map(|(shelf, _)| *shelf)
+            .or_else(|| remembered.filter(|p| self.page_count(*p).0 > 0))
+            .or_else(|| Shelf::ALL.into_iter().find(|p| self.page_count(*p).0 > 0))
+            .unwrap_or(Shelf::Sprite);
         // 未命中缓存的条目按当前页签优先排队拉取详情。
         let mut todo: Vec<(String, bool)> = Vec::new();
         for first in [true, false] {
@@ -630,7 +683,9 @@ impl Viewer {
         if let Some(warn) = l.cache_warning {
             self.status = warn;
         }
-        self.open_page(page, None, cx);
+        let initial =
+            focus.map(|(_, key)| PageState { item: Some(key), variant: None, view: View::default(), query: String::new(), group_query: String::new() });
+        self.open_page(page, initial, cx);
         self.load_background(cx);
     }
 
@@ -805,7 +860,9 @@ impl Viewer {
             let mut hidden = vec![false; cat.items.len()];
             if hide {
                 for (n, it) in cat.items.iter().enumerate() {
-                    if let Some(why) = self.item_problem(&it.key) {
+                    if let Some(why) = self.item_problem(&it.key)
+                        && self.focus_file.as_ref().is_none_or(|name| !it.label.eq_ignore_ascii_case(focused_model_label(name)))
+                    {
                         hidden[n] = true;
                         self.hidden.push((it.label.clone(), why));
                     }
@@ -914,53 +971,56 @@ impl Viewer {
                 }
             },
             Msg::Infos { .. } => {}
-            Msg::Preview { req, result } if req == self.preview_req => match result {
-                Ok(mut p) => {
-                    self.drop_preview(cx);
-                    self.frame = 0;
-                    self.last_tick = Instant::now();
-                    if let Some((bundle, motion)) = p.live2d.take() {
-                        let mut l2d = crate::preview::live2d::Live2dState::new(bundle, cx);
-                        if let Some(m) = motion.as_deref() {
-                            l2d.select_motion_by_name(m);
-                        }
-                        self.live2d = Some(l2d);
-                    } else if let Some(src) = p.video.take() {
-                        let sound = crate::settings::Settings::load().map(|s| s.movie_sound).unwrap_or(true);
-                        self.video = Some(crate::preview::VideoState::open_with(&src, self.settings.playing, sound));
-                    } else {
-                        let show_frame = self.settings.layer_frame;
-                        self.layered = p.layered.take().map(|l| {
-                            let s = LayerState::new(&l, show_frame, cx);
-                            (l, s)
-                        });
-                        if let Some(anim) = p.animation.clone() {
-                            let body = vnab_core::browse::Body::Animation { frames: p.frames.iter().map(|f| (**f).clone()).collect(), anim };
-                            let mut clock = crate::preview::anim::Clock::new(&body, p.images.len(), self.settings.playing, 12.0, self.settings.anim_loop);
-                            if !self.settings.playing {
-                                clock.playing = false;
+            Msg::Preview { req, pending, result } if req == self.preview_req => {
+                self.motion_loading = pending && result.is_ok();
+                match result {
+                    Ok(mut p) => {
+                        self.drop_preview(cx);
+                        self.frame = 0;
+                        self.last_tick = Instant::now();
+                        if let Some((bundle, motion)) = p.live2d.take() {
+                            let mut l2d = crate::preview::live2d::Live2dState::new(bundle, cx);
+                            if let Some(m) = motion.as_deref() {
+                                l2d.select_motion_by_name(m);
                             }
-                            self.frame = clock.frame;
-                            self.anim = Some(clock);
+                            self.live2d = Some(l2d);
+                        } else if let Some(src) = p.video.take() {
+                            let sound = crate::settings::Settings::load().map(|s| s.movie_sound).unwrap_or(true);
+                            self.video = Some(crate::preview::VideoState::open_with(&src, self.settings.playing, sound));
+                        } else {
+                            let show_frame = self.settings.layer_frame;
+                            self.layered = p.layered.take().map(|l| {
+                                let s = LayerState::new(&l, show_frame, cx);
+                                (l, s)
+                            });
+                            if let Some(anim) = p.animation.clone() {
+                                let body = vnab_core::browse::Body::Animation { frames: p.frames.iter().map(|f| (**f).clone()).collect(), anim };
+                                let mut clock = crate::preview::anim::Clock::new(&body, p.images.len(), self.settings.playing, 12.0, self.settings.anim_loop);
+                                if !self.settings.playing {
+                                    clock.playing = false;
+                                }
+                                self.frame = clock.frame;
+                                self.anim = Some(clock);
+                            }
                         }
+                        self.preview = Some(p);
+                        self.preview_err = None;
                     }
-                    self.preview = Some(p);
-                    self.preview_err = None;
-                }
-                Err(e) => {
-                    self.drop_preview(cx);
-                    if let Some(k) = self.preview_key.clone() {
-                        let item_key = k.0.clone();
-                        self.failed.insert(k, e.clone());
-                        self.refresh_item_problem(&item_key);
-                        if self.settings.hide_broken {
-                            batch.rows = true;
-                            batch.refilter = true;
+                    Err(e) => {
+                        self.drop_preview(cx);
+                        if let Some(k) = self.preview_key.clone() {
+                            let item_key = k.0.clone();
+                            self.failed.insert(k, e.clone());
+                            self.refresh_item_problem(&item_key);
+                            if self.settings.hide_broken {
+                                batch.rows = true;
+                                batch.refilter = true;
+                            }
                         }
+                        self.preview_err = Some(e);
                     }
-                    self.preview_err = Some(e);
                 }
-            },
+            }
             Msg::Preview { result: Ok(p), .. } => {
                 for img in p.images {
                     cx.drop_image(img, None);
@@ -1134,6 +1194,7 @@ impl Viewer {
         self.drop_preview(cx);
         self.preview_key = None;
         self.preview_err = None;
+        self.motion_loading = false;
         self.variants.clear();
         self.visible.clear();
         self.variant = None;
@@ -1165,6 +1226,7 @@ impl Viewer {
         let same = self.item == Some((c, i));
         self.clear_item(cx);
         self.item = Some((c, i));
+        self.motion_scroll = ScrollHandle::new();
         if !same {
             // 仅切换分组时重置缩放与平移；同组内切换变体保持当前视角。
             self.view = View::default();
@@ -1253,6 +1315,7 @@ impl Viewer {
         self.preview_task = Task::silent();
         self.preview_req += 1;
         self.preview_err = None;
+        self.motion_loading = false;
         let (Some(g), Some(item), Some(v)) = (self.gallery.clone(), self.item_key(), self.variant.clone()) else { return };
         self.preview_key = Some((item.clone(), v.clone()));
         work::preview(g, item, v, self.settings.trim, self.preview_req, self.preview_task.clone(), self.tx.clone());

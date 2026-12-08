@@ -16,6 +16,7 @@ vnab-kit.workspace = true
 vnab-model.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
+bcdec_rs.workspace = true
 blake2.workspace = true
 chacha20poly1305.workspace = true
 clap.workspace = true
