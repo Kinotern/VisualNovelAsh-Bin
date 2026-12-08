@@ -16,7 +16,7 @@
 | **BISHOP** | `vnab_bishop.dll` | `.bsa` / `.mod`（BSArc v1–v3，含 `.link` 别名）；`.bsg`（`BSS-Graphics` / `BSS-Composition`）；`bsxx.dat`（BSXScript 3.3）、`cg.dat`、`scene.dat`、`save/no*` |
 | **CatSystem2** | `vnab_cs.dll` | `.int`（KIF）；`.hg3` / `.hg2` / `.anm`；`.cst`（CatScene）、`.kcs`、`.fes`、`.qdb`、`.kx2`、`.dat` |
 | **EAGLS** | `vnab_eagls.dll` | `.idx` / `.pak`；`.gr` / `.bmp`；`.dat` 脚本与存档状态块；脚本联动配乐视频 |
-| **KiriKiri 2 / Z** | `vnab_krkr.dll` | `.xp3`（含 Hxv4 等过滤器与哈希名还原）；`.tlg`（含 TLGmux 分块立绘与 TLGqoi 单图）/ `.pimg` / `.pbd` / `.dref` / `.ktx` / `.l2d`；`.ks` / `.tjs` / `.scn` / `.psb` / `.stand` / `.sinfo` |
+| **KiriKiri 2 / Z** | `vnab_krkr.dll` | `.xp3`（含 Hxv4、NEKOPARA Vol. 1 过滤器与哈希名还原）；`.tlg`（含 TLGmux 分块立绘与 TLGqoi 单图）/ `.pimg` / `.pbd` / `.dref` / `.ktx` / `.l2d`；`.ks` / `.tjs` / `.scn` / `.psb` / `.stand` / `.sinfo` |
 | **Atelier Kaguya params** | `vnab_params.dll` | `.arc`（LINK）；`.ap` / `.ap0` / `.ap2` / `.ap3` / `.anm` / `.plt`；`.scr`（Ver5–5.3）、`message.dat`、`params.dat` |
 | **YU-RIS** | `vnab_yuris.dll` | `.ypf`；`.ycg`；`.ybn`（支持源码路径层级还原与 `YS_BIN/#148` 密钥派生）；`.ymv` |
 | **GX4 / NeXAS** | `vnab_gx4.dll` | `.pac`（含 QuickLZ 与 Update 覆盖）；UnityFS 贴图、FSB5 Vorbis 语音、VideoClip；SPM 图集 |

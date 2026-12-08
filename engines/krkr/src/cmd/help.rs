@@ -13,8 +13,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ),
     ("过滤器", "FILTER"),
     (
-        "封包的过滤器（游戏里找不到、或几种都匹配时）：plain、byte:<右移位数>、pair、rolling:<十六进制种子>:<周期>",
-        "Archive filter (when none is found in the game, or several match): plain, byte:<shift>, pair, rolling:<hex seed>:<period>",
+        "封包的过滤器（游戏里找不到、或几种都匹配时）：plain、nekopara1、byte:<右移位数>、pair、rolling:<十六进制种子>:<周期>",
+        "Archive filter (when none is found in the game, or several match): plain, nekopara1, byte:<shift>, pair, rolling:<hex seed>:<period>",
     ),
     ("密钥", "KEY"),
     ("加密 PSB 的 32 位十六进制密钥（如 0x12345678）", "32-bit hexadecimal key for encrypted PSB files (e.g. 0x12345678)"),

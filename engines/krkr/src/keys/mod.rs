@@ -50,6 +50,8 @@ pub enum Scheme {
     Cxdec(#[serde(with = "arc_serde")] Arc<Filter>),
     /// Hxv4 加密。
     Hxv4(#[serde(with = "arc_serde")] Arc<Keys>, #[serde(with = "arc_serde")] Arc<Filter>),
+    /// NEKOPARA Vol. 1：Adler-32 四字节折叠后异或 0x1A，零值回退 0x23。
+    NekoparaVol1,
 }
 
 impl std::fmt::Debug for Scheme {
@@ -62,6 +64,7 @@ impl Scheme {
     pub fn name(&self) -> &'static str {
         match self {
             Scheme::Plain => tr!("无", "none"),
+            Scheme::NekoparaVol1 => "NEKOPARA Vol. 1 XOR",
             Scheme::Byte { .. } => tr!("单字节异或", "single-byte XOR"),
             Scheme::Pair => tr!("双字节异或", "two-byte XOR"),
             Scheme::Rolling { .. } => tr!("滚动异或", "rolling XOR"),
@@ -73,7 +76,7 @@ impl Scheme {
     /// 是同一套参数吗。
     pub fn same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Scheme::Plain, Scheme::Plain) | (Scheme::Pair, Scheme::Pair) => true,
+            (Scheme::Plain, Scheme::Plain) | (Scheme::Pair, Scheme::Pair) | (Scheme::NekoparaVol1, Scheme::NekoparaVol1) => true,
             (Scheme::Byte { shift: a }, Scheme::Byte { shift: b }) => a == b,
             (Scheme::Rolling { seed: a, period: p }, Scheme::Rolling { seed: b, period: q }) => (a, p) == (b, q),
             (Scheme::Cxdec(a), Scheme::Cxdec(b)) => a == b,
@@ -105,18 +108,19 @@ impl Scheme {
         }
     }
 
-    /// `--filter` 的写法：`plain`、`byte:<右移位数>`、`pair`、`rolling:<种子，十六进制>:<周期>`。
+    /// `--filter` 的写法：`plain`、`nekopara1`、`byte:<右移位数>`、`pair`、`rolling:<种子，十六进制>:<周期>`。
     /// Cxdec、Hxv4 的参数在游戏的文件里，不能这样写。
     pub fn parse(spec: &str) -> anyhow::Result<Self> {
         let bad = || {
             trf!(
-                "过滤器写法不对：{spec}（plain、byte:<位数>、pair、rolling:<十六进制种子>:<周期>）",
-                "bad filter: {spec} (plain, byte:<shift>, pair, rolling:<hex seed>:<period>)"
+                "过滤器写法不对：{spec}（plain、nekopara1、byte:<位数>、pair、rolling:<十六进制种子>:<周期>）",
+                "bad filter: {spec} (plain, nekopara1, byte:<shift>, pair, rolling:<hex seed>:<period>)"
             )
         };
         let parts: Vec<&str> = spec.trim().split(':').collect();
         Ok(match parts.as_slice() {
             [p] if p.eq_ignore_ascii_case("plain") => Scheme::Plain,
+            [p] if p.eq_ignore_ascii_case("nekopara1") => Scheme::NekoparaVol1,
             [p] if p.eq_ignore_ascii_case("pair") => Scheme::Pair,
             [p, s] if p.eq_ignore_ascii_case("byte") => {
                 let shift: u32 = s.parse().ok().filter(|v| *v < 32).with_context(bad)?;
@@ -135,6 +139,7 @@ impl Scheme {
     pub fn apply(&self, hash: u32, key: Option<(u64, bool)>, offset: u64, data: &mut [u8]) -> anyhow::Result<()> {
         match self {
             Scheme::Plain => {}
+            Scheme::NekoparaVol1 => data.iter_mut().for_each(|b| *b ^= nekopara_vol1_key(hash)),
             Scheme::Byte { shift } => data.iter_mut().for_each(|b| *b ^= (hash >> shift) as u8),
             Scheme::Pair => {
                 let (a, c) = ((hash >> 5) as u8, (hash >> 8) as u8);
@@ -166,6 +171,12 @@ impl Scheme {
         }
         Ok(())
     }
+}
+
+pub(crate) fn nekopara_vol1_key(hash: u32) -> u8 {
+    let folded = (hash ^ (hash >> 8) ^ (hash >> 16) ^ (hash >> 24)) as u8;
+    let key = folded ^ 0x1A;
+    if key == 0 { 0x23 } else { key }
 }
 
 /// 找到的一个过滤器，和它的出处。
@@ -208,7 +219,7 @@ pub fn candidates(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-const KEYS_CACHE_MAGIC: &[u8] = b"VKEY0003";
+const KEYS_CACHE_MAGIC: &[u8] = b"VKEY0004";
 
 /// 在游戏目录里找全部过滤器。读不了、不认识的文件跳过；说明性的失败原因放在第二项。
 /// 结果按所有候选 PE 文件元数据缓存到本地缓存池，重复打开跳过 PE 扫描与内嵌模块解压。
@@ -466,8 +477,16 @@ mod tests {
 
     #[test]
     fn simple_schemes_are_seekable() {
-        for s in [Scheme::Plain, Scheme::Byte { shift: 5 }, Scheme::Pair, Scheme::Rolling { seed: 0x1234, period: 31 }, Scheme::Rolling { seed: 0, period: 32 }]
-        {
+        assert_eq!(nekopara_vol1_key(0x1A), 0x23);
+        assert_eq!(nekopara_vol1_key(0), 0x1A);
+        for s in [
+            Scheme::Plain,
+            Scheme::NekoparaVol1,
+            Scheme::Byte { shift: 5 },
+            Scheme::Pair,
+            Scheme::Rolling { seed: 0x1234, period: 31 },
+            Scheme::Rolling { seed: 0, period: 32 },
+        ] {
             let mut whole = vec![0u8; 200];
             s.apply(0xDEAD_BEEF, None, 0, &mut whole).unwrap();
             let mut parts = vec![0u8; 200];

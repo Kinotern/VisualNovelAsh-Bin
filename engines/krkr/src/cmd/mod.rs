@@ -74,7 +74,7 @@ pub const TOOL: Tool = Tool {
 struct Cli {
     #[command(flatten)]
     common: Common,
-    /// 封包的过滤器（游戏里找不到、或几种都匹配时）：plain、byte:<右移位数>、pair、rolling:<十六进制种子>:<周期>
+    /// 封包的过滤器（游戏里找不到、或几种都匹配时）：plain、nekopara1、byte:<右移位数>、pair、rolling:<十六进制种子>:<周期>
     #[arg(long, global = true, value_name = "过滤器")]
     filter: Option<String>,
     /// 加密 PSB 的 32 位十六进制密钥（如 0x12345678）
