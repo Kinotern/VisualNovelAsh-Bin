@@ -143,10 +143,10 @@ impl Kind {
     }
 }
 
-fn is_image(name: &str) -> bool {
+pub(crate) fn is_image(name: &str) -> bool {
     matches!(
         ext_of(name).as_str(),
-        "tlg" | "png" | "apng" | "jpg" | "jpeg" | "bmp" | "gif" | "webp" | "tif" | "tiff" | "tga" | "dds" | "qoi" | "psd" | "pimg" | "pbd" | "dref" | "l2d"
+        "tlg" | "png" | "apng" | "jpg" | "jpeg" | "bmp" | "gif" | "webp" | "tif" | "tiff" | "tga" | "dds" | "qoi" | "psd" | "pimg" | "dref" | "l2d"
     )
 }
 
@@ -590,7 +590,7 @@ fn other_dir(game: &Game, a: usize, name: &str) -> String {
 /// 一个类别里的图：（类别里的子目录, 名字, 成员）。
 type Listed = (String, String, (usize, usize));
 
-const GALLERY_CACHE_MAGIC: &[u8] = b"VGAL0006";
+const GALLERY_CACHE_MAGIC: &[u8] = b"VGAL0007";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum CachedShape {

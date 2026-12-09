@@ -934,10 +934,38 @@ impl Game {
     pub fn picture(&self, a: usize, i: usize) -> Result<Vec<u8>> {
         let arc = self.archive(a)?;
         let safe = crate::cmd::member_rel(&arc.entry(i)?.name)?;
-        match vnab_core::workplace::localized(&self.work, &self.key(arc), &safe)? {
-            Some(b) => Ok(b),
-            None => arc.read(i),
+        let bytes = match vnab_core::workplace::localized(&self.work, &self.key(arc), &safe)? {
+            Some(b) => b,
+            None => arc.read(i)?,
+        };
+        if !bytes.starts_with(crate::tlgqoi::REF) {
+            return Ok(bytes);
         }
+        let reference = crate::tlgqoi::reference(&bytes)?;
+        let hash = crate::hxv4::file_hash_with(&reference.name, self.names.domain());
+        let hashed_in =
+            |index: usize| self.archives[index].entries.iter().position(|e| e.bindings.iter().any(|binding| binding.file == hash)).map(|i| (index, i));
+        let target = self
+            .find(&reference.name)
+            .or_else(|| arc.find(&reference.name).map(|i| (a, i)))
+            .or_else(|| hashed_in(a))
+            .or_else(|| (0..self.archives.len()).filter(|&index| index != a).find_map(|index| self.archives[index].find(&reference.name).map(|i| (index, i))))
+            .or_else(|| (0..self.archives.len()).filter(|&index| index != a).find_map(hashed_in))
+            .with_context(|| trf!("TLGref 目标 {} 不在游戏封包中", "TLGref target {} is missing from game archives", reference.name))?;
+        let target_bytes = self.archive(target.0)?.read(target.1)?;
+        ensure!(
+            target_bytes.starts_with(crate::tlgqoi::QOI) && target_bytes.get(20..24) == Some(b"QHDR"),
+            "{}",
+            trf!("TLGref 目标 {} 不是 QHDR 图层容器", "TLGref target {} is not a QHDR layer container", reference.name)
+        );
+        ensure!(
+            crate::io::u32_at(&target_bytes, 32) == Some(reference.layer_count),
+            "{}",
+            tr!("TLGref 与目标图层数不符", "TLGref layer count differs from target")
+        );
+        let image = crate::tlgqoi::decode_layer(&target_bytes, reference.layer)?;
+        ensure!((image.width, image.height) == (reference.width, reference.height), "{}", tr!("TLGref 与目标尺寸不符", "TLGref dimensions differ from target"));
+        crate::images::to_png(&image)
     }
 
     /// 图成员显示用的开头 `n` 字节：优先读 `pic\new`（`--orig` 时不用），否则流式读封包成员的开头。

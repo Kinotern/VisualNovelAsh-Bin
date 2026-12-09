@@ -1460,7 +1460,8 @@ pub mod tests {
         assert!(format!("{:#}", layer(&value, 0, &HashMap::new(), &mut Vec::new()).unwrap_err()).contains("meshDivision"));
 
         let Value::Dict(fields) = &mut value else { unreachable!() };
-        *fields.iter_mut().find(|(name, _)| name == "meshTransform").unwrap().1 = Value::int(0);
+        let Some((_, mesh)) = fields.iter_mut().find(|(name, _)| name == "meshTransform") else { panic!("meshTransform missing") };
+        *mesh = Value::int(0);
         fields.push(("meshDivision".into(), Value::str("bad")));
         assert!(format!("{:#}", layer(&value, 0, &HashMap::new(), &mut Vec::new()).unwrap_err()).contains("meshDivision"));
     }

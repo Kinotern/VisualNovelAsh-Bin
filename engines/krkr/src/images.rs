@@ -25,6 +25,7 @@ pub enum Format {
     Tlg,
     TlgMux,
     TlgQoi,
+    TlgRef,
     Png,
     Jpeg,
     Bmp,
@@ -53,6 +54,7 @@ impl Format {
             Format::Tlg => "TLG",
             Format::TlgMux => "TLGmux",
             Format::TlgQoi => "TLGqoi",
+            Format::TlgRef => "TLGref",
             Format::Png => "PNG",
             Format::Jpeg => "JPEG",
             Format::Bmp => "BMP",
@@ -75,7 +77,7 @@ impl Format {
 
     fn library(self) -> Option<ImageFormat> {
         Some(match self {
-            Format::Tlg | Format::TlgMux | Format::TlgQoi | Format::Ktx | Format::Ico | Format::Cur | Format::Psd => return None,
+            Format::Tlg | Format::TlgMux | Format::TlgQoi | Format::TlgRef | Format::Ktx | Format::Ico | Format::Cur | Format::Psd => return None,
             Format::Png => ImageFormat::Png,
             Format::Jpeg => ImageFormat::Jpeg,
             Format::Bmp => ImageFormat::Bmp,
@@ -108,8 +110,10 @@ pub fn detect(b: &[u8]) -> Option<Format> {
         Format::Tlg
     } else if b.starts_with(tlgqoi::MUX) {
         Format::TlgMux
-    } else if b.starts_with(tlgqoi::QOI) && b.get(20..24) != Some(b"QHDR") {
+    } else if b.starts_with(tlgqoi::QOI) {
         Format::TlgQoi
+    } else if b.starts_with(tlgqoi::REF) {
+        Format::TlgRef
     } else if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         Format::Png
     } else if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -179,7 +183,7 @@ pub fn size(b: &[u8]) -> Option<(u32, u32)> {
             let w = u32::from_be_bytes(*b.get(18..)?.first_chunk()?);
             (w > 0 && h > 0).then_some((w, h))
         }
-        None if matches!(f, Format::TlgMux | Format::TlgQoi) => tlgqoi::header(b).ok().map(|h| (h.width, h.height)),
+        None if matches!(f, Format::TlgMux | Format::TlgQoi | Format::TlgRef) => tlgqoi::header(b).ok().map(|h| (h.width, h.height)),
         None => tlg::header(b).ok().map(|h| (h.width, h.height)),
         Some(f) => image::ImageReader::with_format(Cursor::new(b), f).into_dimensions().ok(),
     }
@@ -207,6 +211,7 @@ pub fn decode(b: &[u8]) -> Result<Image> {
             Ok(Image { width: doc.width, height: doc.height, rgba })
         }
         None if matches!(f, Format::TlgMux | Format::TlgQoi) => tlgqoi::decode(b),
+        None if f == Format::TlgRef => bail!("{}", tr!("TLGref 需要游戏封包中的目标图片", "TLGref needs its target image in the game archives")),
         None => Ok(tlg::decode(b)?.image),
         Some(lib) => {
             let i = image::load_from_memory_with_format(b, lib).with_context(|| trf!("无法解码 {}", "cannot decode {}", f.name()))?.to_rgba8();
@@ -589,6 +594,7 @@ pub fn encode_like(i: &Image, old: &[u8]) -> Result<Vec<u8>> {
         Format::Ktx => texture::encode_ktx_like(&texture::Image { width: i.width, height: i.height, rgba: i.rgba.clone() }, old),
         Format::TlgMux
         | Format::TlgQoi
+        | Format::TlgRef
         | Format::Gif
         | Format::Ico
         | Format::Cur

@@ -100,7 +100,12 @@ pub fn is_table(game: &Game, a: usize, i: usize) -> Result<bool> {
     let arc = game.archive(a)?;
     let e = arc.entry(i)?;
     Ok(match ext_of(&e.name).as_str() {
-        "pbd" => is_datapack(&arc.head(i, 64)?),
+        "pbd" => {
+            if !is_datapack(&arc.head(i, 64)?) {
+                return Ok(false);
+            }
+            open_from_datapack(&e.name, &arc.read(i)?)?.is_some()
+        }
         "txt" => {
             let head = arc.head(i, 64)?;
             if ops::detect_member(&e.name, &head) != Kind::Text || !txt_head_may_be_table(&head, game.encoding) {
@@ -123,7 +128,7 @@ pub(crate) fn probe_table_images(game: &Game, a: usize, i: usize) -> Result<Opti
                 return Ok(None);
             }
             let found = open_from_datapack(&e.name, &arc.read(i)?)?;
-            Ok(Some(found.map(|s| s.pimg.layers.into_iter().filter_map(|l| l.resource).collect()).unwrap_or_default()))
+            Ok(found.map(|s| s.pimg.layers.into_iter().filter_map(|l| l.resource).collect()))
         }
         "txt" => {
             let head = arc.head(i, 64)?;
@@ -135,7 +140,7 @@ pub(crate) fn probe_table_images(game: &Game, a: usize, i: usize) -> Result<Opti
                 return Ok(None);
             }
             let found = open_from_text(&e.name, &t)?;
-            Ok(Some(found.map(|s| s.pimg.layers.into_iter().filter_map(|l| l.resource).collect()).unwrap_or_default()))
+            Ok(found.map(|s| s.pimg.layers.into_iter().filter_map(|l| l.resource).collect()))
         }
         _ => Ok(None),
     }
@@ -215,6 +220,36 @@ impl Sheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dracu_ui_datapack_is_not_gallery_image() {
+        use vnab_core::engine::Gallery as _;
+        let (Some(ui), Some(layer)) = (std::env::var_os("VNAB_DRACU_UI_PBD"), std::env::var_os("VNAB_DRACU_LAYER_PBD")) else { return };
+        let ui = std::fs::read(ui).unwrap();
+        let layer = std::fs::read(layer).unwrap();
+        assert!(is_datapack(&ui) && is_datapack(&layer));
+        assert!(open_from_datapack("afterstory_cn.pbd", &ui).unwrap().is_none());
+        assert!(open_from_datapack("hero.pbd", &layer).unwrap().is_some());
+        assert!(!crate::viewer::is_image("uipsd/afterstory_cn.pbd"));
+
+        let dir = crate::samples::TempDir::new("pbd-gallery-kind");
+        crate::xp3::tests::create(
+            &[("uipsd/afterstory_cn.pbd", &ui, false), ("fgimage/hero.pbd", &layer, false)],
+            &crate::keys::Scheme::Plain,
+            &dir.0.join("data.xp3"),
+        );
+        let game = Arc::new(Game::open(Some(dir.0.clone()), Some(dir.0.join("work"))).unwrap());
+        let ui_at = game.find("uipsd/afterstory_cn.pbd").unwrap();
+        let layer_at = game.find("fgimage/hero.pbd").unwrap();
+        assert!(!is_table(&game, ui_at.0, ui_at.1).unwrap());
+        assert!(probe_table_images(&game, ui_at.0, ui_at.1).unwrap().is_none());
+        assert!(is_table(&game, layer_at.0, layer_at.1).unwrap());
+        assert!(probe_table_images(&game, layer_at.0, layer_at.1).unwrap().is_some());
+        let index = crate::viewer::Viewer::new(&game).unwrap().index();
+        let labels: Vec<&str> = index.iter().flat_map(|g| g.items.iter().map(|i| i.label.as_str())).collect();
+        assert!(!labels.iter().any(|s| s.contains("afterstory")));
+        assert!(labels.iter().any(|s| s.contains("hero")));
+    }
 
     #[test]
     fn text_tables() {

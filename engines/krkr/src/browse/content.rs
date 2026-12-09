@@ -280,6 +280,10 @@ pub fn load(g: &Arc<Game>, cache: &Cache, loc: &Loc, read: Option<Codepage>, tas
     }
     let bytes = match localized {
         Some(b) => b,
+        None if kind == Kind::Image(images::Format::TlgRef) => match place(g, &src) {
+            Some((a, i)) => g.picture(a, i)?,
+            None => src.read()?,
+        },
         None => src.read()?,
     };
     task.check()?;
@@ -365,6 +369,7 @@ pub fn load(g: &Arc<Game>, cache: &Cache, loc: &Loc, read: Option<Codepage>, tas
             let inspect = match f {
                 images::Format::Tlg => tlg::inspect(b),
                 images::Format::TlgMux | images::Format::TlgQoi => crate::tlgqoi::inspect(b),
+                images::Format::TlgRef => src.head(4096).ok().and_then(|head| crate::tlgqoi::inspect(&head)),
                 images::Format::Ktx => vnab_model::texture::inspect_ktx(b),
                 _ => vnab_core::media::inspect_media(&name, b),
             };
