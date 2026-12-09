@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use vnab_core::Task;
-use vnab_core::engine::{Facet, GalleryExport, GalleryGroup, GalleryInfo, GalleryItem, GalleryLayer, Shelf};
+use vnab_core::browse::{AnimStep, Animation};
+use vnab_core::engine::{Facet, GalleryExport, GalleryGroup, GalleryInfo, GalleryItem, GalleryLayer, GalleryMedia, Shelf};
 
 use crate::gallery::{self, Gallery, Plan};
 use crate::merged::{File, Merged};
@@ -24,6 +25,14 @@ pub struct Loaded {
     pub composer: Composer,
     pub data: Gallery,
     pub paths: gallery::TablePaths,
+    /// `m2psb` 类别的人物模型；不在建索引时解析大文件。
+    pub models: Vec<File>,
+    /// m2config 的角色差分表，按 `ca01` 等模型前缀索引。
+    presets: HashMap<String, Vec<ModelPreset>>,
+    /// m2config/<角色>.inc 的 #defval，先于表情差分应用。
+    defaults: HashMap<String, BTreeMap<String, f64>>,
+    /// 图库输入指纹，也用于查看器缓存昂贵的模型动作列表。
+    pub stamp: String,
 }
 
 /// 打开封包、建图库：游戏的文件、这个程序、界面语言都没变时直接读磁盘缓存。
@@ -45,20 +54,131 @@ pub fn load_with_merged(root: &Path, merged: &Merged, read: Option<Codepage>, ta
     let table = crate::browse::vfs::vpath_table(root)?;
     image_ext(&table)?;
     let composer = Composer::from_merged(root, merged);
+    let models = merged.files.iter().filter(|f| !f.extra && (f.ns.eq_ignore_ascii_case("m2psb") || f.patch) && f.ext() == "psz").cloned().collect();
+    let mut presets = HashMap::new();
+    let mut defaults = HashMap::new();
+    for file in merged.files.iter().filter(|f| !f.extra && f.ns.eq_ignore_ascii_case("m2config") && f.ext() == "inc") {
+        task.check()?;
+        let source = crate::text::decode(&file.read().with_context(|| file.source())?, Codepage::Cp932);
+        let role = file.stem().to_lowercase();
+        presets.insert(role.clone(), parse_model_presets(&source));
+        defaults.insert(role, parse_model_defaults(&source));
+    }
     let key = cache_key(root, &table, read);
     if let Some((data, paths)) = vnab_core::cache::read_bytes(CACHE_NS, &key, CACHE_MAGIC).and_then(|b| Gallery::from_bytes(&b)) {
         warn_missing(&data, task);
-        return Ok(Loaded { composer, data, paths });
+        return Ok(Loaded { composer, data, paths, models, presets, defaults, stamp: key });
     }
     let cp = match read {
         Some(c) => c,
-        None => crate::game::text_codepage(root)?,
+        None => gallery_codepage(root, &table, merged, task)?,
     };
     let (t, paths) = raw_tables_with(root, &table, merged, cp, true, task)?;
     let data = gallery::build(&composer.names, &t);
     warn_missing(&data, task);
     let _ = vnab_core::cache::write_bytes_for(CACHE_NS, &key, CACHE_MAGIC, &data.to_bytes(&paths), root);
-    Ok(Loaded { composer, data, paths })
+    Ok(Loaded { composer, data, paths, models, presets, defaults, stamp: key })
+}
+
+#[derive(Clone, Debug)]
+struct ModelPreset {
+    label: String,
+    values: BTreeMap<String, f64>,
+}
+
+fn parse_model_defaults(source: &str) -> BTreeMap<String, f64> {
+    let mut section = "";
+    let mut out = BTreeMap::new();
+    for raw in source.lines() {
+        let line = raw.split("//").next().unwrap_or_default().trim();
+        if line.starts_with('#') {
+            section = line;
+        } else if section == "#defval" {
+            let mut fields = line.split_whitespace();
+            if let (Some(name), Some(value)) = (fields.next(), fields.next())
+                && let Ok(value) = value.parse::<f64>()
+                && value.is_finite()
+            {
+                out.insert(name.to_owned(), value);
+            }
+        }
+    }
+    out
+}
+
+/// m2config/<角色>.inc：`#dif` 给差分类命名，`#pattern` 中 `%类 选项 标签` 后面是变量赋值。
+fn parse_model_presets(source: &str) -> Vec<ModelPreset> {
+    let mut section = "";
+    let mut categories = HashMap::new();
+    let mut out = Vec::new();
+    let mut current: Option<ModelPreset> = None;
+    for raw in source.lines() {
+        let line = raw.split("//").next().unwrap_or_default().trim();
+        if line.starts_with('#') {
+            if let Some(p) = current.take() {
+                if !p.values.is_empty() {
+                    out.push(p)
+                }
+            }
+            section = line;
+            continue;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if section == "#dif" {
+            let mut fields = line.split_whitespace();
+            if let Some(id) = fields.next() {
+                categories.insert(id.to_owned(), fields.collect::<Vec<_>>().join(" "));
+            }
+        } else if section == "#pattern" {
+            if let Some(rest) = line.strip_prefix('%') {
+                if let Some(p) = current.take() {
+                    if !p.values.is_empty() {
+                        out.push(p)
+                    }
+                }
+                let mut fields = rest.split_whitespace();
+                let (Some(group), Some(choice)) = (fields.next(), fields.next()) else { continue };
+                let name = categories.get(group).map(String::as_str).unwrap_or(group);
+                let label = fields.collect::<Vec<_>>().join(" ");
+                current = Some(ModelPreset { label: format!("{name} {choice} · {label}"), values: BTreeMap::new() });
+            } else if let Some(p) = &mut current {
+                let mut fields = line.split_whitespace();
+                if let (Some(name), Some(value)) = (fields.next(), fields.next())
+                    && let Ok(value) = value.parse::<f64>()
+                    && value.is_finite()
+                {
+                    p.values.insert(name.to_owned(), value);
+                }
+            }
+        }
+    }
+    if let Some(p) = current
+        && !p.values.is_empty()
+    {
+        out.push(p)
+    }
+    out
+}
+
+/// 立绘图库的自动编码。没有语音名单的游戏不能用说话人名与 `<voice>` 对照；
+/// 此时从实际 CST 文本试编码，引擎默认 CP932，用户设置仍可覆盖。
+fn gallery_codepage(root: &Path, table: &crate::vpath::Table, merged: &Merged, task: &Task) -> Result<Codepage> {
+    if table.categories.iter().any(|c| c.voice.is_some()) {
+        return crate::game::text_codepage(root);
+    }
+    for file in merged.files.iter().filter(|f| !f.extra && f.ext() == "cst") {
+        task.check()?;
+        let bytes = file.read()?;
+        let scene = crate::cst::Scene::parse_read(&bytes, crate::text::Read::Auto(None))
+            .or_else(|_| crate::cst::Scene::parse_with(&bytes, crate::text::ENGINE))
+            .with_context(|| file.source())?;
+        if scene.records.iter().any(|r| !r.text().is_ascii()) {
+            return Ok(scene.codepage);
+        }
+    }
+    Ok(crate::text::ENGINE)
 }
 
 /// 图不全、没列出的项：提醒。
@@ -84,7 +204,7 @@ fn warn_missing(g: &Gallery, task: &Task) {
 }
 
 /// 缓存文件头：魔数 + 格式版本（改了 [`Gallery::to_bytes`] 的格式就加一）。
-const CACHE_MAGIC: &[u8; 8] = b"VNABCSG\x04";
+const CACHE_MAGIC: &[u8; 8] = b"VNABCSG\x07";
 /// 图库缓存作用域（位于本地缓存池 `engine/cs/gallery`）。
 const CACHE_NS: vnab_core::cache::Scope<'static> = vnab_core::cache::Scope::engine("cs", vnab_core::cache::kind::GALLERY);
 
@@ -97,7 +217,7 @@ pub fn cache_dir() -> Result<PathBuf> {
 /// 图库缓存的键：由游戏目录、用到的输入文件（游戏目录里的文件、startup.xml 里各类别的散文件目录，每个的路径、
 /// 大小、修改时间）、当前插件模块、界面语言与读取编码计算。
 fn cache_key(root: &Path, table: &crate::vpath::Table, read: Option<Codepage>) -> String {
-    let mut stamp = vnab_core::cache::Stamp::for_scope(CACHE_NS, 3);
+    let mut stamp = vnab_core::cache::Stamp::for_scope(CACHE_NS, 7);
     stamp.module();
     stamp.path(&root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
     stamp.bool(crate::i18n::zh());
@@ -157,6 +277,15 @@ pub fn raw_tables_with(
     }
     if let Some((p, b)) = read(&paths.cglist)? {
         t.cg = crate::cglist::CgList::parse(&b).with_context(|| p)?.groups(cp);
+    }
+    for p in &paths.cglist_extra {
+        let b = gallery::TablePaths::read_from_merged(merged, root, table, p)?;
+        let source = p.rsplit_once(['/', '\\']).map_or(p.as_str(), |(_, name)| name).trim_end_matches(".dat");
+        let mut groups = crate::cglist::CgList::parse(&b).with_context(|| p.to_string())?.groups(cp);
+        for group in &mut groups {
+            group.name = format!("{} [{}]", group.name, source);
+        }
+        t.cg.extend(groups);
     }
     t.bg_list = read(&paths.bglist)?.map(|(_, b)| gallery::parse_backgrounds(&decode(&b, cp)));
     if let Some((_, b)) = read(&paths.nametable)? {
@@ -464,13 +593,20 @@ fn finish(f: Frame, trim: bool, background: Option<&vnab_core::browse::Frame>) -
 /// 一个游戏的立绘 / CG 数据。条目键：`s<分组>`（立绘）、`c<分组>`（CG）；方案键是方案序号。
 pub struct CsGallery {
     loaded: Loaded,
+    model_groups: Vec<(String, Vec<usize>)>,
 }
 
 impl CsGallery {
     /// `work`：工作目录，图层优先用它 `pic\new` 里的汉化图。
     pub fn new(mut loaded: Loaded, work: PathBuf) -> Self {
         loaded.composer.work = Some(work);
-        Self { loaded }
+        let mut grouped: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, file) in loaded.models.iter().enumerate() {
+            let stem = file.stem();
+            let person = stem.split('_').next().unwrap_or(&stem).to_owned();
+            grouped.entry(person).or_default().push(i);
+        }
+        Self { loaded, model_groups: grouped.into_iter().collect() }
     }
 
     pub fn data(&self) -> &Gallery {
@@ -484,6 +620,60 @@ impl CsGallery {
     fn plan(&self, variant: &str) -> Result<&Plan> {
         variant.parse::<usize>().ok().and_then(|i| self.loaded.data.plans.get(i)).with_context(|| trf!("没有方案 {variant}", "no plan {variant}"))
     }
+
+    fn model_file(&self, item: &str, variant: &str) -> Option<&File> {
+        let group = item.strip_prefix('m')?.parse::<usize>().ok()?;
+        let (file, _) = variant.strip_prefix('p')?.split_once('.')?;
+        let file = file.parse::<usize>().ok()?;
+        self.model_groups.get(group)?.1.contains(&file).then(|| self.loaded.models.get(file)).flatten()
+    }
+
+    fn model_preset(&self, file: &File, variant: &str) -> Option<&ModelPreset> {
+        let n = variant.rsplit_once(".f")?.1.parse::<usize>().ok()?;
+        let key = file.stem().split('_').next()?.to_lowercase();
+        self.loaded.presets.get(&key)?.get(n)
+    }
+
+    fn model_values(&self, file: &File, variant: &str) -> BTreeMap<String, f64> {
+        let role = file.stem().split('_').next().unwrap_or_default().to_lowercase();
+        let mut values = self.loaded.defaults.get(&role).cloned().unwrap_or_default();
+        if let Some(preset) = self.model_preset(file, variant) {
+            values.extend(preset.values.iter().map(|(name, value)| (name.clone(), *value)));
+        }
+        values
+    }
+
+    fn model_package(&self, file: &File) -> Result<Arc<vnab_psb::emote::Package>> {
+        use vnab_psb::{emote, psb::Psb};
+
+        emote::cached(&format!("cs|{}|{}", self.loaded.composer.root.display(), file.source()), || {
+            let b = file.read().with_context(|| file.source())?;
+            Ok(Arc::new(Psb::parse(&b).or_else(|_| Psb::parse_key(&b, Some(742_877_301))).with_context(|| file.source())?))
+        })
+    }
+
+    fn model_still(&self, file: &File, variant: &str, max: u32, task: &Task) -> Result<Frame> {
+        let package = self.model_package(file)?;
+        let plays = package.model.plays();
+        let image = if self.model_preset(file, variant).is_some() {
+            let (_, play) = plays.first().with_context(|| trf!("{} 没有默认姿势", "{} has no default pose", file.name))?;
+            package.still_with_values(play, &self.model_values(file, variant), max, task)
+        } else {
+            let action = model_action(variant).with_context(|| trf!("无效动作 {variant}", "invalid action {variant}"))?;
+            let (_, play) = plays.get(action).with_context(|| trf!("{} 没有动作 {action}", "{} has no action {action}", file.name))?;
+            package.still_with_values(play, &self.model_values(file, variant), max, task)
+        }
+        .with_context(|| file.source())?;
+        Ok(Frame { width: image.width, height: image.height, pixels: image.rgba })
+    }
+}
+
+fn model_action(variant: &str) -> Option<usize> {
+    variant.rsplit_once(".a")?.1.split_once(".l")?.0.parse().ok()
+}
+
+fn model_length(variant: &str) -> Option<usize> {
+    variant.rsplit_once(".l")?.1.parse().ok()
 }
 
 /// 索引里的一类：(查看器的页, 分类名, [(条目键, 名字)])。
@@ -517,13 +707,29 @@ impl CsGallery {
 }
 
 impl vnab_core::engine::Gallery for CsGallery {
+    fn stamp(&self) -> Option<String> {
+        (!self.loaded.stamp.is_empty()).then(|| self.loaded.stamp.clone())
+    }
+
     fn index(&self) -> Vec<GalleryGroup> {
         let plans = &self.loaded.data.plans;
         let item = |(key, label): (String, String)| {
             let n = self.group(&key).map_or(0, |g| g.plans_of(plans, "", "").filter(|&i| i < plans.len()).count());
             GalleryItem::new(key, label, Some(n))
         };
-        self.shelved().into_iter().map(|(shelf, name, items)| GalleryGroup { name, shelf, items: items.into_iter().map(item).collect() }).collect()
+        let mut groups: Vec<GalleryGroup> =
+            self.shelved().into_iter().map(|(shelf, name, items)| GalleryGroup { name, shelf, items: items.into_iter().map(item).collect() }).collect();
+        if !self.model_groups.is_empty() {
+            groups.insert(
+                0,
+                GalleryGroup {
+                    name: "E-mote PSZ".to_owned(),
+                    shelf: Shelf::Sprite,
+                    items: self.model_groups.iter().enumerate().map(|(i, (name, _))| GalleryItem::new(format!("m{i}"), name.clone(), None)).collect(),
+                },
+            );
+        }
+        groups
     }
 
     /// 不选筛选维度时的方案：第一个立绘文件、第一个尺寸（标准）。其他的用 [`Self::variants_with`] 选。
@@ -536,16 +742,84 @@ impl vnab_core::engine::Gallery for CsGallery {
     }
 
     fn variants_with(&self, item: &str, facets: &BTreeMap<String, String>) -> Vec<(String, String)> {
+        if let Some(i) = item.strip_prefix('m').and_then(|n| n.parse::<usize>().ok()) {
+            return self
+                .model_groups
+                .get(i)
+                .map(|(_, files)| {
+                    files
+                        .iter()
+                        .flat_map(|&n| {
+                            let file = &self.loaded.models[n];
+                            let mut actions: Vec<(String, String)> = match self.model_package(file) {
+                                Ok(package) => package
+                                    .model
+                                    .plays()
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(a, (name, play))| (format!("p{n}.a{a}.l{}", package.model.length(&play)), format!("{} · {name}", file.stem())))
+                                    .collect(),
+                                Err(_) => vec![(format!("p{n}.a0.l1"), format!("{} · {}", file.stem(), tr!("解析失败", "parse failed")))],
+                            };
+                            if let Some(presets) = self.loaded.presets.get(&file.stem().split('_').next().unwrap_or_default().to_lowercase()) {
+                                actions.extend(
+                                    presets.iter().enumerate().map(|(p, preset)| (format!("p{n}.f{p}"), format!("{} · {}", file.stem(), preset.label))),
+                                );
+                            }
+                            actions
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
         self.group(item).map(|g| plans_with(&self.loaded.data, g, facets)).unwrap_or_default()
     }
 
-    fn render(&self, _item: &str, variant: &str, task: &Task) -> Result<Vec<vnab_core::browse::Frame>> {
+    fn render(&self, item: &str, variant: &str, task: &Task) -> Result<Vec<vnab_core::browse::Frame>> {
         task.check()?;
+        if item.starts_with('m') {
+            let file = self.model_file(item, variant).with_context(|| trf!("没有模型 {item}/{variant}", "no model {item}/{variant}"))?;
+            return Ok(vec![to_core(self.model_still(file, variant, 4096, task)?)]);
+        }
         let p = self.plan(variant)?;
         Ok(vec![to_core(self.loaded.composer.compose(&p.layers)?)])
     }
 
+    fn media(&self, item: &str, variant: &str, task: &Task) -> Result<Option<GalleryMedia>> {
+        if !item.starts_with('m') || model_length(variant).unwrap_or(1) <= 1 {
+            return Ok(None);
+        }
+        task.check()?;
+        let file = self.model_file(item, variant).with_context(|| trf!("没有模型 {item}/{variant}", "no model {item}/{variant}"))?;
+        let package = self.model_package(file)?;
+        let plays = package.model.plays();
+        let action = model_action(variant).with_context(|| trf!("无效动作 {variant}", "invalid action {variant}"))?;
+        let (_, play) = plays.get(action).with_context(|| trf!("{} 没有动作 {action}", "{} has no action {action}", file.name))?;
+        let (list, delay) = package.preview_frames_with_values(play, &self.model_values(file, variant), 1280, task)?;
+        let frames: Vec<vnab_core::browse::Frame> = list
+            .into_iter()
+            .map(|image| vnab_core::browse::Frame { width: image.width, height: image.height, channels: 4, pixels: image.rgba, delay_ms: delay })
+            .collect();
+        let steps = (0..frames.len()).map(|frame| AnimStep { frame: Some(frame), ticks: delay.max(1) }).collect();
+        Ok(Some(GalleryMedia::Animation { frames, anim: Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }))
+    }
+
+    fn thumb(&self, item: &str, variant: &str, max_px: u32) -> Result<Option<vnab_core::browse::Frame>> {
+        let Some(file) = self.model_file(item, variant) else { return Ok(None) };
+        Ok(Some(to_core(self.model_still(file, variant, max_px, &Task::silent())?)))
+    }
+
     fn info(&self, item: &str, variant: &str) -> Option<GalleryInfo> {
+        if let Some(file) = self.model_file(item, variant) {
+            return Some(GalleryInfo {
+                group: self.model_groups.get(item.strip_prefix('m')?.parse::<usize>().ok()?)?.0.clone(),
+                kind: "E-mote".to_owned(),
+                canvas: (0, 0),
+                frames: model_length(variant).unwrap_or(1),
+                layers: vec![GalleryLayer { name: file.name.clone(), source: file.source(), ..GalleryLayer::default() }],
+                problem: None,
+            });
+        }
         let g = self.group(item)?;
         let p = self.plan(variant).ok()?;
         let group = if g.section.is_empty() { g.name.clone() } else { format!("{} · {}", g.section, g.name) };
@@ -582,7 +856,10 @@ impl vnab_core::engine::Gallery for CsGallery {
     }
 
     /// 一层（[`Self::info`] 的图层下标，自下而上），画在与 [`Self::render`] 相同的画布上（“设为背景”用底层）。
-    fn layer_image(&self, _item: &str, variant: &str, layer: usize) -> Result<Option<vnab_core::browse::Frame>> {
+    fn layer_image(&self, item: &str, variant: &str, layer: usize) -> Result<Option<vnab_core::browse::Frame>> {
+        if item.starts_with('m') {
+            return Ok(None);
+        }
         let p = self.plan(variant)?;
         Ok(self.loaded.composer.compose_layer(&p.layers, layer)?.map(to_core))
     }
@@ -605,6 +882,28 @@ impl vnab_core::engine::Gallery for CsGallery {
 
     /// 导出 PNG，文件名是方案的导出名：带背景时贴在背景上（不裁边），否则按 `trim` 裁掉透明边。
     fn export_with(&self, items: &[(String, String)], out: &Path, options: &GalleryExport, task: &Task) -> Result<usize> {
+        let (models, pictures): (Vec<_>, Vec<_>) = items.iter().cloned().partition(|(item, _)| item.starts_with('m'));
+        if !models.is_empty() {
+            task.stage(tr!("导出立绘", "Exporting sprites"), models.len() as u64);
+            let mut written = 0;
+            for (item, variant) in &models {
+                task.check()?;
+                let file = self.model_file(item, variant).with_context(|| trf!("没有模型 {item}/{variant}", "no model {item}/{variant}"))?;
+                let done = task.each(&file.name, || -> Result<()> {
+                    let f = finish(self.model_still(file, variant, 4096, task)?, options.trim, options.background.as_ref())?;
+                    let png = crate::hg::png_encode(&f.pixels, f.width, f.height)?;
+                    let suffix = variant.split_once('.').and_then(|(_, rest)| rest.split('.').next()).unwrap_or("a0");
+                    crate::fsx::write(&out.join(format!("E-mote_{}_{suffix}.png", file.stem())), &png)
+                })?;
+                written += usize::from(done.is_some());
+                task.advance(1);
+            }
+            task.end_quiet();
+            if pictures.is_empty() {
+                return Ok(written);
+            }
+            return Ok(written + self.export_with(&pictures, out, options, task)?);
+        }
         // 两张不同的图文件名相同（Windows 不分大小写）会互相覆盖：一张都不写。表里同一个方案写了两次的是同一张图。
         let mut names: BTreeMap<String, &Plan> = BTreeMap::new();
         for (_, variant) in items {
@@ -654,6 +953,27 @@ mod tests {
 
     use super::*;
     use crate::gallery::Group;
+
+    #[test]
+    fn model_variant_identifies_file_action_and_duration() {
+        assert_eq!(model_action("p12.a3.l80"), Some(3));
+        assert_eq!(model_length("p12.a3.l80"), Some(80));
+        assert_eq!(model_action("p12.aX.l80"), None);
+    }
+
+    #[test]
+    fn model_config_patterns_supply_real_face_variables() {
+        let source = "#dif\n1 眉\n2 嘴\n#pattern\n%1 0 无\nface_eyebrow 99\n%1 1 笑\nface_eyebrow 20\n%2 1 开口\nface_mouth 30\n#chain\n%1 2 不再读取\nface_eyebrow 40\n";
+        let presets = parse_model_presets(source);
+        assert_eq!(presets.len(), 3);
+        assert_eq!(presets[0].values.get("face_eyebrow"), Some(&99.0));
+        assert_eq!(presets[1].label, "眉 1 · 笑");
+        assert_eq!(presets[1].values.get("face_eyebrow"), Some(&20.0));
+        assert_eq!(presets[2].values.get("face_mouth"), Some(&30.0));
+        let defaults = parse_model_defaults("#defval\nfade_z 1.0\nface_mouth 10\n#pattern\nface_mouth 30\n");
+        assert_eq!(defaults.get("fade_z"), Some(&1.0));
+        assert_eq!(defaults.get("face_mouth"), Some(&10.0));
+    }
 
     fn plan(label: &str, part: &str, size: &str, group: &str) -> Plan {
         Plan {
@@ -716,7 +1036,18 @@ mod tests {
             root: PathBuf::new(),
             work: None,
         };
-        CsGallery::new(Loaded { composer, data, paths: gallery::TablePaths::default() }, PathBuf::from("W"))
+        CsGallery::new(
+            Loaded {
+                composer,
+                data,
+                paths: gallery::TablePaths::default(),
+                models: Vec::new(),
+                presets: HashMap::new(),
+                defaults: HashMap::new(),
+                stamp: String::new(),
+            },
+            PathBuf::from("W"),
+        )
     }
 
     #[test]
@@ -966,7 +1297,10 @@ mod tests {
             let (tables, paths) = super::raw_tables(&root, cp, &task).unwrap();
             let data = crate::gallery::build(&composer.names, &tables);
             let tmp = crate::samples::temp_dir("layers");
-            let g = super::CsGallery::new(Loaded { composer, data, paths }, tmp.0.clone());
+            let g = super::CsGallery::new(
+                Loaded { composer, data, paths, models: Vec::new(), presets: HashMap::new(), defaults: HashMap::new(), stamp: String::new() },
+                tmp.0.clone(),
+            );
             let index = g.index();
             let mut picked = Vec::new();
             for cg in [false, true] {

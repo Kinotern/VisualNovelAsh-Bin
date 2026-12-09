@@ -508,6 +508,17 @@ impl Simulation {
         &self.values
     }
 
+    /// 游戏的差分配置在默认姿势上覆盖表情变量。
+    pub fn override_values(&mut self, values: &Variables) {
+        for (name, value) in values {
+            self.values.insert(name.clone(), *value);
+            // 时间线里也会登记没有关键帧的变量；只改当前值会在下一帧被 publish() 的零值盖回。
+            if let Some(channel) = self.channels.get_mut(name) {
+                channel.value = *value;
+            }
+        }
+    }
+
     /// 到了新的关键帧就出发。开头的那一个立刻到位。
     fn keys(&mut self, start: bool) {
         for t in &mut self.tracks {
@@ -563,6 +574,22 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_default_survives_empty_timeline_channel() {
+        let mut sim = Simulation {
+            values: Variables::new(),
+            channels: BTreeMap::from([("fade_z".to_owned(), Channel::plain())]),
+            tracks: Vec::new(),
+            sways: Vec::new(),
+            random: Random::new(),
+            frame: 0.0,
+            scale: 1.0,
+        };
+        sim.override_values(&BTreeMap::from([("fade_z".to_owned(), 1.0)]));
+        sim.step(&HashMap::new());
+        assert_eq!(sim.variables()["fade_z"], 1.0);
+    }
 
     #[test]
     fn eyes_go_through_the_nodes() {

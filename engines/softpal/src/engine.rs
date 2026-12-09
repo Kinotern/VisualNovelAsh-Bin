@@ -24,7 +24,10 @@ impl Engine for SoftpalEngine {
         tr!("Amuse Craft / Softpal 引擎（PAC 封包、GE-PGD 图片与 PGD3 差分）", "Amuse Craft / Softpal engine (PAC archives, GE-PGD images, PGD3 deltas)").into()
     }
     fn pe_evidence(&self, pe: &PeImage) -> bool {
-        pe.has(b"AMUSE") && pe.has(b"pgd")
+        // `AMUSE` 命中 Steam 的 `STEAMUSERSTATS_INTERFACE_VERSION`，`pgd` 也可能
+        // 偶然落在压缩/机器码字节里；两者会把 CatSystem2 的 NEKOPARA Vol. 3 误判为 Softpal。
+        // 使用引擎实际引用的扩展名和资源 DLL，PAC 文件头仍由 layout_evidence 单独核验。
+        pe.has(b".pgd") && pe.has(b".pac") && pe.has(b"RESOURCE.dll")
     }
     fn layout_evidence(&self, dir: &Path) -> Result<Option<String>> {
         let rd = match std::fs::read_dir(dir) {
@@ -75,5 +78,22 @@ impl Engine for SoftpalEngine {
     }
     fn menu(&self) -> Vec<MenuEntry> {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steam_strings_do_not_make_catsystem2_look_like_softpal() {
+        if let Ok(root) = std::env::var("NEKOPARA_VOL3_GAME") {
+            let pe = PeImage::open(&Path::new(&root).join("NEKOPARAvol3.exe")).unwrap().unwrap();
+            assert!(!SoftpalEngine.pe_evidence(&pe));
+        }
+        if let Ok(root) = std::env::var("SOFTPAL_GAME") {
+            let pe = PeImage::open(&Path::new(&root).join("Game.exe")).unwrap().unwrap();
+            assert!(SoftpalEngine.pe_evidence(&pe));
+        }
     }
 }

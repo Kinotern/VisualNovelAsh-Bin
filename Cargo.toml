@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/softpal", "engines/nekocon"]
+members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "crates/vnab-psb", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/softpal", "engines/nekocon"]
 default-members = ["crates/vnab", "crates/vnab-plugins"]
 
 [workspace.package]
@@ -44,6 +44,7 @@ inventory = "0.3"
 jpeg-decoder = { version = "0.3", default-features = false }
 lewton = "0.10.2"
 libloading = "0.8.9"
+lz4_flex = { version = "=0.11.6", features = ["frame"] }
 memchr = "2"
 memmap2 = "0.9.12"
 png = "0.18"

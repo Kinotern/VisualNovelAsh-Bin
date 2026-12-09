@@ -23,6 +23,22 @@ pub enum Read<'a> {
 }
 
 impl<'a> Read<'a> {
+    /// CatSystem2 的独立脚本可以与台词使用不同编码；逐文件按无损字节优先判定，
+    /// 避免在没有 <voice> 表的游戏中借剧本说话人名单做无关仲裁。
+    pub fn script(self, samples: &[&[u8]]) -> Result<Codepage> {
+        if let Self::Given(cp) = self {
+            return Ok(cp);
+        }
+        let non_ascii = samples.iter().any(|s| s.iter().any(|b| !b.is_ascii()));
+        if non_ascii && samples.iter().all(|s| vnab_core::encoding::clean(s, Codepage::Utf8)) {
+            return Ok(Codepage::Utf8);
+        }
+        if samples.iter().all(|s| vnab_core::encoding::clean(s, Codepage::Cp932)) {
+            return Ok(Codepage::Cp932);
+        }
+        self.resolve(samples)
+    }
+
     /// 命令行 / 设置的读取编码（None = `auto`）。
     pub fn of(read: Option<Codepage>, root: Option<&'a std::path::Path>) -> Self {
         match read {
@@ -229,5 +245,15 @@ mod tests {
         assert_eq!(Read::Given(Codepage::Big5).resolve(&[ja.as_slice()]).unwrap(), Codepage::Big5);
         let utf8 = "日本語テキスト".as_bytes();
         assert_eq!(auto.resolve(&[utf8]).unwrap(), Codepage::Utf8);
+    }
+
+    #[test]
+    fn independent_script_encoding_does_not_need_voice_table() {
+        let auto = Read::Auto(None);
+        let japanese = encode("システム", Codepage::Cp932).unwrap();
+        assert_eq!(auto.script(&[japanese.as_slice()]).unwrap(), Codepage::Cp932);
+        let utf8 = "保存ボリューム".as_bytes();
+        assert_eq!(auto.script(&[utf8]).unwrap(), Codepage::Utf8);
+        assert_eq!(Read::Given(Codepage::Gbk).script(&[japanese.as_slice()]).unwrap(), Codepage::Gbk);
     }
 }

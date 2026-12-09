@@ -55,7 +55,7 @@ impl Fes {
         let size = r.u32()? as usize;
         let reserved = r.u32()?;
         let raw = unpack(r.rest(), packed, size).context(tr!("FES 正文", "FES body"))?;
-        let codepage = read.resolve(&[raw.as_slice()])?;
+        let codepage = read.script(&[raw.as_slice()])?;
         Ok(Self { text: text::decode(&raw, codepage), codepage, reserved, compressed: packed != 0, original: Some((bytes.to_vec(), raw)) })
     }
 
@@ -174,6 +174,24 @@ mod tests {
         for key in [" layout=block", " newline=crlf", " end=newline", " encoding=cp932"] {
             assert!(Fes::asm(&file, &text.replace(key, "")).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn auto_encoding_uses_fes_text_when_game_has_no_voice_table() {
+        let sjis = sample("dbgstr システムボイスID\r\n");
+        let parsed = Fes::parse_read(&sjis, text::Read::Auto(None)).unwrap();
+        assert_eq!(parsed.codepage, Codepage::Cp932);
+        assert!(parsed.text.contains("システムボイスID"));
+        let utf8 = "dbgstr 保存ボリューム\r\n".as_bytes();
+        let mut w = Writer::new();
+        w.bytes(MAGIC);
+        w.u32(0);
+        w.u32(utf8.len() as u32);
+        w.u32(0);
+        w.bytes(utf8);
+        let parsed = Fes::parse_read(&w.finish(), text::Read::Auto(None)).unwrap();
+        assert_eq!(parsed.codepage, Codepage::Utf8);
+        assert!(parsed.text.contains("保存ボリューム"));
     }
 
     /// 样本全部 FES：解析 → 打包逐字节相同；改一行后能读回。

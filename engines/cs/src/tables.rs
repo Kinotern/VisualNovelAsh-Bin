@@ -7,9 +7,10 @@
 //! | 立绘配置 | FES 里类型是 `CHTABLE` / `CHTABLE2` 的对象（`#DEFINE` 定类型）的 `TABLE` 列（`#OBJECT`） |
 //! | 背景表 | 同上，类型 `BGTABLE` / `BGTABLE2` |
 //! | CG 鉴赏表 | FES 命令 `cgreg_init 存档 编号 表` |
-//! | 名称表 | KCS 的 `native 633`（原版 cs2.exe `0x478430`，参数是路径）前一条压进去的字符串 |
+//! | 名称表 | 普通 `kcs` 类别的 `native 633`（原版 cs2.exe `0x478430`，参数是路径）前一条压进去的字符串 |
 //!
-//! 类型名、命令名是引擎 exe 里的字符串。同一种表写了两个不同的文件、路径不是常量时报错。
+//! 类型名、命令名是引擎 exe 里的字符串。立绘、背景、名称表的路径互相冲突时报错；
+//! `cgreg_init` 可指向多张独立鉴赏表，全部收集。路径不是常量时报错。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,8 @@ pub struct TablePaths {
     pub charlist: Option<String>,
     pub bglist: Option<String>,
     pub cglist: Option<String>,
+    /// 同一游戏可以有普通、动画、差分等多张独立 CG 鉴赏表。
+    pub cglist_extra: Vec<String>,
     pub nametable: Option<String>,
 }
 
@@ -70,6 +73,19 @@ pub(crate) fn words(line: &str) -> Vec<String> {
 }
 
 impl TablePaths {
+    fn add_cglist(&mut self, path: &str) -> Result<()> {
+        ensure!(path.contains(['/', '\\']), "{}", trf!("CG 鉴赏表的路径“{path}”不是 封包/成员", "the CG table path \"{path}\" is not archive/member"));
+        if self.cglist.as_deref().is_some_and(|p| normal(p) == normal(path)) || self.cglist_extra.iter().any(|p| normal(p) == normal(path)) {
+            return Ok(());
+        }
+        if self.cglist.is_none() {
+            self.cglist = Some(path.to_owned());
+        } else {
+            self.cglist_extra.push(path.to_owned());
+        }
+        Ok(())
+    }
+
     /// 一个 FES 脚本（原文）。
     pub fn add_fes(&mut self, src: &str) -> Result<()> {
         // 对象名（去掉 `[n]`）→ 类型。
@@ -111,7 +127,7 @@ impl TablePaths {
                 }
                 _ if first.eq_ignore_ascii_case("cgreg_init") => {
                     let path = w.get(3).with_context(|| trf!("“{t}”不是 cgreg_init 存档 编号 表", "\"{t}\" is not cgreg_init save id table"))?;
-                    put(&mut self.cglist, tr!("CG 鉴赏表", "the CG table"), path)?;
+                    self.add_cglist(path)?;
                 }
                 _ => {}
             }
@@ -153,7 +169,10 @@ impl TablePaths {
             put(&mut self.bglist, tr!("背景表", "the background table"), p)?;
         }
         if let Some(p) = &other.cglist {
-            put(&mut self.cglist, tr!("CG 鉴赏表", "the CG table"), p)?;
+            self.add_cglist(p)?;
+        }
+        for p in &other.cglist_extra {
+            self.add_cglist(p)?;
         }
         if let Some(p) = &other.nametable {
             put(&mut self.nametable, tr!("名称表", "the name table"), p)?;
@@ -161,9 +180,11 @@ impl TablePaths {
         Ok(())
     }
 
-    /// 游戏里引擎用得到的全部 FES、KCS（并行扫描并按封包/散文件元数据缓存在本地缓存池）。
+    /// 游戏里引擎用得到的全部 FES、普通 `kcs` 类别脚本（并行扫描并按封包/散文件元数据缓存在本地缓存池）。
     pub fn of_game(merged: &Merged, cp: Codepage, task: &Task) -> Result<Self> {
-        let candidates: Vec<&MergedFile> = merged.files.iter().filter(|f| !f.extra && matches!(f.ext().as_str(), "fes" | "kcs")).collect();
+        // 不同类别的 KCS 使用不同的 native 函数表；名称表只由普通 kcs 类别装载。
+        let candidates: Vec<&MergedFile> =
+            merged.files.iter().filter(|f| !f.extra && (f.ext() == "fes" || (f.ext() == "kcs" && f.ns.eq_ignore_ascii_case("kcs")))).collect();
         if candidates.is_empty() {
             return Ok(Self::default());
         }
@@ -196,9 +217,11 @@ impl TablePaths {
             let part = part?;
             out.merge(&part).with_context(|| f.source())?;
         }
-        if candidates.iter().any(|f| f.ext() == "kcs") {
-            crate::kcs::natives::verify_ordinary_id(&merged.root, LOAD_NAME_TABLE, tr!("装载名称表", "load name table"))?;
-        }
+        // 普通鉴赏表优先，其余按路径排序；不依赖封包成员的存放顺序。
+        let mut cglists: Vec<String> = out.cglist.take().into_iter().chain(out.cglist_extra.drain(..)).collect();
+        cglists.sort_by_key(|p| (!normal(p).ends_with("/cglist.dat"), normal(p)));
+        out.cglist = cglists.first().cloned();
+        out.cglist_extra = cglists.into_iter().skip(1).collect();
         if let Some(k) = cache_key.as_deref() {
             let _ = vnab_core::cache::write_bytes_for(TABLE_PATHS_CACHE_NS, k, TABLE_PATHS_CACHE_MAGIC, &encode_table_paths(&out), &merged.root);
         }
@@ -258,7 +281,7 @@ impl TablePaths {
 }
 
 const TABLE_PATHS_CACHE_NS: vnab_core::cache::Scope<'static> = vnab_core::cache::Scope::engine("cs", vnab_core::cache::kind::ANALYSIS);
-const TABLE_PATHS_CACHE_MAGIC: &[u8; 8] = b"VCSTBL01";
+const TABLE_PATHS_CACHE_MAGIC: &[u8; 8] = b"VCSTBL02";
 
 fn table_paths_cache_key(merged: &Merged, candidates: &[&MergedFile], cp: Codepage) -> Option<String> {
     let mut files: BTreeSet<PathBuf> = BTreeSet::new();
@@ -302,6 +325,11 @@ fn encode_table_paths(t: &TablePaths) -> Vec<u8> {
     push_opt(&mut out, &t.bglist);
     push_opt(&mut out, &t.cglist);
     push_opt(&mut out, &t.nametable);
+    out.extend_from_slice(&(t.cglist_extra.len() as u32).to_le_bytes());
+    for path in &t.cglist_extra {
+        out.extend_from_slice(&(path.len() as u32).to_le_bytes());
+        out.extend_from_slice(path.as_bytes());
+    }
     out
 }
 
@@ -329,7 +357,21 @@ fn decode_table_paths(mut raw: &[u8]) -> Option<TablePaths> {
     let bglist = take_opt(&mut raw)?;
     let cglist = take_opt(&mut raw)?;
     let nametable = take_opt(&mut raw)?;
-    raw.is_empty().then_some(TablePaths { charlist, bglist, cglist, nametable })
+    let (count, rest) = raw.split_first_chunk::<4>()?;
+    raw = rest;
+    let count = u32::from_le_bytes(*count) as usize;
+    if count > raw.len() / 4 {
+        return None;
+    }
+    let mut cglist_extra = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (len, rest) = raw.split_first_chunk::<4>()?;
+        let len = u32::from_le_bytes(*len) as usize;
+        let path = rest.get(..len)?;
+        cglist_extra.push(std::str::from_utf8(path).ok()?.to_owned());
+        raw = &rest[len..];
+    }
+    raw.is_empty().then_some(TablePaths { charlist, bglist, cglist, cglist_extra, nametable })
 }
 
 static DETECTOR_CACHE: std::sync::Mutex<BTreeMap<PathBuf, Arc<Detector>>> = std::sync::Mutex::new(BTreeMap::new());
@@ -338,7 +380,7 @@ static DETECTOR_CACHE: std::sync::Mutex<BTreeMap<PathBuf, Arc<Detector>>> = std:
 #[derive(Debug, Clone, Default)]
 pub struct Detector {
     set: Option<(String, String)>,
-    cglist: Option<(String, String)>,
+    cglists: Vec<(String, String)>,
     patches: Vec<String>,
 }
 
@@ -376,16 +418,16 @@ impl Detector {
     }
 
     fn new(paths: &TablePaths, patches: Vec<String>) -> Self {
-        let split = |p: &Option<String>| p.as_deref().and_then(|p| p.split_once(['/', '\\'])).map(|(i, m)| (i.to_lowercase(), normal(m)));
-        Self { set: split(&paths.charlist), cglist: split(&paths.cglist), patches }
+        let split = |p: &str| p.split_once(['/', '\\']).map(|(i, m)| (i.to_lowercase(), normal(m)));
+        let cglists = paths.cglist.iter().chain(&paths.cglist_extra).filter_map(|p| split(p)).collect();
+        Self { set: paths.charlist.as_deref().and_then(split), cglists, patches }
     }
 
     /// 是否在脚本（FES）登记为无签名数据表（立绘 SET 或 CG 鉴赏表）。
     pub fn is_registered_table(&self, int: Option<&str>, member: &str) -> bool {
-        let hit = |t: &Option<(String, String)>| {
-            t.as_ref().is_some_and(|(i, m)| *m == normal(member) && int.is_some_and(|x| x.eq_ignore_ascii_case(i) || self.patches.contains(&x.to_lowercase())))
-        };
-        hit(&self.set) || hit(&self.cglist)
+        let hit =
+            |(i, m): &(String, String)| *m == normal(member) && int.is_some_and(|x| x.eq_ignore_ascii_case(i) || self.patches.contains(&x.to_lowercase()));
+        self.set.as_ref().is_some_and(&hit) || self.cglists.iter().any(hit)
     }
 
     /// `int` 是成员所在的封包名（散文件是它的类别的封包；不知道是 None），`member` 是成员名。
@@ -394,12 +436,11 @@ impl Detector {
         if kind != Kind::Other {
             return kind;
         }
-        let hit = |t: &Option<(String, String)>| {
-            t.as_ref().is_some_and(|(i, m)| *m == normal(member) && int.is_some_and(|x| x.eq_ignore_ascii_case(i) || self.patches.contains(&x.to_lowercase())))
-        };
-        if hit(&self.set) {
+        let hit =
+            |(i, m): &(String, String)| *m == normal(member) && int.is_some_and(|x| x.eq_ignore_ascii_case(i) || self.patches.contains(&x.to_lowercase()));
+        if self.set.as_ref().is_some_and(&hit) {
             Kind::Set
-        } else if hit(&self.cglist) {
+        } else if self.cglists.iter().any(hit) {
             Kind::CgList
         } else {
             Kind::Other
@@ -422,10 +463,15 @@ mod tests {
         assert_eq!(p.charlist.as_deref(), Some("config.int/CharList.set"));
         assert_eq!(p.bglist.as_deref(), Some("config.int/BGList.csv"));
         assert_eq!(p.cglist.as_deref(), Some("config.int/cglist.dat"));
-        // 再出现同一个没关系（不分大小写），不同的报错。
+        // 再出现同一个不重复（不分大小写）；不同 CG 表共同组成图库。
         p.add_fes(FES).unwrap();
         p.add_fes(&FES.replace("CharList", "CHARLIST")).unwrap();
-        assert!(p.clone().add_fes(&FES.replace("cglist.dat", "other.dat")).is_err());
+        p.add_fes(&FES.replace("cglist.dat", "other.dat")).unwrap();
+        p.add_fes(&FES.replace("cglist.dat", "third.dat")).unwrap();
+        assert_eq!(p.cglist_extra, vec!["config.int/other.dat".to_owned(), "config.int/third.dat".to_owned()]);
+        assert_eq!(decode_table_paths(&encode_table_paths(&p)), Some(p.clone()));
+        let detector = Detector::new(&p, Vec::new());
+        assert_eq!(detector.kind(Some("config.int"), "third.dat", b"xx"), Kind::CgList);
         assert!(p.clone().add_fes("#START\ncgreg_init a b\n").is_err());
         // 名字叫 chtable、类型不是的不算。
         let mut q = TablePaths::default();

@@ -325,8 +325,6 @@ struct Shared {
     looping: AtomicBool,
     /// 解码到头了。
     eof: AtomicBool,
-    /// 音轨已耗尽或长时间落后（画面队列已达上限但音频为空）：允许主线程回退墙上时钟推进。
-    audio_exhausted: AtomicBool,
     stop: AtomicBool,
     /// 跳转代数：每次 `seek()` 递增，解码线程丢弃旧代数的帧 / 音频 / EOF。
     seek_gen: AtomicU64,
@@ -351,14 +349,23 @@ impl Shared {
     fn set_clock(&self, t: f64) {
         self.clock.store(t.to_bits(), Ordering::Release);
     }
+
+    /// 正常播放的时钟不能被容器中重叠/晚到的音频时间戳拉回；seek 单独使用 set_clock。
+    fn advance_clock(&self, t: f64) {
+        if t.is_finite() && t >= 0.0 {
+            self.clock.fetch_max(t.to_bits(), Ordering::AcqRel);
+        }
+    }
 }
 
 /// 画面队列、声音缓冲的上限：够平滑播放，又不会占太多内存（1280×720 一帧 3.5 MB）。
 /// 文件里声音和画面交错存放，声音可能落后画面好几帧：声音还不够时画面队列可以多放一些（到 HARD 为止），
 /// 否则画面队列满了解码线程停下、声音又没有新的，时钟就停住了。
 const MAX_PICTURES: usize = 16;
-const HARD_MAX_PICTURES: usize = 48;
+const MAX_PICTURE_BYTES: u64 = 384 << 20;
+const MAX_PICTURE_COUNT: usize = 112;
 const MIN_AUDIO_SECONDS: f64 = 0.3;
+const MIN_AUDIO_AHEAD_SECONDS: f64 = 0.5;
 const MAX_AUDIO_SECONDS: f64 = 1.5;
 const HARD_MAX_AUDIO_SECONDS: f64 = 10.0;
 
@@ -495,7 +502,6 @@ impl Player {
         {
             let mut audio = self.shared.audio.lock().unwrap_or_else(PoisonError::into_inner);
             *audio = (VecDeque::new(), 0);
-            self.shared.audio_exhausted.store(false, Ordering::Release);
             self.shared.set_clock(t);
         }
         self.shown_pts = f64::NAN;
@@ -552,14 +558,11 @@ impl Player {
     /// 推进时钟并按时间顺序返回本轮全部到期帧（供短循环影片缓存完整收齐整圈帧，不因偶发抖动漏帧）。
     pub fn tick_all(&mut self) -> Vec<Picture> {
         let now = Instant::now();
-        // 没有声音输出，或声音已经放完 / 耗尽（画面比声音长）：按墙上时钟走。
-        let audio_done = || {
-            let empty = self.shared.audio.lock().unwrap_or_else(PoisonError::into_inner).0.is_empty();
-            empty && (self.shared.eof.load(Ordering::Acquire) || self.shared.audio_exhausted.load(Ordering::Acquire))
-        };
-        if self.playing() && (self._audio.is_none() || audio_done() || (self.speed() - 1.0).abs() > 1e-3) {
+        // ASF/WMV 的音频包可能晚于画面包；短暂断供时也按墙上时钟推进，避免画面周期性停住。
+        let audio_empty = self.shared.audio.lock().unwrap_or_else(PoisonError::into_inner).0.is_empty();
+        if self.playing() && (self._audio.is_none() || audio_empty || (self.speed() - 1.0).abs() > 1e-3) {
             let dt = now.duration_since(self.wall).as_secs_f64();
-            self.shared.set_clock(self.shared.clock() + dt * self.speed());
+            self.shared.advance_clock(self.shared.clock() + dt * self.speed());
         }
         self.wall = now;
 
@@ -622,6 +625,8 @@ impl Drop for Player {
 
 fn decode_loop(mut dec: Decoder, s: &Shared, has_out: bool, rate: u32, channels: usize) {
     let lock = |m: &Mutex<VecDeque<Picture>>| m.lock().unwrap_or_else(PoisonError::into_inner).len();
+    let frame_bytes = u64::from(dec.info.width.max(1)).saturating_mul(u64::from(dec.info.height.max(1))).saturating_mul(4);
+    let hard_pictures = (MAX_PICTURE_BYTES / frame_bytes).clamp(MAX_PICTURES as u64, MAX_PICTURE_COUNT as u64) as usize;
     // 跳转后丢掉目标时间之前的画面 / 声音（关键帧到目标之间的那段）。
     let mut skip_before = 0.0f64;
     let mut handled_gen = 0u64;
@@ -655,7 +660,6 @@ fn decode_loop(mut dec: Decoder, s: &Shared, has_out: bool, rate: u32, channels:
                     let mut audio = s.audio.lock().unwrap_or_else(PoisonError::into_inner);
                     if s.seek_gen.load(Ordering::Acquire) == handled_gen {
                         *audio = (VecDeque::new(), 0);
-                        s.audio_exhausted.store(false, Ordering::Release);
                     }
                 }
                 *s.error.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -665,21 +669,22 @@ fn decode_loop(mut dec: Decoder, s: &Shared, has_out: bool, rate: u32, channels:
             }
             continue;
         }
-        let (audio_secs, audio_empty) = {
+        let (audio_secs, audio_end) = {
             let a = s.audio.lock().unwrap_or_else(PoisonError::into_inner);
             let samples: usize = a.0.iter().map(|(_, v)| v.len()).sum();
             let used = a.1.min(samples);
             let secs = (samples - used) as f64 / (f64::from(rate) * channels.max(1) as f64);
-            (secs, a.0.is_empty())
+            let end = a.0.back().map(|(pts, v)| pts + v.len() as f64 / (f64::from(rate) * channels.max(1) as f64));
+            (secs, end)
         };
         let pictures = lock(&s.pictures);
         let eof = s.eof.load(Ordering::Acquire);
-        if has_out && pictures >= HARD_MAX_PICTURES && audio_empty {
-            s.audio_exhausted.store(true, Ordering::Release);
-        }
-        let audio_ok = !has_out || audio_secs >= MIN_AUDIO_SECONDS || eof;
-        let audio_full = has_out && ((pictures > 0 && audio_secs >= MAX_AUDIO_SECONDS) || audio_secs >= HARD_MAX_AUDIO_SECONDS);
-        let full = (pictures >= MAX_PICTURES && audio_ok) || pictures >= HARD_MAX_PICTURES || audio_full;
+        // 队列里“有 0.3 秒声音”不代表这段声音还在播放时钟之后；WMV 的画面包可领先音频数秒。
+        let audio_ahead = audio_end.map_or(0.0, |end| end - s.clock());
+        let audio_ok = !has_out || (audio_secs >= MIN_AUDIO_SECONDS && audio_ahead >= MIN_AUDIO_AHEAD_SECONDS) || eof;
+        let audio_full =
+            has_out && ((pictures > 0 && audio_secs >= MAX_AUDIO_SECONDS && audio_ahead >= MIN_AUDIO_AHEAD_SECONDS) || audio_secs >= HARD_MAX_AUDIO_SECONDS);
+        let full = (pictures >= MAX_PICTURES && audio_ok) || pictures >= hard_pictures || audio_full;
         if full || eof {
             std::thread::sleep(Duration::from_millis(2));
             continue;
@@ -716,7 +721,6 @@ fn decode_loop(mut dec: Decoder, s: &Shared, has_out: bool, rate: u32, channels:
                         let mut audio = s.audio.lock().unwrap_or_else(PoisonError::into_inner);
                         if s.seek_gen.load(Ordering::Acquire) == handled_gen {
                             audio.0.push_back((pts, samples));
-                            s.audio_exhausted.store(false, Ordering::Release);
                         }
                     }
                 }
@@ -793,7 +797,7 @@ fn pull<T: Copy + Default>(out: &mut [T], s: &Shared, rate: u32, channels: usize
         written += n;
         let pos = used + n;
         // 时钟 = 这段的起点 + 已播样本。
-        s.set_clock(pts + (pos / channels.max(1)) as f64 / f64::from(rate));
+        s.advance_clock(pts + (pos / channels.max(1)) as f64 / f64::from(rate));
         if pos >= chunk.len() {
             a.0.pop_front();
             a.1 = 0;
@@ -977,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn seek_and_audio_exhausted_state_invariants() {
+    fn seek_state_invariants() {
         let shared = Arc::new(Shared { seek: AtomicU64::new(f64::NAN.to_bits()), ..Default::default() });
         shared.eof.store(true, Ordering::Release);
         shared.pictures.lock().unwrap_or_else(PoisonError::into_inner).push_back(Picture { pts: 5.0, width: 1, height: 1, rgba: vec![0; 4], wrap: false });
@@ -1002,6 +1006,23 @@ mod tests {
         assert!(shared.pictures.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
         assert!(shared.audio.lock().unwrap_or_else(PoisonError::into_inner).0.is_empty());
         assert_eq!(shared.seek_gen.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn overlapping_audio_timestamps_do_not_rewind_playback_clock() {
+        let shared = Shared { speed: AtomicU64::new(1.0f64.to_bits()), volume: AtomicU32::new(1.0f32.to_bits()), ..Default::default() };
+        shared.playing.store(true, Ordering::Release);
+        shared.set_clock(0.4);
+        {
+            let mut audio = shared.audio.lock().unwrap_or_else(PoisonError::into_inner);
+            audio.0.push_back((0.3, vec![0.1; 4]));
+            audio.0.push_back((0.25, vec![0.2; 4]));
+        }
+        let mut out = [0.0f32; 4];
+        pull(&mut out, &shared, 10, 2, |x| x);
+        assert!((shared.clock() - 0.5).abs() < 1e-9);
+        pull(&mut out, &shared, 10, 2, |x| x);
+        assert!((shared.clock() - 0.5).abs() < 1e-9);
     }
 
     #[test]

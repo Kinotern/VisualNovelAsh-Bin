@@ -930,9 +930,10 @@ fn skip(scale: f64) -> usize {
 
 impl Package {
     /// 各帧的绘制：每 `step` 个引擎帧一张，共 `count` 张。
-    fn draws(&self, play: &Play, step: usize, count: usize, task: &Task) -> Result<Vec<Vec<Draw>>> {
+    fn draws_with_values(&self, play: &Play, step: usize, count: usize, values: &eval::Variables, task: &Task) -> Result<Vec<Vec<Draw>>> {
         let (chara, name) = self.model.root(play)?;
         let mut sim = control::Simulation::new(&self.model, play);
+        sim.override_values(values);
         let mut out = Vec::with_capacity(count);
         for n in 0..count {
             task.check()?;
@@ -949,7 +950,12 @@ impl Package {
 
     /// 一张静止的图；一边最大 `max` 像素。
     pub fn still(&self, play: &Play, max: u32, task: &Task) -> Result<Image> {
-        let mut list = self.draws(play, 1, 1, task)?;
+        self.still_with_values(play, &eval::Variables::new(), max, task)
+    }
+
+    /// 游戏差分配置覆盖表情变量后的静止画面。
+    pub fn still_with_values(&self, play: &Play, values: &BTreeMap<String, f64>, max: u32, task: &Task) -> Result<Image> {
+        let mut list = self.draws_with_values(play, 1, 1, values, task)?;
         let view = View::of(&list, max)?;
         let textures = self.model.textures(&self.psb, skip(view.scale))?;
         let (w, h) = view.size();
@@ -961,17 +967,22 @@ impl Package {
     /// 各帧和每帧多少毫秒。长的少取些帧、缩小一些，免得占太多内存。
     pub fn frames(&self, play: &Play, max: u32, task: &Task) -> Result<(Vec<Image>, u32)> {
         let (step, count) = self.sampling(play);
-        self.frames_at(play, max, step, count, task)
+        self.frames_at(play, &eval::Variables::new(), max, step, count, task)
     }
 
     /// 交互预览：保持动作总时长，减少长时间线的光栅化帧数。
     pub fn preview_frames(&self, play: &Play, max: u32, task: &Task) -> Result<(Vec<Image>, u32)> {
-        let (step, count) = self.preview_sampling(play);
-        self.frames_at(play, max, step, count, task)
+        self.preview_frames_with_values(play, &eval::Variables::new(), max, task)
     }
 
-    fn frames_at(&self, play: &Play, max: u32, step: usize, count: usize, task: &Task) -> Result<(Vec<Image>, u32)> {
-        let list = self.draws(play, step, count, task)?;
+    /// 交互预览：在游戏配置的初始变量上播放时间线。
+    pub fn preview_frames_with_values(&self, play: &Play, values: &BTreeMap<String, f64>, max: u32, task: &Task) -> Result<(Vec<Image>, u32)> {
+        let (step, count) = self.preview_sampling(play);
+        self.frames_at(play, values, max, step, count, task)
+    }
+
+    fn frames_at(&self, play: &Play, values: &eval::Variables, max: u32, step: usize, count: usize, task: &Task) -> Result<(Vec<Image>, u32)> {
+        let list = self.draws_with_values(play, step, count, values, task)?;
         let mut view = View::of(&list, max)?;
         let bytes = view.width * view.scale * view.height * view.scale * 4.0 * count as f64;
         if bytes > f64::from(BUDGET) {

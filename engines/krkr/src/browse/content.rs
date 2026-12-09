@@ -866,6 +866,7 @@ fn psb_format(what: &str, p: &Psb) -> (String, String, &'static str) {
         Shell::None => "",
         Shell::Mdf => "zlib（mdf）",
         Shell::Psz(_) => "zlib（PSZ）",
+        Shell::Lz4 => "LZ4",
     };
     (format, crypt, zip)
 }

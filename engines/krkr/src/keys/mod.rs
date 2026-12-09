@@ -52,6 +52,8 @@ pub enum Scheme {
     Hxv4(#[serde(with = "arc_serde")] Arc<Keys>, #[serde(with = "arc_serde")] Arc<Filter>),
     /// NEKOPARA Vol. 1：Adler-32 四字节折叠后异或 0x1A，零值回退 0x23。
     NekoparaVol1,
+    /// NEKOPARA Vol. 2：首字节的异或量由明文 Adler-32 反推，其余字节沿用 Vol. 1 的折叠密钥。
+    NekoparaVol2,
 }
 
 impl std::fmt::Debug for Scheme {
@@ -65,6 +67,7 @@ impl Scheme {
         match self {
             Scheme::Plain => tr!("无", "none"),
             Scheme::NekoparaVol1 => "NEKOPARA Vol. 1 XOR",
+            Scheme::NekoparaVol2 => "NEKOPARA Vol. 2 XOR",
             Scheme::Byte { .. } => tr!("单字节异或", "single-byte XOR"),
             Scheme::Pair => tr!("双字节异或", "two-byte XOR"),
             Scheme::Rolling { .. } => tr!("滚动异或", "rolling XOR"),
@@ -76,7 +79,10 @@ impl Scheme {
     /// 是同一套参数吗。
     pub fn same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Scheme::Plain, Scheme::Plain) | (Scheme::Pair, Scheme::Pair) | (Scheme::NekoparaVol1, Scheme::NekoparaVol1) => true,
+            (Scheme::Plain, Scheme::Plain)
+            | (Scheme::Pair, Scheme::Pair)
+            | (Scheme::NekoparaVol1, Scheme::NekoparaVol1)
+            | (Scheme::NekoparaVol2, Scheme::NekoparaVol2) => true,
             (Scheme::Byte { shift: a }, Scheme::Byte { shift: b }) => a == b,
             (Scheme::Rolling { seed: a, period: p }, Scheme::Rolling { seed: b, period: q }) => (a, p) == (b, q),
             (Scheme::Cxdec(a), Scheme::Cxdec(b)) => a == b,
@@ -140,6 +146,13 @@ impl Scheme {
         match self {
             Scheme::Plain => {}
             Scheme::NekoparaVol1 => data.iter_mut().for_each(|b| *b ^= nekopara_vol1_key(hash)),
+            Scheme::NekoparaVol2 => anyhow::bail!(
+                "{}",
+                tr!(
+                    "NEKOPARA Vol. 2 需要完整成员的 Adler-32，不能逐块过滤或回封",
+                    "NEKOPARA Vol. 2 needs the full member Adler-32; chunk filtering and repacking are unavailable"
+                )
+            ),
             Scheme::Byte { shift } => data.iter_mut().for_each(|b| *b ^= (hash >> shift) as u8),
             Scheme::Pair => {
                 let (a, c) = ((hash >> 5) as u8, (hash >> 8) as u8);

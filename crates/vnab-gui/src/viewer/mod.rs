@@ -926,7 +926,11 @@ impl Viewer {
             },
             Msg::Loaded { .. } => {}
             Msg::Detail { generation, key, detail } if generation == self.load_gen => {
+                let selected = self.item_key().as_deref() == Some(key.as_str()) && self.variants.is_empty();
                 self.add_detail(key, detail);
+                if selected && let Some((c, i)) = self.item {
+                    self.select_item(c, i, None, cx);
+                }
                 self.cache_dirty = true;
                 batch.status = true;
                 batch.rows = true;
@@ -1248,11 +1252,18 @@ impl Viewer {
         self.facets = g.facets(&key);
         self.chosen = logic::resolve_facets(&self.facets, &self.settings.facets);
         // 无维度筛选覆盖时直接复用已缓存的详情列表，避免阻塞 UI 线程。
+        let dynamic = self.cats.get(c).and_then(|cat| cat.items.get(i)).is_some_and(|entry| entry.count.is_none());
         self.variants = if self.chosen.is_empty() {
-            self.details.get(&key).map(|d| d.variants.clone()).unwrap_or_else(|| g.variants(&key))
+            self.details.get(&key).map(|d| d.variants.clone()).unwrap_or_else(|| if dynamic { Vec::new() } else { g.variants(&key) })
         } else {
             g.variants_with(&key, &self.chosen)
         };
+        if dynamic
+            && self.variants.is_empty()
+            && let Some(pool) = &self.detail_pool
+        {
+            pool.prefer(&[key.clone()]);
+        }
         work::infos(g, key, self.variants.iter().map(|v| v.0.clone()).collect(), self.item_gen, self.tx.clone());
         self.refilter();
         self.thumbs_scroll = UniformListScrollHandle::new();

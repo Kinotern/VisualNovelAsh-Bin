@@ -13,8 +13,8 @@ use crate::names::{self, Names};
 use crate::xp3::{self, Archive};
 use crate::{ops, text};
 
-/// NEKOPARA Vol. 1 的 E-mote PSB 正文密钥；XP3 过滤方案经 Adler-32 校验后才使用。
-const NEKOPARA_VOL1_PSB_KEY: u32 = 742_877_301;
+/// NEKOPARA Vol. 1/2 的 E-mote PSB 正文密钥；XP3 过滤方案经 Adler-32 校验后才使用。
+const NEKOPARA_PSB_KEY: u32 = 742_877_301;
 
 /// 小写扩展名（不含点）。
 pub fn ext_of(name: &str) -> String {
@@ -260,7 +260,7 @@ pub struct Game {
     same_as_base_cache: std::sync::Mutex<HashMap<(usize, usize), bool>>,
     /// 启动脚本里挂载的自动搜索路径，按先后（读不出来是空的）。
     pub mounts: Vec<crate::autopath::Mount>,
-    /// PSB 解密密钥；显式设置优先，NEKOPARA Vol. 1 可由已验证的 XP3 方案自动选择。
+    /// PSB 解密密钥；显式设置优先，NEKOPARA Vol. 1/2 可由已验证的 XP3 方案自动选择。
     pub psb_key: Option<u32>,
     /// 用户指定的 DataPack（`.dat`）AES-CBC IV（`--datapack-iv` / 设置 `datapack_iv`）。
     pub datapack_iv: Vec<u8>,
@@ -704,7 +704,8 @@ impl Game {
                 intra_active_dups.insert(latest);
             }
         }
-        let psb_key = psb_key.or_else(|| archives.iter().any(|a| matches!(a.scheme.as_ref(), Some(Scheme::NekoparaVol1))).then_some(NEKOPARA_VOL1_PSB_KEY));
+        let psb_key = psb_key
+            .or_else(|| archives.iter().any(|a| matches!(a.scheme.as_ref(), Some(Scheme::NekoparaVol1 | Scheme::NekoparaVol2))).then_some(NEKOPARA_PSB_KEY));
         Ok(Self {
             root,
             work,
@@ -1368,7 +1369,7 @@ pub mod tests {
         let work = crate::samples::TempDir::new("nekopara-psb");
         let game = Game::open_full(Some(root.into()), Some(work.0.clone()), false, OpenOptions::default(), &Task::silent()).unwrap();
         let cache = crate::compose::Cache::default();
-        assert_eq!(game.psb_key, Some(NEKOPARA_VOL1_PSB_KEY));
+        assert_eq!(game.psb_key, Some(NEKOPARA_PSB_KEY));
         for (archive_name, prefix) in [
             ("emote.xp3", "アズキ/e-mote3.0アズキ私服a.psb"),
             ("emotewin.xp3", "アズキ/dx_e-mote3.0アズキ私服a.psb"),
@@ -1395,6 +1396,25 @@ pub mod tests {
             let icon = model.icons.first().unwrap();
             let image = icon.decode(&psb).unwrap();
             assert!(image.width > 0 && image.height > 0, "{archive_name}");
+        }
+    }
+
+    #[test]
+    fn nekopara_vol2_automatically_decrypts_emote_psb() {
+        let Ok(root) = std::env::var("NEKOPARA_VOL2_GAME") else { return };
+        let work = crate::samples::TempDir::new("nekopara-vol2-psb");
+        let game = Game::open_full(Some(root.into()), Some(work.0.clone()), false, OpenOptions::default(), &Task::silent()).unwrap();
+        assert_eq!(game.psb_key, Some(NEKOPARA_PSB_KEY));
+        for (archive_name, member) in [
+            ("emote.xp3", "アズキ/e-mote3.0アズキ制服a.psb"),
+            ("emotewin.xp3", "アズキ/dx_e-mote3.0アズキ制服a.psb"),
+            ("emotewin_low.xp3", "アズキ/dxlow_e-mote3.0アズキ制服a.psb"),
+        ] {
+            let archive = game.archives.iter().find(|a| a.name() == archive_name).unwrap();
+            let index = archive.find(member).unwrap();
+            let psb = game.parse_psb(&archive.read(index).unwrap()).unwrap();
+            assert!(psb.crypt.is_some_and(|crypt| crypt.body), "{archive_name}/{member}");
+            assert!(!psb.resources.is_empty(), "{archive_name}/{member}");
         }
     }
 

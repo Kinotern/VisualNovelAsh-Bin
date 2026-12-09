@@ -26,7 +26,8 @@ pub const PROTECTED: u32 = 0x8000_0000;
 /// 警告成员的名字开头。
 const NOTICE: &str = "$$$ This is a protected archive. $$$ ";
 
-const XP3_CACHE_MAGIC: &[u8] = b"VXP30002";
+// 0003：版权提示可能经 `neko` 名字块恢复；旧缓存的 notice/过滤器判断无效。
+const XP3_CACHE_MAGIC: &[u8] = b"VXP30004";
 
 /// 一段数据。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -347,11 +348,12 @@ impl Archive {
         self.apply_elif_names()
     }
 
-    /// Wamsoft 的 `eliF`/`File` 成对交错排列；`eliF` 同时保存 Adler-32 与游戏中的 UTF-16 路径。
+    /// Wamsoft 的 `eliF` 和 NEKOPARA Vol. 2 的 `neko` 块保存 Adler-32 与游戏中的 UTF-16 路径。
     /// 优先按相邻块配对并核对 Adler-32。仅在顺序不匹配时才按唯一校验值回退，避免大量 Adler 碰撞丢名。
     fn apply_elif_names(&mut self) -> Result<()> {
         let mut names: HashMap<u32, Option<String>> = HashMap::new();
         let mut ordered = vec![None; self.entries.len()];
+        let mut neko_ordered = Vec::new();
         let mut previous_name: Option<(u32, String)> = None;
         for c in &self.chunks {
             if let Chunk::File(index) = c {
@@ -363,7 +365,7 @@ impl Archive {
                 continue;
             }
             let Chunk::Other(tag, data) = c else { continue };
-            if tag != b"eliF" {
+            if tag != b"eliF" && tag != b"neko" {
                 previous_name = None;
                 continue;
             }
@@ -378,6 +380,9 @@ impl Archive {
                 continue;
             }
             previous_name = Some((hash, name.clone()));
+            if tag == b"neko" {
+                neko_ordered.push((hash, name.clone()));
+            }
             names
                 .entry(hash)
                 .and_modify(|old| {
@@ -386,6 +391,19 @@ impl Archive {
                     }
                 })
                 .or_insert(Some(name));
+        }
+        // `neko` 的名字表包括未设置 PROTECTED 的版权提示；按保护位筛选会使
+        // 整表错位并令有 Adler-32 碰撞的文件名无法恢复。
+        let hashed: Vec<usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| (e.raw_name.len() == 32 && e.raw_name.bytes().all(|b| b.is_ascii_hexdigit())).then_some(i))
+            .collect();
+        if neko_ordered.len() == hashed.len() && neko_ordered.iter().zip(&hashed).all(|((hash, _), &i)| self.entries[i].adler == *hash) {
+            for ((_, name), i) in neko_ordered.into_iter().zip(hashed) {
+                ordered[i] = Some(name);
+            }
         }
         for (index, e) in self.entries.iter_mut().enumerate() {
             if e.raw_name.len() == 32
@@ -400,6 +418,10 @@ impl Archive {
 
     fn has_elif(&self) -> bool {
         self.chunks.iter().any(|c| matches!(c, Chunk::Other(tag, _) if tag == b"eliF"))
+    }
+
+    fn has_neko_names(&self) -> bool {
+        self.chunks.iter().any(|c| matches!(c, Chunk::Other(tag, _) if tag == b"neko"))
     }
 
     /// 有没有 Hxv4 的名字表。
@@ -478,7 +500,9 @@ impl Archive {
     fn mark_notices(&mut self) {
         let hx = self.is_hxv4();
         for e in &mut self.entries {
-            let named = e.raw_name.starts_with(NOTICE) || (hx && e.raw_name == "\u{5000}");
+            // `neko` 块会把哈希化的版权提示恢复成真名；此时只看 raw_name
+            // 会把提示当成加密成员抽查，导致整包的 Adler-32 过滤器误判。
+            let named = e.name.starts_with(NOTICE) || e.raw_name.starts_with(NOTICE) || (hx && e.raw_name == "\u{5000}");
             e.notice = named && e.flags == 0 && matches!(e.segments.as_slice(), [s] if !s.packed());
         }
     }
@@ -494,6 +518,11 @@ impl Archive {
         if probes.is_empty() {
             self.problems
                 .push(tr!("封包里没有能核对过滤器的成员（都是空的）", "the archive has no member to check a filter against (all are empty)").to_owned());
+            return;
+        }
+        if !found.iter().any(|f| f.from == "--filter") && self.has_neko_names() && probes.iter().all(|&i| self.matches(i, &Scheme::NekoparaVol2)) {
+            self.scheme = Some(Scheme::NekoparaVol2);
+            self.scheme_from = "neko / Adler-32".into();
             return;
         }
         if !found.iter().any(|f| f.from == "--filter")
@@ -586,6 +615,15 @@ impl Archive {
     fn matches(&self, i: usize, scheme: &Scheme) -> bool {
         let Some(e) = self.entries.get(i) else { return false };
         let Ok(mut b) = self.unpacked(e) else { return false };
+        if matches!(scheme, Scheme::NekoparaVol2) {
+            if Adler::of(&b) == e.adler {
+                return true;
+            }
+            return nekopara_vol2_filter(e.adler, &b).is_some_and(|f| {
+                f.apply(0, &mut b);
+                Adler::of(&b) == e.adler
+            });
+        }
         if matches!(scheme, Scheme::NekoparaVol1) && Adler::of(&b) == e.adler {
             return true;
         }
@@ -631,6 +669,15 @@ impl Archive {
         if self.is_hxv4() && e.bindings.is_empty() {
             return Ok(());
         }
+        if matches!(s, Scheme::NekoparaVol2) {
+            ensure!(offset == 0 && data.len() as u64 == e.size, "NEKOPARA Vol. 2 needs the full member");
+            if Adler::of(data) == e.adler {
+                return Ok(());
+            }
+            let filter = nekopara_vol2_filter(e.adler, data).context("NEKOPARA Vol. 2 first byte could not be recovered")?;
+            filter.apply(0, data);
+            return Ok(());
+        }
         if matches!(s, Scheme::NekoparaVol1) && offset == 0 && data.len() as u64 == e.size && Adler::of(data) == e.adler {
             return Ok(());
         }
@@ -645,6 +692,17 @@ impl Archive {
             self.scheme.as_ref().with_context(|| trf!("{} 的过滤器不明，无法读取成员", "the filter of {} is unknown; members cannot be read", self.name()))?;
         if self.is_hxv4() && e.bindings.is_empty() {
             return Ok(EntryFilter::Plain);
+        }
+        if matches!(s, Scheme::NekoparaVol2) {
+            let raw = self.unpacked(e)?;
+            if Adler::of(&raw) == e.adler {
+                return Ok(EntryFilter::Plain);
+            }
+            let filter = nekopara_vol2_filter(e.adler, &raw).context("NEKOPARA Vol. 2 first byte could not be recovered")?;
+            let mut check = raw;
+            filter.apply(0, &mut check);
+            ensure!(Adler::of(&check) == e.adler, "NEKOPARA Vol. 2 Adler-32 mismatch");
+            return Ok(filter);
         }
         if matches!(s, Scheme::NekoparaVol1) && e.size <= 1 << 20 && Adler::of(&self.unpacked(e)?) == e.adler {
             return Ok(EntryFilter::Plain);
@@ -1117,11 +1175,22 @@ impl Archive {
     }
 }
 
+/// 由完整成员的 Adler-32 反推 NEKOPARA Vol. 2 首字节的异或值。
+fn nekopara_vol2_filter(adler: u32, raw: &[u8]) -> Option<EntryFilter> {
+    let (&first, rest) = raw.split_first()?;
+    let key = crate::keys::nekopara_vol1_key(adler);
+    let sum = rest.iter().map(|&b| u64::from(b ^ key)).sum::<u64>() % 65_521;
+    let plain_first = (u64::from(adler & 0xFFFF) + 65_521 - 1 - sum) % 65_521;
+    let plain_first = u8::try_from(plain_first).ok()?;
+    Some(EntryFilter::FirstByte { first: first ^ plain_first, rest: key })
+}
+
 /// 单成员预计算的过滤状态：对同一成员多次分段或流式读取时只算一次（避免重复跑 Cxdec VM）。
 #[derive(Debug, Clone)]
 pub(crate) enum EntryFilter {
     Plain,
     Byte(u8),
+    FirstByte { first: u8, rest: u8 },
     Pair(u8, u8),
     Rolling(Vec<u8>),
     Cxdec(crate::cxdec::PreparedState),
@@ -1132,6 +1201,7 @@ impl EntryFilter {
         Ok(match scheme {
             Scheme::Plain => Self::Plain,
             Scheme::NekoparaVol1 => Self::Byte(crate::keys::nekopara_vol1_key(hash)),
+            Scheme::NekoparaVol2 => bail!("NEKOPARA Vol. 2 needs the full member"),
             Scheme::Byte { shift } => Self::Byte((hash >> shift) as u8),
             Scheme::Pair => Self::Pair((hash >> 5) as u8, (hash >> 8) as u8),
             Scheme::Rolling { seed, period } => {
@@ -1160,6 +1230,9 @@ impl EntryFilter {
                 if *k != 0 {
                     data.iter_mut().for_each(|b| *b ^= *k);
                 }
+            }
+            Self::FirstByte { first, rest } => {
+                data.iter_mut().zip(offset..).for_each(|(b, at)| *b ^= if at == 0 { *first } else { *rest });
             }
             Self::Pair(a, c) => {
                 data.iter_mut().zip(offset..).for_each(|(b, at)| *b ^= if at <= 0x64 || at & 4 != 0 { *a } else { *c });
@@ -1503,11 +1576,64 @@ pub mod tests {
         a.apply_elif_names().unwrap();
         assert_eq!(a.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["image/first.png", "image/second.png"]);
 
+        let mut neko = a.clone();
+        neko.entries[0].name = neko.entries[0].raw_name.clone();
+        neko.chunks = vec![make_elif("bgm/bgm_01.ogg.sli"), Chunk::File(0)];
+        if let Chunk::Other(tag, _) = &mut neko.chunks[0] {
+            *tag = *b"neko";
+        }
+        neko.apply_elif_names().unwrap();
+        assert_eq!(neko.entries[0].name, "bgm/bgm_01.ogg.sli");
+
         let mut plain = Archive::open(&path, &[Found { scheme: Scheme::Plain, from: String::new() }]).unwrap();
         plain.scheme = Some(Scheme::NekoparaVol1);
         plain.entries[0].flags = PROTECTED;
         assert_eq!(plain.read(0).unwrap(), b"first");
         assert_eq!(plain.head(0, 5).unwrap(), b"first");
+    }
+
+    #[test]
+    fn nekopara_vol2_installed_archives_restore_names_and_content() {
+        let Ok(root) = std::env::var("NEKOPARA_VOL2_GAME") else { return };
+        for archive in ["patch.xp3", "data.xp3", "emote.xp3", "voice.xp3"] {
+            let a = Archive::open(&Path::new(&root).join(archive), &[]).unwrap();
+            assert!(a.scheme.as_ref().is_some_and(|s| s.same(&Scheme::NekoparaVol2)), "{archive}: {:?}", a.problems);
+            assert!(a.entries.iter().any(|e| e.name.contains('/')), "{archive}: names were not restored");
+            if archive == "data.xp3" {
+                let startup = a.find("startup.tjs").unwrap();
+                assert!(a.read(startup).unwrap().starts_with(b"TJS2100"));
+            }
+            for (i, _) in a.entries.iter().enumerate().filter(|(_, e)| !e.notice && e.size > 0).take(3) {
+                let bytes = a.read(i).unwrap();
+                assert!(a.verify(i, &bytes), "{archive}: {i}");
+                assert_eq!(a.head(i, 16).unwrap(), bytes[..bytes.len().min(16)]);
+            }
+        }
+    }
+
+    #[test]
+    fn nekopara_extra_installed_archives_ignore_hashed_notice() {
+        let Ok(root) = std::env::var("NEKOPARA_EXTRA_GAME") else { return };
+        for archive in ["data.xp3", "bgm.xp3", "bgimage.xp3", "emote.xp3", "emotedx.xp3", "koneko.xp3", "steam.xp3"] {
+            let a = Archive::open(&Path::new(&root).join(archive), &[]).unwrap();
+            assert!(a.scheme.as_ref().is_some_and(|s| s.same(&Scheme::NekoparaVol2)), "{archive}: {:?}", a.problems);
+            for (i, _) in a.entries.iter().enumerate().filter(|(_, e)| !e.notice && e.size > 0).take(3) {
+                let bytes = a.read(i).unwrap_or_else(|e| panic!("{archive}/{i}: {e:#}"));
+                assert!(a.verify(i, &bytes), "{archive}/{i}");
+            }
+            if matches!(archive, "bgimage.xp3" | "emote.xp3" | "emotedx.xp3" | "steam.xp3") {
+                assert_eq!(a.entries.iter().filter(|e| e.notice).count(), 1, "{archive}");
+            }
+            assert!(
+                a.entries.iter().filter(|e| e.raw_name.len() == 32 && e.raw_name.bytes().all(|b| b.is_ascii_hexdigit())).all(|e| e.name != e.raw_name),
+                "{archive}: unresolved hashed names"
+            );
+            if matches!(archive, "emote.xp3" | "emotedx.xp3") {
+                let i = a.entries.iter().position(|e| e.name.ends_with(".psb")).unwrap();
+                let bytes = a.read(i).unwrap();
+                crate::psb::Psb::parse_key(&bytes, Some(742_877_301)).unwrap_or_else(|e| panic!("{archive}/{i}: {e:#}"));
+            }
+        }
     }
 
     /// 新建一个封包：(名字, 内容, 压缩)。

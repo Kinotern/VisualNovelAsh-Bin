@@ -545,6 +545,123 @@ pub fn load(
         vec![format!("{} Hz", a.rate), trf!("{} 声道", "{} ch", a.channels.len()), format!("{}:{:04.1}", (secs / 60.0) as u32, secs % 60.0)]
     };
     match kind {
+        Kind::Psz => {
+            use vnab_psb::{emote, psb::Psb};
+
+            let psb = Psb::parse(b).or_else(|_| Psb::parse_key(b, Some(742_877_301)))?;
+            if let Some(secret) = psb.crypt {
+                notes.push(trf!(
+                    "PSB xorshift128：密钥 0x{:08X}，文件头={}，正文={}",
+                    "PSB xorshift128: key 0x{:08X}, header={}, body={}",
+                    secret.key,
+                    secret.header,
+                    secret.body
+                ));
+            }
+            let (source, tree, _) = psb.to_text_tree_and_lines(20_000, &[]);
+            let structure =
+                Body::text_with_tree(lines(&source), None, (!tree.nodes.is_empty()).then_some(tree)).with_syntax(vnab_core::browse::TextSyntax::ValueTree);
+            let info = info_line(
+                kinds::describe(kind, b),
+                &format!("PSB v{}", psb.version),
+                &crypt,
+                "zlib（PSZ）",
+                Some(b.len() as u64),
+                &[crate::many(psb.resources.len() + psb.extras.len(), "个资源", "resources")],
+            );
+            if emote::is_motion(&psb) {
+                let psb = Arc::new(psb);
+                match emote::Model::open(&psb) {
+                    Ok(model) => {
+                        let package = emote::Package { psb, model };
+                        notes.extend(emote::describe(&package.model));
+                        let mut result = match package.model.plays().first() {
+                            Some((_, play)) => match package.still(play, 1024, task) {
+                                Ok(image) => {
+                                    let mut content = mk(
+                                        info.clone(),
+                                        Body::Image(vec![Frame { width: image.width, height: image.height, channels: 4, pixels: image.rgba, delay_ms: 0 }]),
+                                    );
+                                    content.merged = Some(Box::new(vnab_core::browse::Merged { info: info.clone(), notes: Vec::new(), body: structure }));
+                                    content
+                                }
+                                Err(e) if vnab_core::task::is_cancelled(&e) => return Err(e),
+                                Err(e) => {
+                                    notes.push(trf!("默认姿势暂时画不出：{e:#}", "Cannot render the default pose: {e:#}"));
+                                    mk(info, structure)
+                                }
+                            },
+                            None => mk(info, structure),
+                        };
+                        result.notes = notes;
+                        result.merge_inspect(emote::inspect(&package.model));
+                        return Ok(result);
+                    }
+                    Err(e) => notes
+                        .push(trf!("动作模型未能解析，仍可查看 PSB 结构：{e:#}", "Motion model could not be parsed; the PSB structure is available: {e:#}")),
+                }
+            }
+            return Ok(Content { notes, ..mk(info, structure) });
+        }
+        Kind::Tag => {
+            let markers = crate::tag::parse(b)?;
+            let lines: Vec<String> = markers
+                .iter()
+                .enumerate()
+                .map(|(i, m)| format!("{i:03}  {:<12}  {}  ({:.3} s)", m.label, m.position, f64::from(m.position) / 1000.0))
+                .collect();
+            let rows: Vec<Row> = markers
+                .iter()
+                .enumerate()
+                .map(|(i, m)| Row {
+                    pos: i.to_string(),
+                    label: m.label.clone(),
+                    op: m.position.to_string(),
+                    args: format!("{:.3} s", f64::from(m.position) / 1000.0),
+                    comment: String::new(),
+                    line: i,
+                    cells: Vec::new(),
+                })
+                .collect();
+            notes.push(
+                tr!(
+                    "每条记录含 20 字节标签与 32 位位置值；秒数按毫秒推算，原始数值同时保留",
+                    "Each record has a 20-byte label and a 32-bit position; seconds are inferred as milliseconds, and the raw value is retained"
+                )
+                .to_owned(),
+            );
+            let info = info_line(kinds::describe(kind, b), "", &crypt, "", Some(b.len() as u64), &[crate::many(markers.len(), "个标记", "markers")]);
+            return Ok(Content { notes, ..mk(info, Body::text(lines, Some(Table::new(TableKind::Script, rows)))) });
+        }
+        Kind::Lv => {
+            anyhow::ensure!(b.len().is_multiple_of(4), "{}", tr!("LV 浮点序列长度不是 4 的倍数", "LV float sequence length is not a multiple of four"));
+            let values: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().expect("four bytes"))).collect();
+            anyhow::ensure!(values.iter().all(|v| v.is_finite()), "{}", tr!("LV 曲线含无效浮点值", "LV curve contains an invalid float"));
+            let mut lines = Vec::with_capacity(values.len());
+            let mut rows = Vec::with_capacity(values.len());
+            for (i, value) in values.iter().enumerate() {
+                let seconds = i as f64 / 60.0;
+                lines.push(format!("{i:04}  {seconds:7.3} s  {value:.5}"));
+                rows.push(Row {
+                    pos: i.to_string(),
+                    label: format!("{seconds:.3} s"),
+                    op: format!("{value:.5}"),
+                    args: String::new(),
+                    comment: String::new(),
+                    line: i,
+                    cells: Vec::new(),
+                });
+            }
+            notes.push(
+                tr!(
+                    "与同名 OGG 配对的语音口型/强度采样；样本约每秒 60 个，不是音频流",
+                    "Voice lip-sync/intensity samples paired with the matching OGG, about 60 per second; not audio"
+                )
+                .to_owned(),
+            );
+            let info = info_line(kinds::describe(kind, b), "f32 LE", &crypt, "", Some(b.len() as u64), &[crate::many(values.len(), "个采样", "samples")]);
+            return Ok(Content { notes, ..mk(info, Body::text(lines, Some(Table::new(TableKind::Script, rows)))) });
+        }
         Kind::Ogg | Kind::Wav => {
             let (mut a, format, mut inspect) = vnab_core::media::decode_audio_inspect(b)?;
             let info = if kind == Kind::Wav {
@@ -670,7 +787,13 @@ pub fn load(
         {
             let raw_wk = crate::fsx::read_text(&e.saved)?;
             let wk = raw_wk.strip_prefix('\u{FEFF}').unwrap_or(&raw_wk);
-            let encoding = if kinds::has_strings(kind) { kinds::declared(kind, wk).ok().map(crate::text::Codepage::name).unwrap_or("") } else { "" };
+            let encoding = if kind == Kind::Cstl {
+                "UTF-8"
+            } else if kinds::has_strings(kind) {
+                kinds::declared(kind, wk).ok().map(crate::text::Codepage::name).unwrap_or("")
+            } else {
+                ""
+            };
             let info = info_line(kinds::describe(kind, b), encoding, &crypt, kinds::compression(kind, b), Some(b.len() as u64), &[]);
             notes.insert(
                 0,
@@ -725,7 +848,7 @@ pub fn load(
                 ));
             }
             // 有字符串的写出用的编码；压缩照格式（CST 的压缩长度为 0 时是不压缩的）。
-            let encoding = if kinds::has_strings(kind) { cp.name() } else { "" };
+            let encoding = if kind == Kind::Cstl || kinds::has_strings(kind) { cp.name() } else { "" };
             let info = info_line(kinds::describe(kind, b), encoding, &crypt, kinds::compression(kind, b), Some(b.len() as u64), &[]);
             let body = text_body(kind, &text);
             add_save_notes(&mut notes, save_ok.as_ref());

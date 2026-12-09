@@ -63,8 +63,12 @@ impl CgVariant {
         Self { text, base, layers }
     }
 
-    /// 各层的图片名（不带扩展名），以 `base` 作底图名（就是 [`Self::base`]；查看器列其他尺寸时换成那个图层组的名字）。
+    /// 图片名（不带扩展名）：单张 CG 直接用 `base`；分槽 CG 按各槽生成图层名。
+    /// 查看器列其他尺寸时可把 `base` 换成对应图层组的名字。
     pub fn files_with(&self, base: &str) -> Vec<String> {
+        if self.layers.is_empty() && !self.text.contains(',') {
+            return (!base.is_empty()).then(|| base.to_owned()).into_iter().collect();
+        }
         self.layers.iter().map(|(k, code)| format!("{base}_{}{code}", "0".repeat(*k))).collect()
     }
 }

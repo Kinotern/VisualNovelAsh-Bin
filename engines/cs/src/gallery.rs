@@ -18,7 +18,7 @@
 //! * 背景：背景表里列的图，以及剧本里显示过这些图的命令显示的其他图。
 //! * 其余图层组归“其他素材”，按剧本里引用它的命令分节（命令名原样），查看器默认不显示。
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::cglist::CgGroup;
 use crate::charlist::{self, Category, Character, Preset};
@@ -163,6 +163,7 @@ impl Gallery {
         for p in [&paths.charlist, &paths.bglist, &paths.cglist, &paths.nametable] {
             o.opt(p);
         }
+        o.strs(&paths.cglist_extra);
         o.n(self.plans.len());
         for p in &self.plans {
             for s in [&p.label, &p.part, &p.variant, &p.name, &p.group, &p.size] {
@@ -182,7 +183,7 @@ impl Gallery {
     /// [`Gallery::to_bytes`] 的反操作；数据不完整、方案编号越界时返回 None。
     pub fn from_bytes(b: &[u8]) -> Option<(Self, TablePaths)> {
         let mut i = In(b);
-        let paths = TablePaths { charlist: i.opt()?, bglist: i.opt()?, cglist: i.opt()?, nametable: i.opt()? };
+        let paths = TablePaths { charlist: i.opt()?, bglist: i.opt()?, cglist: i.opt()?, nametable: i.opt()?, cglist_extra: i.strs()? };
         let plans = (0..i.count()?)
             .map(|_| Some(Plan { label: i.s()?, part: i.s()?, variant: i.s()?, name: i.s()?, group: i.s()?, size: i.s()?, layers: i.strs()? }))
             .collect::<Option<Vec<_>>>()?;
@@ -415,13 +416,24 @@ pub fn build(members: &[String], t: &Tables) -> Gallery {
     sorted_layers.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
     let by_name: HashMap<String, &Layers> = sorted_layers.iter().map(|(k, g)| (k.clone(), *g)).collect();
     let ext_suffix = format!(".{}", t.ext).to_lowercase();
-    let present_stems: HashSet<String> = members
-        .iter()
-        .filter_map(|m| {
-            let low = m.to_lowercase();
-            low.strip_suffix(&ext_suffix).map(str::to_owned)
-        })
-        .collect();
+    // image.lst 会给封包成员加 `evimage\` 之类的虚拟目录，CG 表却只写短名。
+    // 同名短名若对应多张图，就要求表里写完整虚拟路径，不擅自挑一张。
+    let mut image_by_stem: HashMap<String, Vec<&String>> = HashMap::new();
+    for member in members {
+        let lower = member.replace('/', "\\").to_lowercase();
+        let Some(stem) = lower.strip_suffix(&ext_suffix) else { continue };
+        image_by_stem.entry(stem.to_owned()).or_default().push(member);
+        if let Some((_, leaf)) = stem.rsplit_once('\\') {
+            image_by_stem.entry(leaf.to_owned()).or_default().push(member);
+        }
+    }
+    let resolve_image = |stem: &str| -> Option<&String> {
+        let key = stem.replace('/', "\\").to_lowercase();
+        match image_by_stem.get(&key)?.as_slice() {
+            [member] => Some(*member),
+            _ => None,
+        }
+    };
     let mut used: HashSet<String> = HashSet::new();
     let mut out = Gallery::default();
 
@@ -527,9 +539,6 @@ pub fn build(members: &[String], t: &Tables) -> Gallery {
     }
 
     // CG：鉴赏表的组，一个差分一个方案。
-    let has = |f: &String| {
-        if f.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) { present_stems.contains(f.as_str()) } else { present_stems.contains(&f.to_lowercase()) }
-    };
     for g in &t.cg {
         let mut plans = Vec::new();
         let mut sizes: Vec<String> = Vec::new();
@@ -540,14 +549,14 @@ pub fn build(members: &[String], t: &Tables) -> Gallery {
             let mut versions: Vec<(String, String)> = vec![(String::new(), base.clone())];
             let mut more: Vec<&Layers> = prefix_matches(&sorted_layers, &lower)
                 .iter()
-                .filter(|(_, g)| g.name.len() > base.len() && v.files_with(&g.name).iter().all(has))
+                .filter(|(_, g)| g.name.len() > base.len() && v.files_with(&g.name).iter().all(|f| resolve_image(f).is_some()))
                 .map(|(_, g)| *g)
                 .collect();
             more.sort_by_key(|g| (g.name.len(), g.name.to_lowercase()));
             versions.extend(more.into_iter().map(|g| (g.name[base.len()..].to_owned(), g.name.clone())));
             for (size, name) in versions {
                 let need = v.files_with(&name);
-                let lost: Vec<String> = need.iter().filter(|f| !has(f)).cloned().collect();
+                let lost: Vec<String> = need.iter().filter(|f| resolve_image(f).is_none()).cloned().collect();
                 if need.is_empty() || !lost.is_empty() {
                     out.missing.push(format!("CG {} · {}: {}", g.name, v.text, lost.join(", ")));
                     continue;
@@ -561,10 +570,10 @@ pub fn build(members: &[String], t: &Tables) -> Gallery {
                     label: v.text.clone(),
                     part: String::new(),
                     variant: String::new(),
-                    name: file_name(&format!("{}{size}", v.text)),
+                    name: file_name(&format!("{}_{}{size}", g.name, v.text)),
                     group: name,
                     size,
-                    layers: need.iter().map(|f| format!("{f}.{}", t.ext)).collect(),
+                    layers: need.iter().filter_map(|f| resolve_image(f).cloned()).collect(),
                 });
             }
         }
@@ -582,7 +591,7 @@ pub fn build(members: &[String], t: &Tables) -> Gallery {
             .iter()
             .filter(|m| is_image(m))
             .filter(|m| {
-                let s = stem(m).to_lowercase();
+                let s = stem(m).rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
                 listed.contains(&s) || (!by_name.contains_key(&s) && t.refs.get(&s).is_some_and(|c| c.iter().any(|c| cmds.contains(c))))
             })
             .cloned()
@@ -603,6 +612,40 @@ pub fn build(members: &[String], t: &Tables) -> Gallery {
         out.sprites.push(Group {
             section: other_section(t.refs.get(&lower)),
             name: g.name.clone(),
+            other: true,
+            sizes: vec![String::new()],
+            variants: none(),
+            plans,
+        });
+    }
+    // 单张 HG 不符合分槽命名，也可能没有出现在鉴赏表或剧本引用中。
+    // 只补入尚未被任何方案使用的成员，保留 image.lst 给出的虚拟目录供定位。
+    let covered: HashSet<String> = out.plans.iter().flat_map(|p| &p.layers).map(|name| name.replace('/', "\\").to_lowercase()).collect();
+    let mut loose: BTreeMap<String, Vec<&String>> = BTreeMap::new();
+    for member in members.iter().filter(|m| is_image(m)) {
+        if covered.contains(&member.replace('/', "\\").to_lowercase()) {
+            continue;
+        }
+        let dir = member.rsplit_once(['/', '\\']).map_or("", |(dir, _)| dir);
+        loose.entry(dir.to_owned()).or_default().push(member);
+    }
+    for (dir, files) in loose {
+        let mut plans = Vec::with_capacity(files.len());
+        for member in files {
+            plans.push(out.plans.len());
+            out.plans.push(Plan {
+                label: member.rsplit(['/', '\\']).next().unwrap_or(member).to_owned(),
+                part: String::new(),
+                variant: String::new(),
+                name: file_name(stem(member)),
+                group: dir.clone(),
+                size: String::new(),
+                layers: vec![(*member).clone()],
+            });
+        }
+        out.sprites.push(Group {
+            section: tr!("未列入鉴赏表", "Outside gallery tables").to_owned(),
+            name: if dir.is_empty() { tr!("封包根目录", "Archive root").to_owned() } else { dir },
             other: true,
             sizes: vec![String::new()],
             variants: none(),
@@ -651,6 +694,37 @@ mod tests {
             padding: 0,
         }
         .groups(crate::text::Codepage::Cp932)
+    }
+
+    /// image.lst 的虚拟目录和 CG 表里的短名必须对应到同一张 HG；单图条目无需分槽。
+    #[test]
+    fn static_cg_resolves_virtual_image_path() {
+        let members = vec!["evimage\\CG3_01a.hg3".to_owned(), "CG3_02a.hg3".to_owned()];
+        let data = build(&members, &Tables { cg: cg(&["CG3_01a", "CG3_02a"]), ext: "hg3".into(), ..Tables::default() });
+        assert_eq!(data.cg.len(), 1);
+        assert_eq!(data.cg[0].plans.len(), 2);
+        assert_eq!(data.plans[data.cg[0].plans[0]].layers, ["evimage\\CG3_01a.hg3"]);
+        assert_eq!(data.plans[data.cg[0].plans[1]].layers, ["CG3_02a.hg3"]);
+        assert!(data.missing.is_empty());
+    }
+
+    #[test]
+    fn ambiguous_short_image_name_is_not_guessed() {
+        let members = vec!["evimage\\same.hg3".to_owned(), "system\\same.hg3".to_owned()];
+        let data = build(&members, &Tables { cg: cg(&["same"]), ext: "hg3".into(), ..Tables::default() });
+        assert!(data.cg.is_empty());
+        assert_eq!(data.missing.len(), 1);
+    }
+
+    #[test]
+    fn uncatalogued_images_keep_virtual_directories_without_repeating_cg() {
+        let members = vec!["evimage\\CG3_01a.hg3".to_owned(), "bgimage\\room.hg3".to_owned(), "sysimage\\icon.hg3".to_owned()];
+        let data = build(&members, &Tables { cg: cg(&["CG3_01a"]), ext: "hg3".into(), ..Tables::default() });
+        let other: Vec<&Plan> = data.sprites.iter().filter(|g| g.other).flat_map(|g| g.plans.iter().map(|&i| &data.plans[i])).collect();
+        assert_eq!(other.len(), 2);
+        assert!(other.iter().any(|p| p.layers == ["bgimage\\room.hg3"]));
+        assert!(other.iter().any(|p| p.layers == ["sysimage\\icon.hg3"]));
+        assert!(!other.iter().any(|p| p.layers == ["evimage\\CG3_01a.hg3"]));
     }
 
     /// 名字都是随便起的（不像任何一个游戏），分类只靠表格和剧本。
@@ -704,7 +778,11 @@ mod tests {
         let none_ref = other_section(None);
         let put = other_section(Some(&BTreeSet::from(["put".to_owned()])));
         // 两级：人物 → 服装（预设名），缩略图按立绘文件分节；同一文件里同名的服装各成一节。
-        assert_eq!(groups, [("人物甲", "乙", false), ("人物甲", "甲", false), (none_ref.as_str(), "zq01x", true), (put.as_str(), "yy", true)]);
+        assert_eq!(&groups[..2], [("人物甲", "乙", false), ("人物甲", "甲", false)]);
+        assert!(groups.contains(&(none_ref.as_str(), "zq01x", true)));
+        assert!(groups.contains(&(put.as_str(), "yy", true)));
+        let uncatalogued = g.sprites.iter().find(|s| s.other && s.name == tr!("封包根目录", "Archive root")).unwrap();
+        assert_eq!(uncatalogued.plans.len(), 3);
         let (yi, jia) = (&g.sprites[0], &g.sprites[1]);
         assert_eq!(jia.sizes, ["", "big"]);
         let shown = |s: &Group, size: &str| s.plans_of(&g.plans, size, "").map(|i| format!("{}/{}", g.plans[i].part, g.plans[i].label)).collect::<Vec<_>>();

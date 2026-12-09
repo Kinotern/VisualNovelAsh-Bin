@@ -276,6 +276,57 @@ pub fn read_if_exists(p: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// `startup.xml` 的 `<int>` 可直接指向 KIF，也可指向文本 `.lst`；清单行形如
+/// `image\\bgimage/image_bg.int`，斜杠前是类别下的虚拟目录，后面是根目录的封包名。
+/// 返回的前缀以 `\\` 结尾，直接封包的前缀为空。
+pub fn category_archives(root: &Path, category: &crate::vpath::Category) -> Result<Vec<(String, PathBuf)>> {
+    let spec = &category.int;
+    if spec.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !Path::new(spec).extension().is_some_and(|e| e.eq_ignore_ascii_case("lst")) {
+        let p = root.join(spec);
+        return Ok(p.is_file().then_some((String::new(), p)).into_iter().collect());
+    }
+    let list = root.join(spec);
+    let bytes = std::fs::read(&list).with_context(|| trf!("无法读取封包清单 {}", "Cannot read archive list {}", list.display()))?;
+    let text = std::str::from_utf8(&bytes).with_context(|| trf!("封包清单 {} 不是 UTF-8 文本", "Archive list {} is not UTF-8 text", list.display()))?;
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (virtual_dir, archive) = line.split_once('/').with_context(|| trf!("{} 第 {} 行缺少 /", "{} line {} is missing /", list.display(), i + 1))?;
+        let virtual_dir = virtual_dir.replace('/', "\\");
+        let prefix = virtual_dir.strip_prefix(&category.name).and_then(|s| s.strip_prefix('\\'));
+        let prefix = prefix.filter(|s| !s.is_empty() && s.split('\\').all(|part| !part.is_empty() && part != "." && part != "..")).with_context(|| {
+            trf!("{} 第 {} 行的虚拟目录不属于类别 {}", "{} line {} has a virtual directory outside category {}", list.display(), i + 1, category.name)
+        })?;
+        anyhow::ensure!(
+            Path::new(archive).file_name().and_then(|n| n.to_str()) == Some(archive)
+                && Path::new(archive).extension().is_some_and(|e| e.eq_ignore_ascii_case("int")),
+            "{}",
+            trf!("{} 第 {} 行的封包名无效", "{} line {} has an invalid archive name", list.display(), i + 1)
+        );
+        let p = root.join(archive);
+        anyhow::ensure!(
+            p.is_file() && is_kif(&p)?,
+            "{}",
+            trf!("{} 第 {} 行引用的 {} 不是 KIF 封包", "{} line {} refers to {} which is not a KIF archive", list.display(), i + 1, archive)
+        );
+        anyhow::ensure!(
+            seen.insert((prefix.to_ascii_lowercase(), archive.to_ascii_lowercase())),
+            "{}",
+            trf!("{} 第 {} 行重复", "{} line {} is duplicated", list.display(), i + 1)
+        );
+        out.push((format!("{prefix}\\"), p));
+    }
+    anyhow::ensure!(!out.is_empty(), "{}", trf!("封包清单 {} 没有条目", "Archive list {} has no entries", list.display()));
+    Ok(out)
+}
+
 impl Game {
     /// `root` 为空时看当前目录是不是游戏目录；工作目录默认 `<游戏>\workplace`。
     pub fn new(root: Option<PathBuf>, work: Option<PathBuf>, task: &vnab_core::Task) -> Result<Self> {
@@ -425,6 +476,10 @@ impl Game {
 
     /// 一个资源的种类：看签名，没有签名的 SET、CG 鉴赏表看脚本里写的表格位置。
     pub fn kind_of(&mut self, t: &Target, b: &[u8]) -> Result<crate::kinds::Kind> {
+        let signed = crate::kinds::detect(&t.name(), b);
+        if signed != crate::kinds::Kind::Other {
+            return Ok(signed);
+        }
         let int = match t {
             Target::Member { int, .. } => Some(int.name()),
             Target::Loose { rel, .. } => {
@@ -489,7 +544,8 @@ impl Game {
         let patches = self.patches()?;
         let patched = |m: &str| patches.find(m).map(|(a, i)| Target::Member { int: a.clone(), index: i });
         let dir = root.join(&cat.dir);
-        let has_int = !cat.int.is_empty() && root.join(&cat.int).is_file();
+        let archive_refs = category_archives(&root, &cat)?;
+        let has_int = !archive_refs.is_empty();
         if rest.is_empty() {
             let mut loose: Vec<PathBuf> = if cat.dir.is_empty() || !dir.is_dir() { Vec::new() } else { walk(&dir)? };
             anyhow::ensure!(
@@ -509,18 +565,37 @@ impl Game {
             });
             let shadowed: std::collections::HashSet<String> = loose.iter().map(|p| crate::merged::normal(&member_name(&dir, p))).collect();
             let mut out: Vec<Target> = loose.iter().map(|p| patched(&member_name(&dir, p)).unwrap_or_else(|| Target::loose(p, &root))).collect();
-            if has_int {
-                let int = self.open(&cat.int)?;
-                out.extend(
-                    (0..int.archive.entries.len())
-                        .filter(|&i| {
-                            let n = &int.archive.entries[i].name;
-                            wanted(n) && !shadowed.contains(&crate::merged::normal(n))
-                        })
-                        .map(|index| patched(&int.archive.entries[index].name).unwrap_or_else(|| Target::Member { int: int.clone(), index })),
-                );
+            for (prefix, path) in &archive_refs {
+                let int = self.open(&file_name(path))?;
+                out.extend((0..int.archive.entries.len()).filter_map(|index| {
+                    let member = &int.archive.entries[index].name;
+                    let virtual_name = format!("{prefix}{member}");
+                    (wanted(member) && !shadowed.contains(&crate::merged::normal(&virtual_name)))
+                        .then(|| patched(member).unwrap_or_else(|| Target::Member { int: int.clone(), index }))
+                }));
             }
             return Ok(Some(out));
+        }
+        if cat.int.to_ascii_lowercase().ends_with(".lst") {
+            let name = rest.trim_start_matches(['\\', '/']).replace('/', "\\");
+            let selected = archive_refs
+                .iter()
+                .find_map(|(prefix, path)| name.get(..prefix.len()).filter(|head| head.eq_ignore_ascii_case(prefix)).map(|_| (prefix, path)));
+            let (prefix, path) =
+                selected.with_context(|| trf!("{input}：封包清单 {} 中没有对应的目录", "{input}: archive list {} has no matching directory", cat.int))?;
+            let member = name.get(prefix.len()..).unwrap_or_default();
+            anyhow::ensure!(!member.is_empty(), "{}", trf!("{input}：缺少成员名", "{input}: missing member name"));
+            let member = if member.rsplit(['\\', '/']).next().unwrap_or(member).contains('.') { member.to_owned() } else { format!("{member}.{}", cat.ext) };
+            if let Some(t) = patched(&member) {
+                return Ok(Some(vec![t]));
+            }
+            let loose = dir.join(format!("{prefix}{member}"));
+            if !cat.dir.is_empty() && loose.is_file() {
+                return Ok(Some(vec![Target::loose(&loose, &root)]));
+            }
+            let int = self.open(&file_name(path))?;
+            let index = int.find(&member).with_context(|| trf!("{} 里没有 {member}（{input}）", "{} has no member {member} ({input})", int.name()))?;
+            return Ok(Some(vec![Target::Member { int, index }]));
         }
         let (int, member) = cat.resolve(rest.trim_start_matches(['\\', '/']));
         anyhow::ensure!(
@@ -940,8 +1015,7 @@ pub fn text_codepage(root: &Path) -> Result<crate::text::Codepage> {
                 }
             }
         }
-        let int = root.join(&c.int);
-        if !c.int.is_empty() && int.is_file() {
+        for (_, int) in category_archives(root, c)? {
             let a = OpenInt::open(&int, key)?;
             for (i, e) in a.archive.entries.iter().enumerate() {
                 if ext_of(&e.name) != "cst" {
@@ -1365,6 +1439,30 @@ mod tests {
         assert_eq!(g.targets(&[], &["hg3"]).unwrap().len(), 4);
         // 同一个写两次只处理一次。
         assert_eq!(g.targets(&["image:a".to_owned(), "image.int/a.hg3".to_owned()], &[]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn image_list_is_text_mapping_not_an_int_archive() {
+        let (_tmp, mut game) = game("image-list");
+        let root = game.root.clone().unwrap();
+        std::fs::write(
+            root.join("config").join("startup.xml"),
+            "<document><INT><int00><name>image</name><int>image.lst</int><ext>hg3</ext><dir>image</dir></int00></INT></document>",
+        )
+        .unwrap();
+        std::fs::write(root.join("image.lst"), b"image\\bgimage/image_bg.int\r\nimage\\evimage/image_ev.int\r\n").unwrap();
+        std::fs::remove_file(root.join("image").join("b.hg3")).unwrap();
+        std::fs::write(root.join("image_bg.int"), kif(&[("p.hg3", b"base")])).unwrap();
+        std::fs::write(root.join("image_ev.int"), kif(&[("ev.hg3", b"event")])).unwrap();
+        let refs = category_archives(&root, load_vpaths(&root).unwrap().find("image").unwrap()).unwrap();
+        assert_eq!(
+            refs.iter().map(|(prefix, p)| (prefix.as_str(), file_name(p))).collect::<Vec<_>>(),
+            [("bgimage\\", "image_bg.int".to_owned()), ("evimage\\", "image_ev.int".to_owned())]
+        );
+        assert_eq!(one(&mut game, "image:bgimage/p").unwrap(), b"new", "补丁包优先");
+        assert_eq!(one(&mut game, "image:evimage/ev").unwrap(), b"event");
+        assert!(one(&mut game, "image:missing/ev").is_err());
+        assert_eq!(game.targets(&["image:".to_owned()], &["hg3"]).unwrap().len(), 2);
     }
 
     #[test]

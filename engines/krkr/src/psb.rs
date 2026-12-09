@@ -8,6 +8,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
+use std::io::{Read as _, Write as _};
 
 use anyhow::{Context, Result, bail, ensure};
 
@@ -182,6 +183,8 @@ pub enum Shell {
     Mdf,
     /// `PSZ\0`、压缩后和解压后的长度、保留字、zlib。
     Psz(u32),
+    /// LZ4 标准帧（NEKOPARA Vol. 4 的 PSB 外壳）。
+    Lz4,
 }
 
 /// 加密。
@@ -375,7 +378,7 @@ struct Layout {
 
 /// 是不是 PSB（含外壳）的开头。
 pub fn is_psb(head: &[u8]) -> bool {
-    matches!(head.get(..4), Some(b"PSB\0" | b"mdf\0" | b"PSZ\0" | b"mzs\0"))
+    matches!(head.get(..4), Some(b"PSB\0" | b"mdf\0" | b"PSZ\0" | b"mzs\0" | b"\x04\x22\x4D\x18"))
 }
 
 /// 去掉外壳。
@@ -392,6 +395,13 @@ pub fn unwrap_shell(b: &[u8]) -> Result<(Shell, std::borrow::Cow<'_, [u8]>)> {
             Ok((Shell::Psz(reserved), inflate(r.take(stored)?, size)?.into()))
         }
         b"mzs\0" => bail!("{}", tr!("不支持 mzs（Zstandard）外壳", "the mzs (Zstandard) shell is not supported")),
+        b"\x04\x22\x4D\x18" => {
+            const MAX_PSB: u64 = 512 << 20;
+            let mut out = Vec::new();
+            lz4_flex::frame::FrameDecoder::new(b).take(MAX_PSB + 1).read_to_end(&mut out)?;
+            ensure!(out.len() as u64 <= MAX_PSB, "{}", tr!("LZ4 PSB 解压后超过 512 MiB", "LZ4 PSB exceeds 512 MiB after decompression"));
+            Ok((Shell::Lz4, out.into()))
+        }
         _ => bail!("{}", tr!("不是 PSB", "not a PSB file")),
     }
 }
@@ -1083,6 +1093,11 @@ fn wrap(shell: Shell, b: Vec<u8>) -> Result<Vec<u8>> {
         Shell::Psz(reserved) => {
             let z = deflate(&b)?;
             [b"PSZ\0".as_slice(), &u32::try_from(z.len())?.to_le_bytes(), &size, &reserved.to_le_bytes(), &z].concat()
+        }
+        Shell::Lz4 => {
+            let mut encoder = lz4_flex::frame::FrameEncoder::new(Vec::new());
+            encoder.write_all(&b)?;
+            encoder.finish()?
         }
     })
 }
@@ -2128,7 +2143,7 @@ mod tests {
     #[test]
     fn round_trip() {
         for version in 1..=4 {
-            for shell in [Shell::None, Shell::Mdf, Shell::Psz(7)] {
+            for shell in [Shell::None, Shell::Mdf, Shell::Psz(7), Shell::Lz4] {
                 for crypt in [None, Some(Crypt { key: 0x1234_5678, header: true, body: false }), Some(Crypt { key: 742_877_301, header: true, body: true })] {
                     if (version == 1 && crypt.is_some()) || (version < 3 && crypt.is_some_and(|c| c.header)) {
                         continue;
@@ -2352,7 +2367,7 @@ mod tests {
     #[test]
     fn strings_only_matches_full_parse_and_skips_resources() {
         for version in 1..=4 {
-            for shell in [Shell::None, Shell::Mdf, Shell::Psz(7)] {
+            for shell in [Shell::None, Shell::Mdf, Shell::Psz(7), Shell::Lz4] {
                 for crypt in [None, Some(Crypt { key: 0x1234_5678, header: true, body: false }), Some(Crypt { key: 742_877_301, header: true, body: true })] {
                     if (version == 1 && crypt.is_some()) || (version < 3 && crypt.is_some_and(|c| c.header)) {
                         continue;

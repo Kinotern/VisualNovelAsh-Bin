@@ -9,7 +9,7 @@
 //! </INT>
 //! ```
 //!
-//! 读法照引擎（原版 cs2.exe `0x5E7C90` / `0x5E7220`）：`intNN` 48 个、`needNN` 32 个、`vNN` 32 个、`groupNN` 8 个、
+//! 读法照引擎（原版 cs2.exe `0x5E7C90` / `0x5E7220`；较新版可用到 `int48`）：`intNN` 最多 64 个、`needNN` 32 个、`vNN` 32 个、`groupNN` 8 个、
 //! `localN` / `globalN` 各 8 个；编号超出的引擎读不到，这里报错。写了的项缺元素、数字不对都报错。
 //!
 //! 补全规则（KatzeSystem2 对 2.6.1.90 原入口核对过）：名字里第一个字符之后有 `/` 或 `\` 的直接用；
@@ -92,8 +92,8 @@ pub struct Table {
     pub start: Option<String>,
 }
 
-/// 引擎里各种编号的个数（原版 cs2.exe `0x5E7C90` / `0x5E7220` 的循环上限）。
-const INTS: usize = 48;
+/// 引擎里各种编号的个数；较新的版本（如 NEKOPARA Vol. 3）使用 `int48` 之后的类别。
+const INTS: usize = 64;
 const NEEDS: usize = 32;
 const VOICES: usize = 32;
 const GROUPS: usize = 8;
@@ -318,6 +318,13 @@ mod tests {
         assert_eq!(names, [("local0", 0, 512, false), ("local1", 1024, 1024, false), ("global0", 512, 512, true)]);
     }
 
+    #[test]
+    fn newer_catsystem_accepts_int48() {
+        let xml = XML.replace("int22", "int48");
+        let table = Table::parse(xml.as_bytes()).unwrap();
+        assert!(table.categories.iter().any(|c| c.slot == 48 && c.name == "pcm_a"));
+    }
+
     /// 缺元素、数字不对、编号超出引擎的个数、同名不同写法都报错。
     #[test]
     fn bad_tables_are_errors() {
@@ -325,7 +332,7 @@ mod tests {
             ("<ext>hg3</ext>", ""),
             ("<need00>0</need00>", "<need00>x</need00>"),
             ("<need00>0</need00>", "<need40>0</need40>"),
-            ("int22", "int48"),
+            ("int22", "int64"),
             ("<name>pcm_a</name>", "<name>image</name>"),
             ("<start>1024</start>", "<start>a</start>"),
             ("<width>1280</width>", ""),

@@ -11,6 +11,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+vnab-psb = { path = "../../crates/vnab-psb" }
 vnab-core.workspace = true
 vnab-kit.workspace = true
 anyhow.workspace = true

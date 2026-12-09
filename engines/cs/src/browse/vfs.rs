@@ -220,11 +220,34 @@ pub fn vpath_of(loc: &Loc, root: &Path, table: &crate::vpath::Table) -> Option<S
         Loc::Engine(_) => {
             let c = loc.engine::<CsLoc>()?;
             let arc = c.arc();
-            (arc.path.parent() == Some(root)).then(|| table.name_of(&arc.name(), c.member()?)).flatten()
+            if arc.path.parent() != Some(root) {
+                return None;
+            }
+            let member = c.member()?;
+            table.name_of(&arc.name(), member).or_else(|| list_vpath(root, table, &arc.path, member))
         }
         Loc::Path(p) if p.is_file() => table.name_of_loose(&p.strip_prefix(root).ok()?.to_string_lossy()),
         Loc::Path(_) => None,
     }
+}
+
+/// 清单里的封包与虚拟子目录按游戏缓存；成员打标时不反复读 `.lst` 和封包头。
+fn list_vpath(root: &Path, table: &crate::vpath::Table, archive: &Path, member: &str) -> Option<String> {
+    type Mapping = (PathBuf, usize, String);
+    static LISTS: Mutex<Option<HashMap<PathBuf, Vec<Mapping>>>> = Mutex::new(None);
+    let mut cache = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let refs = cache.get_or_insert_with(HashMap::new).entry(root.to_path_buf()).or_insert_with(|| {
+        table
+            .categories
+            .iter()
+            .enumerate()
+            .filter(|(_, cat)| cat.int.to_ascii_lowercase().ends_with(".lst"))
+            .flat_map(|(idx, cat)| crate::game::category_archives(root, cat).unwrap_or_default().into_iter().map(move |(prefix, path)| (path, idx, prefix)))
+            .collect()
+    });
+    let (_, idx, prefix) = refs.iter().find(|(path, _, _)| path == archive)?;
+    let cat = table.categories.get(*idx)?;
+    Some(format!("{}:{prefix}{}", cat.name, cat.short(member)))
 }
 
 /// 封包里 `prefix` 这一层：直接的条目，以及名字里还有 `\` 的归成子目录。

@@ -18,6 +18,10 @@ pub enum Kind {
     Wav,
     Mpeg,
     Cst,
+    Cstl,
+    Lv,
+    Tag,
+    Psz,
     Kcs,
     Anm,
     Fes,
@@ -48,6 +52,10 @@ pub fn detect(name: &str, b: &[u8]) -> Kind {
         Kind::Mpeg
     } else if crate::cst::is_cst(b) {
         Kind::Cst
+    } else if b.starts_with(b"CSTL") {
+        Kind::Cstl
+    } else if b.starts_with(b"PSZ\0") {
+        Kind::Psz
     } else if crate::kcs::is_kcs(b) {
         Kind::Kcs
     } else if crate::anm::is_anm(b) {
@@ -60,6 +68,10 @@ pub fn detect(name: &str, b: &[u8]) -> Kind {
         Kind::Kx2
     } else if crate::save::is_save(b) {
         Kind::Save
+    } else if crate::game::ext_of(name) == "lv" {
+        Kind::Lv
+    } else if crate::game::ext_of(name) == "tag" {
+        Kind::Tag
     } else if crate::game::ext_of(name) == "csv" {
         Kind::Csv
     } else {
@@ -70,7 +82,7 @@ pub fn detect(name: &str, b: &[u8]) -> Kind {
 /// 可编辑文本的扩展名（加在原文件名后面）。
 pub fn text_ext(kind: Kind) -> &'static str {
     match kind {
-        Kind::Set | Kind::CgList | Kind::Kx2 | Kind::Save => "toml",
+        Kind::Set | Kind::CgList | Kind::Kx2 | Kind::Save | Kind::Cstl => "toml",
         // QDB 是制表符分隔的表格文本。
         _ => "txt",
     }
@@ -90,6 +102,10 @@ pub fn text_dir(kind: Kind) -> vnab_core::workplace::Text {
 pub fn describe(kind: Kind, b: &[u8]) -> &'static str {
     match kind {
         Kind::Cst => tr!("CatScene 剧本（CST）", "CatScene scene (CST)"),
+        Kind::Cstl => tr!("CatScene 多语言台词（CSTL）", "CatScene multilingual dialogue (CSTL)"),
+        Kind::Lv => tr!("语音口型曲线（LV）", "Voice lip-sync curve (LV)"),
+        Kind::Tag => tr!("语音标签（TAG）", "Voice markers (TAG)"),
+        Kind::Psz => tr!("PSZ 压缩的 PSB 模型", "PSZ-compressed PSB model"),
         Kind::Kcs if b.get(4..8) == Some(&2u32.to_le_bytes()) => tr!("KCS 字节码第 2 版", "KCS bytecode version 2"),
         Kind::Kcs => tr!("KCS 字节码", "KCS bytecode"),
         Kind::Anm => tr!("ANM 帧动画脚本", "ANM frame animation script"),
@@ -112,6 +128,7 @@ pub fn compression(kind: Kind, b: &[u8]) -> &'static str {
         Kind::Cst if packed_at(8) => "zlib",
         Kind::Fes if packed_at(4) => "zlib",
         Kind::Kcs | Kind::Qdb | Kind::Save => "zlib",
+        Kind::Psz => "zlib（PSZ）",
         _ => "",
     }
 }
@@ -147,12 +164,13 @@ pub fn to_text_with(kind: Kind, name: &str, b: &[u8], read: crate::text::Read, v
             let s = crate::cst::Scene::parse_read(b, read)?;
             (s.disasm_named(name), s.codepage)
         }
+        Kind::Cstl => (crate::cstl::Cstl::parse(b)?.to_toml()?, Codepage::Utf8),
         // native 用哪张宿主函数表按脚本所在的类别认：虚拟路径 `类别:…`，或路径里的封包（按 startup.xml 换成类别名）。
         Kind::Kcs => {
             let table = kcs_table(name, vp);
             let s = crate::kcs::Script::parse(b)?;
             let samples: Vec<&[u8]> = s.strings.iter().map(|x| x.bytes.as_slice()).collect();
-            let cp = read.resolve(&samples)?;
+            let cp = read.script(&samples)?;
             (s.disasm_full(cp, name, table)?, cp)
         }
         Kind::Anm => (crate::anm::Anm::parse(b)?.disasm_named(name), default_cp()),
@@ -193,7 +211,7 @@ pub fn to_text_with(kind: Kind, name: &str, b: &[u8], read: crate::text::Read, v
 
 /// 有字符串、能转成可编辑文本的种类。
 pub fn has_text(kind: Kind) -> bool {
-    matches!(kind, Kind::Cst | Kind::Kcs | Kind::Anm | Kind::Fes | Kind::Qdb | Kind::Set | Kind::CgList | Kind::Kx2 | Kind::Csv | Kind::Save)
+    matches!(kind, Kind::Cst | Kind::Cstl | Kind::Kcs | Kind::Anm | Kind::Fes | Kind::Qdb | Kind::Set | Kind::CgList | Kind::Kx2 | Kind::Csv | Kind::Save)
 }
 
 /// 可编辑文本转回原格式（`orig` 是原文件，用来保留文本里没有的部分），按文本里写的编码。
@@ -215,6 +233,7 @@ pub fn from_text_with(kind: Kind, orig: &[u8], text: &str, write: Option<Codepag
     };
     match kind {
         Kind::Cst => crate::cst::Scene::asm(orig, text),
+        Kind::Cstl => crate::cstl::Cstl::from_toml(orig, text),
         Kind::Kcs => crate::kcs::Script::asm(orig, text),
         Kind::Anm => crate::anm::Anm::asm(text),
         Kind::Fes => crate::fes::Fes::asm(orig, text),

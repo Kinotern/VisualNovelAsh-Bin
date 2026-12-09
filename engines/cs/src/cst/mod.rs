@@ -161,7 +161,7 @@ impl Scene {
         }
         let mut s = Self::parse_with(bytes, Codepage::Cp932)?;
         let samples: Vec<&[u8]> = s.original.iter().flat_map(|o| o.raw.iter().map(|(_, b)| b.as_slice())).collect();
-        let cp = read.resolve(&samples)?;
+        let cp = read.script(&samples)?;
         if cp != Codepage::Cp932 {
             s.recode_from_raw(cp);
         }

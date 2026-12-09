@@ -247,6 +247,7 @@ impl Merged {
         let loose_ints = crate::game::archives(root)?;
         let patch_names = patch_files(&loose_ints)?;
         let used: Vec<_> = table.used(|p| !p.is_empty() && root.join(p).exists()).collect();
+        let archive_refs: Vec<Vec<(String, PathBuf)>> = used.iter().map(|c| crate::game::category_archives(root, c)).collect::<Result<_>>()?;
 
         // 收集所有要打开的 .int 路径并去重，使用 rayon 并行打开以缩短启动/建表耗时。
         let mut to_open: Vec<(String, PathBuf)> = Vec::new();
@@ -260,10 +261,9 @@ impl Merged {
         for n in &patch_names {
             queue_path(root.join(n));
         }
-        for c in &used {
-            let int = root.join(&c.int);
-            if !c.int.is_empty() && int.is_file() {
-                queue_path(int);
+        for refs in &archive_refs {
+            for (_, int) in refs {
+                queue_path(int.clone());
             }
         }
         for p in &loose_ints {
@@ -290,25 +290,28 @@ impl Merged {
         let mut out: Vec<File> = Vec::new();
         let mut used_ints: BTreeSet<String> = patches.list.iter().map(|a| a.name().to_lowercase()).collect();
         let mut used_names: BTreeSet<String> = BTreeSet::new();
-        let mut put = |ns: &str, name: &str, list: Vec<Src>, extra: bool| {
-            let patch = patches.find(name).map(|(a, i)| Src::Member(a.clone(), i));
-            used_names.insert(normal(name));
+        let mut put = |ns: &str, name: &str, patch_name: &str, list: Vec<Src>, extra: bool| {
+            let patch = patches.find(patch_name).map(|(a, i)| Src::Member(a.clone(), i));
+            used_names.insert(normal(patch_name));
             let mut all = patch.into_iter().chain(list);
             let Some(src) = all.next() else { return };
             out.push(File { ns: ns.to_owned(), name: name.to_owned(), src, extra, patch: false, over: all.collect(), keep_ext: false });
         };
 
-        for c in used {
+        for (c, refs) in used.into_iter().zip(archive_refs) {
             task.check()?;
-            let mut names: BTreeMap<String, (String, Vec<Src>)> = BTreeMap::new();
+            let mut names: BTreeMap<String, (String, String, Vec<Src>)> = BTreeMap::new();
             let mut order: Vec<String> = Vec::new();
-            let mut add = |name: String, src: Src| {
+            let mut add = |name: String, patch_name: String, src: Src| {
                 let k = normal(&name);
                 let e = names.entry(k.clone()).or_insert_with(|| {
                     order.push(k);
-                    (name, Vec::new())
+                    (name, patch_name.clone(), Vec::new())
                 });
-                e.1.push(src);
+                if matches!(&src, Src::Member(..)) {
+                    e.1 = patch_name;
+                }
+                e.2.push(src);
             };
             let dir = root.join(&c.dir);
             if !c.dir.is_empty() && dir.is_dir() {
@@ -317,22 +320,22 @@ impl Merged {
                     // 子目录可能是别的类别的（sound 与 sound\a）：只留归这个类别的。
                     let mine = p.strip_prefix(root).ok().and_then(|r| table.name_of_loose(&r.to_string_lossy())).is_some_and(|v| v.starts_with(&prefix));
                     if mine {
-                        add(crate::game::member_name(&dir, &p), Src::Loose(p));
+                        let name = crate::game::member_name(&dir, &p);
+                        add(name.clone(), name, Src::Loose(p));
                     }
                 }
             }
-            let int = root.join(&c.int);
-            if !c.int.is_empty()
-                && let Some(a) = opened.get(&path_key(&int))
-            {
-                used_ints.insert(c.int.to_lowercase());
-                for (i, e) in a.archive.entries.iter().enumerate() {
-                    add(e.name.clone(), Src::Member(a.clone(), i));
+            for (prefix, int) in refs {
+                if let Some(a) = opened.get(&path_key(&int)) {
+                    used_ints.insert(a.name().to_lowercase());
+                    for (i, e) in a.archive.entries.iter().enumerate() {
+                        add(format!("{prefix}{}", e.name), e.name.clone(), Src::Member(a.clone(), i));
+                    }
                 }
             }
             for k in order {
-                if let Some((name, list)) = names.remove(&k) {
-                    put(&c.name, &name, list, false);
+                if let Some((name, patch_name, list)) = names.remove(&k) {
+                    put(&c.name, &name, &patch_name, list, false);
                 }
             }
         }
@@ -345,7 +348,7 @@ impl Merged {
             let Some(a) = opened.get(&path_key(&p)) else { continue };
             let ns = stem(&name);
             for (i, e) in a.archive.entries.iter().enumerate() {
-                put(&ns, &e.name, vec![Src::Member(a.clone(), i)], true);
+                put(&ns, &e.name, &e.name, vec![Src::Member(a.clone(), i)], true);
             }
         }
         // 补丁包里新增的。
@@ -620,6 +623,30 @@ mod tests {
         assert!(matches!(&b.src, Src::Member(a, _) if a.name() == "update01.int") && b.over.len() == 1);
         std::fs::write(tmp.0.join("bad.int"), b"KIF\0\xff\xff\0\0").unwrap();
         assert!(Merged::build(&tmp.0, &table, &Task::silent()).is_err(), "无法打开的封包要报错");
+    }
+
+    #[test]
+    fn list_file_mounts_multiple_archives_under_category_subdirs() {
+        let tmp = crate::samples::temp_dir("merged-list");
+        let kif = |members: &[(&str, &[u8])]| {
+            let members: Vec<(String, Vec<u8>)> = members.iter().map(|(name, data)| ((*name).to_owned(), data.to_vec())).collect();
+            crate::int::Archive::build(&members, crate::int::Layout::Plain, None).unwrap()
+        };
+        std::fs::write(tmp.0.join("image.lst"), b"image\\bgimage/image_bg.int\r\nimage\\evimage/image_ev.int\r\n").unwrap();
+        std::fs::write(tmp.0.join("image_bg.int"), kif(&[("bg.hg3", b"base")])).unwrap();
+        std::fs::write(tmp.0.join("image_ev.int"), kif(&[("ev.hg3", b"base")])).unwrap();
+        std::fs::write(tmp.0.join("update01.int"), kif(&[("bg.hg3", b"patch")])).unwrap();
+        std::fs::create_dir_all(tmp.0.join("image").join("evimage")).unwrap();
+        std::fs::write(tmp.0.join("image").join("evimage").join("ev.hg3"), b"loose").unwrap();
+        let table = Table::parse(b"<INT><int00><name>image</name><int>image.lst</int><ext>hg3</ext><dir>image</dir></int00></INT>").unwrap();
+        let merged = Merged::build(&tmp.0, &table, &Task::silent()).unwrap();
+        assert_eq!(merged.files.len(), 2);
+        let bg = merged.files.iter().find(|f| f.id() == "image/bgimage/bg").unwrap();
+        assert!(matches!(&bg.src, Src::Member(arc, _) if arc.name() == "update01.int"));
+        let ev = merged.files.iter().find(|f| f.id() == "image/evimage/ev").unwrap();
+        assert!(matches!(&ev.src, Src::Loose(_)));
+        assert!(merged.is_merged_archive(&tmp.0.join("image_bg.int")));
+        assert!(merged.is_merged_archive(&tmp.0.join("image_ev.int")));
     }
 
     /// 样本：补丁包是类别里同名文件的 update，编号大的先；每个文件只列一次。
