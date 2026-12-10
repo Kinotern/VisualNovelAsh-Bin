@@ -259,6 +259,9 @@ pub(crate) fn decode_audio_ffmpeg_key(bytes: &[u8], key: u64, subkey: u16) -> Re
         }
         // SAFETY: `err` was zero-initialized and NUL-terminated by `decode_audio_mem`.
         let msg = unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned();
+        if key != 0 || subkey != 0 {
+            bail!("{}", trf!("HCA 无法解码：{msg}", "Cannot decode HCA: {msg}"));
+        }
         bail!("{}", trf!("FFmpeg 无法解码音频：{msg}", "FFmpeg cannot decode audio: {msg}"));
     }
     let ch_u = ch as usize;

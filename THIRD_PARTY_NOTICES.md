@@ -95,6 +95,14 @@ Enigma Protector（x86 / x64）的静态脱壳、配置投影推导、32 位节�
 触摸：`PlatformInput::Touch`（Windows 的 `WM_POINTER*`，手指）、`App::set_input_filter`、`Window::dispatch_event_unfiltered`、`Window::scroll_axes_at`
 （`interactive.rs`、`app.rs`、`window.rs`、`elements/div.rs`、`elements/list.rs`、`platform/windows/events.rs`），手势在 `crates/vnab-gui/src/touch.rs`。
 
+## vgmstream clHCA
+
+third_party/clhca 内的 clhca.c、clhca.h、clhca_data.h 固定取自
+[vgmstream r2168](https://github.com/vgmstream/vgmstream/tree/r2168/src/coding/libs)，
+用于 NekoConne 带密钥 HCA 的本地音频解码；未调用外部播放器。
+原项目版权及 ISC 式许可证见 third_party/clhca/COPYING。
+third_party/clhca/README.md 记录各文件 SHA-256。
+
 ## vgmstream FSB Vorbis codebooks
 
 `engines/gx4/src/setup_packets.rs` 中的 15 份 FSB5 Vorbis setup packet

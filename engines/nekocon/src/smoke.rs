@@ -121,6 +121,41 @@ fn cri_resources_show_real_content() {
 }
 
 #[test]
+fn slow_tempo_hca_matches_independent_pcm() {
+    let Ok(dir) = std::env::var("NEKOCONNE_GAME") else {
+        return;
+    };
+    let game = NekoConneGame::open(&PathBuf::from(dir)).unwrap();
+    let name = "Sound/Bgm/bgm_adv_academy002_slowTempo.awb";
+    let index = game.files.iter().position(|n| n == name).unwrap();
+    let awb = game.raw(Source::Catalog(index)).unwrap();
+    let entries = cri::awb_entries(&awb).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(cri::awb_subkey(&awb).unwrap(), 14_306);
+    vnab_media::link();
+    let audio = cri::decode_hca(entries[0].bytes(&awb).unwrap(), 14_306).unwrap();
+    assert_eq!(audio.rate, 48_000);
+    assert_eq!(audio.channels.len(), 2);
+    assert_eq!(audio.frames(), 6_912_003);
+    // First six stereo frames from vgmstream r2168, decoded with the game's key.
+    // FFmpeg's output differs here despite using the same key and subkey.
+    let reference = [
+        [0.012778924_f32, 0.009743949],
+        [0.010594595, 0.006976377],
+        [0.007417968, 0.002879937],
+        [0.003633260, -0.000401030],
+        [-0.000266370, -0.002981555],
+        [-0.003943720, -0.005667284],
+    ];
+    for (i, expected) in reference.into_iter().enumerate() {
+        for (ch, value) in expected.into_iter().enumerate() {
+            let actual = audio.channels[ch][i];
+            assert!((actual - value).abs() < 0.00001, "frame {i}, channel {ch}: {actual} != {value}");
+        }
+    }
+}
+
+#[test]
 fn awb_variants_across_catalog() {
     let Ok(dir) = std::env::var("NEKOCONNE_GAME") else {
         return;
