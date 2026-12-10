@@ -156,7 +156,7 @@ pub fn ivf_fragment(data: &[u8], usm: &Usm) -> Result<Vec<u8>> {
 
 /// Decimal decrypter key serialized in resources.assets, CriWareInitializer (PathID 13422).
 /// The game's native decrypter applies a separate XOR before invoking CRI;
-/// The bundled clHCA decoder derives its cipher key from this seed and the AWB subkey.
+/// The Rust HCA decoder derives its cipher key from this seed and the AWB subkey.
 pub const HCA_KEY: u64 = 1_624_839_752_127_897_451;
 
 pub fn decode_hca(data: &[u8], subkey: u16) -> Result<Audio> {

@@ -503,12 +503,6 @@ static int64_t mem_seek(void *opaque, int64_t offset, int whence) {
     return next;
 }
 
-int vm_decode_hca_cl(
-    const uint8_t *data, int len, uint64_t key, uint32_t subkey,
-    int *out_rate, int *out_channels, float **out_pcm, int *out_frames,
-    char **out_meta_json, int *out_meta_len, char *err, int err_len
-);
-
 int vm_decode_audio_mem(
     const uint8_t *data, int len, uint64_t hca_key, uint32_t hca_subkey,
     int *out_rate, int *out_channels, float **out_pcm, int *out_frames,
@@ -521,11 +515,7 @@ int vm_decode_audio_mem(
     *out_rate = 0; *out_channels = 0; *out_pcm = NULL; *out_frames = 0;
     if (out_meta_json) *out_meta_json = NULL;
     if (out_meta_len) *out_meta_len = 0;
-    if (hca_key || hca_subkey) {
-        return vm_decode_hca_cl(data, len, hca_key, hca_subkey,
-            out_rate, out_channels, out_pcm, out_frames,
-            out_meta_json, out_meta_len, err, err_len);
-    }
+    (void)hca_key; (void)hca_subkey; /* ABI compatibility; HCA is decoded in Rust. */
     av_log_set_level(AV_LOG_ERROR);
 
     MemReader mr = { data, len, 0 };

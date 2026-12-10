@@ -12,23 +12,12 @@ fn main() {
     let root = PathBuf::from(dir);
     let ff = root.join("..").join("..").join("third_party").join("ffmpeg");
     let shim = root.join("src").join("shim.c");
-    let hca = root.join("src").join("hca.c");
-    let clhca = root.join("..").join("..").join("third_party").join("clhca");
-    for path in [&shim, &hca] {
-        println!("cargo:rerun-if-changed={}", path.display());
-    }
-    for file in ["clhca.c", "clhca.h", "clhca_data.h"] {
-        println!("cargo:rerun-if-changed={}", clhca.join(file).display());
-    }
+    println!("cargo:rerun-if-changed={}", shim.display());
     println!("cargo:rerun-if-changed={}", ff.join("lib").display());
     cc::Build::new()
         .file(&shim)
-        .file(&hca)
-        .file(clhca.join("clhca.c"))
         .include(ff.join("include"))
-        .include(&clhca)
         .flag_if_supported("/utf-8")
-        .flag_if_supported("/std:c11")
         .warnings(false)
         .compile("vnab_video");
     println!("cargo:rustc-link-search=native={}", ff.join("lib").display());

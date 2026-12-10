@@ -153,6 +153,28 @@ fn slow_tempo_hca_matches_independent_pcm() {
             assert!((actual - value).abs() < 0.00001, "frame {i}, channel {ch}: {actual} != {value}");
         }
     }
+    // Independent vgmstream r2168 float PCM across the stream, including the last frame.
+    let later = [
+        (48_000, [0.321790993_f32, 0.083714187]),
+        (480_000, [0.077157125, 0.054494813]),
+        (2_400_000, [0.199284151, -0.212824240]),
+        (4_800_000, [0.047316555, 0.679946661]),
+        (6_850_000, [-0.012627205, -0.115542337]),
+        (6_912_002, [-0.023946125, 0.024689367]),
+    ];
+    for (frame, expected) in later {
+        for (ch, value) in expected.into_iter().enumerate() {
+            let actual = audio.channels[ch][frame];
+            assert!((actual - value).abs() < 0.00001,
+                "frame {frame}, channel {ch}: {actual} != {value}");
+        }
+    }
+
+    let hca = entries[0].bytes(&awb).unwrap();
+    assert!(vnab_core::media::decode_hca(hca, 1, 14_306).is_err(),
+        "wrong HCA key must fail before playback");
+    assert!(vnab_core::media::decode_hca(&hca[..hca.len() - 1], cri::HCA_KEY, 14_306).is_err(),
+        "truncated HCA block must fail");
 }
 
 #[test]

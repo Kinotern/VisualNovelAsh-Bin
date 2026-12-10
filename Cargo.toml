@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "crates/vnab-psb", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/softpal", "engines/nekocon"]
+members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-hca", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "crates/vnab-psb", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/softpal", "engines/nekocon"]
 default-members = ["crates/vnab", "crates/vnab-plugins"]
 
 [workspace.package]
@@ -13,6 +13,7 @@ license = "MIT"
 [workspace.dependencies]
 vnab-core = { path = "crates/vnab-core" }
 vnab-media = { path = "crates/vnab-media" }
+vnab-hca = { path = "crates/vnab-hca" }
 vnab-model = { path = "crates/vnab-model" }
 vnab-kit = { path = "crates/vnab-kit" }
 vnab-cli = { path = "crates/vnab-cli" }

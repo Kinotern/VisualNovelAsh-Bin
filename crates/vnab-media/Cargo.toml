@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 vnab-core.workspace = true
+vnab-hca.workspace = true
 anyhow.workspace = true
 cpal.workspace = true
 lewton.workspace = true

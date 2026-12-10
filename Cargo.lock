@@ -6843,6 +6843,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vnab-hca"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "vnab-kit"
 version = "0.1.0"
 dependencies = [
@@ -6900,6 +6907,7 @@ dependencies = [
  "serde_json",
  "ttf-parser 0.25.1",
  "vnab-core",
+ "vnab-hca",
 ]
 
 [[package]]

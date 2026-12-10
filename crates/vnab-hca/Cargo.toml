@@ -1,0 +1,11 @@
+[package]
+name = "vnab-hca"
+description = "Auditable pure Rust CRI HCA decoder based on cridecoder 0.3.7"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+thiserror = "2"

@@ -7,6 +7,7 @@ extern crate vnab_core;
 pub mod audio;
 mod dll;
 pub mod font;
+mod hca;
 pub mod inspect;
 pub mod psd;
 pub mod transcode;
@@ -22,8 +23,7 @@ impl vnab_core::media::Provider for Decoders {
     }
 
     fn decode_hca(&self, bytes: &[u8], key: u64, subkey: u16) -> anyhow::Result<(vnab_core::browse::Audio, String)> {
-        let (audio, label, _) = dll::decode_audio_ffmpeg_key(bytes, key, subkey)?;
-        Ok((audio, label))
+        hca::decode(bytes, key, subkey)
     }
 
     fn decode_audio_inspect(&self, bytes: &[u8]) -> anyhow::Result<(vnab_core::browse::Audio, String, Option<vnab_core::inspect::InspectReport>)> {

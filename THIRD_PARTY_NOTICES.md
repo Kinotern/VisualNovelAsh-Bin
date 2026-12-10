@@ -95,13 +95,9 @@ Enigma Protector（x86 / x64）的静态脱壳、配置投影推导、32 位节�
 触摸：`PlatformInput::Touch`（Windows 的 `WM_POINTER*`，手指）、`App::set_input_filter`、`Window::dispatch_event_unfiltered`、`Window::scroll_axes_at`
 （`interactive.rs`、`app.rs`、`window.rs`、`elements/div.rs`、`elements/list.rs`、`platform/windows/events.rs`），手势在 `crates/vnab-gui/src/touch.rs`。
 
-## vgmstream clHCA
+## CRI HCA Rust 解码器
 
-third_party/clhca 内的 clhca.c、clhca.h、clhca_data.h 固定取自
-[vgmstream r2168](https://github.com/vgmstream/vgmstream/tree/r2168/src/coding/libs)，
-用于 NekoConne 带密钥 HCA 的本地音频解码；未调用外部播放器。
-原项目版权及 ISC 式许可证见 third_party/clhca/COPYING。
-third_party/clhca/README.md 记录各文件 SHA-256。
+crates/vnab-hca 的 HCA Rust 源码基于 [cridecoder 0.3.7](https://github.com/seiunx-dev/cridecoder)（MIT，许可证见 crates/vnab-hca/LICENSE），并修正了与 clHCA 对照发现的噪声、HFR 和 MS stereo 计算差异。源码来源、包校验值与改动清单见 crates/vnab-hca/SOURCE.md。该实现参考 [vgmstream clHCA](https://github.com/vgmstream/vgmstream/tree/r2168/src/coding/libs)；其 ISC 式许可保留于 crates/vnab-hca/LICENSE-CLHCA。HCA 不再编译 C 解码源码；FFmpeg DLL 仍用于其他媒体格式。
 
 ## vgmstream FSB Vorbis codebooks
 
