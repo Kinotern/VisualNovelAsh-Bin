@@ -310,7 +310,10 @@ fn gui_args(root: &Path, work: Option<&Path>, viewer: bool) -> Vec<String> {
 
 /// 以独立进程启动 `root` 的资源浏览器或立绘查看器（当前菜单保持运行）。
 fn launch_gui(root: &Path, work: Option<&Path>, viewer: bool) {
-    let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(gui_args(root, work, viewer)).spawn());
+    let started = std::env::current_exe().and_then(|exe| {
+        let name = if cfg!(windows) { "vnab.exe" } else { "vnab" };
+        std::process::Command::new(exe.with_file_name(name)).args(gui_args(root, work, viewer)).spawn()
+    });
     match started {
         Ok(_) => eprintln!("{}", style(tr!("已在新窗口中打开", "Opened in a new window")).green()),
         Err(e) => eprintln!("{}", style(trf!("无法启动图形界面：{e}", "Cannot start the GUI: {e}")).red()),

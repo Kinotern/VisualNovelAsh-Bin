@@ -61,7 +61,7 @@ snap = "1.1"
 ttf-parser = "0.25.1"
 toml = { version = "0.9", features = ["preserve_order"] }
 unicode-segmentation = "1"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Time", "Win32_System_SystemInformation", "Win32_System_Console", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Time", "Win32_System_SystemInformation", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
 
 [workspace.lints.rust]
 missing_debug_implementations = "allow"

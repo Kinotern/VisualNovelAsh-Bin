@@ -478,7 +478,7 @@ pub fn load(g: &Arc<Game>, cache: &Cache, loc: &Loc, read: Option<Codepage>, tas
                 let (format, crypt, zip) = psb_format("PIMG", &psb);
                 let (psb_text, psb_tree, _) = psb.to_text_tree_and_lines(TABLE_MAX, &[]);
                 let layers = match place(g, &src) {
-                    Some(_) => layered::Layers::of_psb_in_game(g, psb)?,
+                    Some(_) => layered::Layers::of_psb_in_game(g, psb, &name)?,
                     None => layered::Layers::of_psb(psb)?,
                 };
                 let l = layers.context(tr!("不是 PIMG", "not a PIMG"))?;

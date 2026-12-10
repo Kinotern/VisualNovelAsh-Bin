@@ -109,7 +109,7 @@ function Initialize-MsvcEnv {
 # ============================================================
 # 3. 采集产物到 Release\
 # ============================================================
-# 调用仓储自带的 scripts\collect-dist.ps1（按 cargo 产物摆成 vnab.exe + lib\ + plugin\）。
+# 调用仓储自带的 scripts\collect-dist.ps1（按 cargo 产物摆成两个 exe + lib\ + plugin\）。
 # 必须用 -File 方式跑真实文件，脚本里的 $PSScriptRoot 才是 scripts\ 目录；
 # 用 [scriptblock]::Create 读字符串执行会丢掉 $PSScriptRoot，脚本内部 path 全空。
 # 它本身是 UTF-8 无 BOM：pwsh 7 直接读没问题；只有 Windows PowerShell 5.1 会当 ANSI 解析，

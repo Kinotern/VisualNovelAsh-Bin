@@ -134,11 +134,12 @@ pub fn render(r: &Record, look: Look, time: &str) -> Vec<String> {
 pub struct Terminal {
     bar: Mutex<Option<ProgressBar>>,
     look: Look,
+    trace: vnab_core::run_log::TaskTrace,
 }
 
 impl Default for Terminal {
     fn default() -> Self {
-        Self { bar: Mutex::new(None), look: Look::of_stderr() }
+        Self { bar: Mutex::new(None), look: Look::of_stderr(), trace: vnab_core::run_log::TaskTrace::new() }
     }
 }
 
@@ -163,6 +164,7 @@ impl Drop for Terminal {
 
 impl Sink for Terminal {
     fn record(&self, r: &Record) {
+        vnab_core::run_log::record(r);
         self.print(&render(r, self.look, &clock()));
     }
 
@@ -181,6 +183,7 @@ impl Sink for Terminal {
     }
 
     fn stage(&self, title: &str, total: u64) {
+        self.trace.stage(title, total);
         let target = if self.look.width.is_some() { ProgressDrawTarget::stderr_with_hz(12) } else { ProgressDrawTarget::hidden() };
         let pb = ProgressBar::with_draw_target(Some(total), target);
         pb.set_style(if total == 0 { spin_style() } else { bar_style() });
@@ -192,6 +195,7 @@ impl Sink for Terminal {
     }
 
     fn progress(&self, done: u64, total: u64) {
+        self.trace.progress(done, total);
         let bar = self.bar.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(pb) = bar.as_ref() {
             if total > 0 && pb.length() != Some(total) {
@@ -203,6 +207,7 @@ impl Sink for Terminal {
     }
 
     fn detail(&self, text: &str) {
+        self.trace.detail(text);
         let bar = self.bar.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(pb) = bar.as_ref() {
             let msg = match self.look.width {
@@ -214,6 +219,7 @@ impl Sink for Terminal {
     }
 
     fn end_stage(&self, line: Option<&Line>) {
+        self.trace.end();
         if let Some(pb) = self.bar.lock().unwrap_or_else(PoisonError::into_inner).take() {
             pb.finish_and_clear();
         }
@@ -286,7 +292,7 @@ mod tests {
 
     #[test]
     fn terminal_detail_and_drop_are_safe() {
-        let term = Terminal { bar: Mutex::new(None), look: Look::PLAIN };
+        let term = Terminal { bar: Mutex::new(None), look: Look::PLAIN, trace: vnab_core::run_log::TaskTrace::new() };
         term.stage("test", 10);
         term.detail("a very long detail message");
         term.progress(3, 10);

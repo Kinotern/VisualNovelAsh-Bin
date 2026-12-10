@@ -44,7 +44,14 @@ enum Shape {
     /// KAG `.asd` 序列帧动画（附带 `.asd` 成员索引与伴生精灵图索引）。
     Asd { asd: (usize, usize), image: (usize, usize) },
     /// 分层 CG 变体（如 `k01.pimg` 的多张全画幅互斥差分或 `cglist.csv` 组合）：启用 `visible` 并隐藏 `exclusive` 中的其余互斥层。
-    PimgVariant { at: (usize, usize), visible: Vec<String>, exclusive: Vec<String> },
+    PimgVariant { at: (usize, usize), visible: Vec<String>, exclusive: Vec<String>, overlays: Vec<PimgOverlay> },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct PimgOverlay {
+    at: (usize, usize),
+    visible: Vec<String>,
+    exclusive: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -590,7 +597,7 @@ fn other_dir(game: &Game, a: usize, name: &str) -> String {
 /// 一个类别里的图：（类别里的子目录, 名字, 成员）。
 type Listed = (String, String, (usize, usize));
 
-const GALLERY_CACHE_MAGIC: &[u8] = b"VGAL0007";
+const GALLERY_CACHE_MAGIC: &[u8] = b"VGAL0009";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum CachedShape {
@@ -601,7 +608,7 @@ enum CachedShape {
     Amv(usize, usize),
     Video(usize, usize),
     Asd { asd: (usize, usize), image: (usize, usize) },
-    PimgVariant { at: (usize, usize), visible: Vec<String>, exclusive: Vec<String> },
+    PimgVariant { at: (usize, usize), visible: Vec<String>, exclusive: Vec<String>, overlays: Vec<PimgOverlay> },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -668,8 +675,8 @@ impl ViewerCache {
                                     Shape::Amv(a, i) => CachedShape::Amv(*a, *i),
                                     Shape::Video(a, i) => CachedShape::Video(*a, *i),
                                     Shape::Asd { asd, image } => CachedShape::Asd { asd: *asd, image: *image },
-                                    Shape::PimgVariant { at, visible, exclusive } => {
-                                        CachedShape::PimgVariant { at: *at, visible: visible.clone(), exclusive: exclusive.clone() }
+                                    Shape::PimgVariant { at, visible, exclusive, overlays } => {
+                                        CachedShape::PimgVariant { at: *at, visible: visible.clone(), exclusive: exclusive.clone(), overlays: overlays.clone() }
                                     }
                                 },
                             })
@@ -700,7 +707,7 @@ impl ViewerCache {
                         CachedShape::Amv(a, i) => Shape::Amv(a, i),
                         CachedShape::Video(a, i) => Shape::Video(a, i),
                         CachedShape::Asd { asd, image } => Shape::Asd { asd, image },
-                        CachedShape::PimgVariant { at, visible, exclusive } => Shape::PimgVariant { at, visible, exclusive },
+                        CachedShape::PimgVariant { at, visible, exclusive, overlays } => Shape::PimgVariant { at, visible, exclusive, overlays },
                     };
                     pictures.push(Picture { name: p.name, shape });
                 }
@@ -990,27 +997,7 @@ impl Viewer {
     }
 
     fn pimg_variant_own(&self, pimg: &crate::pimg::Pimg, visible: &[String], exclusive: &[String]) -> Result<Vec<bool>> {
-        let mut own = crate::layered::default_own(&self.game, pimg)?;
-        let ex: HashSet<String> = exclusive.iter().map(|s| s.to_ascii_lowercase()).collect();
-        let vis: HashSet<String> = visible.iter().map(|s| s.to_ascii_lowercase()).collect();
-        for (idx, l) in pimg.layers.iter().enumerate() {
-            if ex.contains(&l.name.to_ascii_lowercase()) {
-                own[idx] = false;
-            }
-        }
-        for (idx, l) in pimg.layers.iter().enumerate() {
-            if vis.contains(&l.name.to_ascii_lowercase()) {
-                own[idx] = true;
-                let mut parent = pimg.parent(idx);
-                let mut guard = 0usize;
-                while let Some(pg) = parent.filter(|_| guard < pimg.layers.len()) {
-                    own[pg] = true;
-                    parent = pimg.parent(pg);
-                    guard += 1;
-                }
-            }
-        }
-        Ok(own)
+        variant_own(&self.game, pimg, visible, exclusive)
     }
 
     fn movie_source(&self, a: usize, i: usize) -> Result<MovieSource> {
@@ -1029,11 +1016,25 @@ impl Viewer {
                 let sheet = sheet::open(&self.game, &self.cache, at.0, at.1)?.with_context(|| trf!("{} 不是图", "{} is not a picture", p.name))?;
                 sheet.plan(&self.game, &sinfo.shown(&sheet.pimg, dress, diff, face)?)
             }
-            Shape::PimgVariant { at, visible, exclusive } => {
+            Shape::PimgVariant { at, visible, exclusive, overlays } => {
                 let sheet = sheet::open(&self.game, &self.cache, at.0, at.1)?.with_context(|| trf!("{} 不是图", "{} is not a picture", p.name))?;
                 let own = self.pimg_variant_own(&sheet.pimg, visible, exclusive)?;
-                let shown = sheet.pimg.shown_with(&own);
-                sheet.plan(&self.game, &shown)
+                let mut plan = sheet.plan(&self.game, &sheet.pimg.shown_with(&own))?;
+                for overlay in overlays {
+                    let extra = sheet::open(&self.game, &self.cache, overlay.at.0, overlay.at.1)?
+                        .with_context(|| trf!("{} 的叠加图不是 PIMG", "{} overlay is not PIMG", p.name))?;
+                    let own = self.pimg_variant_own(&extra.pimg, &overlay.visible, &overlay.exclusive)?;
+                    let shown = extra.pimg.shown_with(&own);
+                    let first_blend = extra.pimg.painted(&shown).first().map(|&i| extra.pimg.layers[i].blend);
+                    let mut overlay_plan = extra.plan(&self.game, &shown)?;
+                    if let (Some(first), Some(blend)) = (overlay_plan.parts.first_mut(), first_blend) {
+                        if first.blend == compose::COPY {
+                            first.blend = blend;
+                        }
+                    }
+                    plan.parts.extend(overlay_plan.parts);
+                }
+                Ok(plan)
             }
         }
     }
@@ -1235,11 +1236,214 @@ fn is_sheet(game: &Game, at: (usize, usize)) -> Result<bool> {
     Ok(member_ext(game, at) == "pimg" || sheet::is_table(game, at.0, at.1)?)
 }
 
+/// `cglist` 的 `ev101ab` 对应 `ev101a.pimg` 的 Ab 层；只对主场景文件启用。
+fn cg_scene(member: &str) -> Option<String> {
+    let low = leaf(member).to_ascii_lowercase();
+    let rest = low.strip_prefix("ev")?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits < 2 || !matches!(&rest[digits..], "a" | "a_c") {
+        return None;
+    }
+    Some(format!("ev{}", &rest[..digits]))
+}
+
+/// 游戏登记的场景变体，返回 (登记名、应显示的层、互斥层)。
+/// 只有场景名、PIMG 层名、全画幅底图都能对上时才启用，避免误拆其他游戏的 PIMG。
+fn named_cg_variants(pimg: &crate::pimg::Pimg, member: &str, cglist: &[Vec<String>]) -> Option<Vec<(String, Vec<String>, Vec<String>)>> {
+    let scene = cg_scene(member)?;
+    let full = |l: &crate::pimg::Layer| l.paints() && l.left == 0 && l.top == 0 && l.width == i64::from(pimg.width) && l.height == i64::from(pimg.height);
+    let layers: HashMap<String, &crate::pimg::Layer> = pimg.layers.iter().filter(|l| l.paints()).map(|l| (l.name.to_ascii_lowercase(), l)).collect();
+    let is_variant_name = |name: &str| name.len() == 2 && name.bytes().all(|b| b.is_ascii_alphabetic());
+    let exclusive: Vec<String> = pimg
+        .layers
+        .iter()
+        .filter(|l| {
+            let low = l.name.to_ascii_lowercase();
+            if !l.paints() || !is_variant_name(&low) {
+                return false;
+            }
+            let base = format!("{}a", &low[..1]);
+            layers.get(&base).is_some_and(|base| full(base))
+        })
+        .map(|l| l.name.clone())
+        .collect();
+    for row in cglist {
+        let mut matched = Vec::new();
+        for raw in row {
+            let primary = raw.split('|').next().unwrap_or(raw).trim().trim_start_matches('*');
+            let low = primary.to_ascii_lowercase();
+            let Some(suffix) = low.strip_prefix(&scene).filter(|suffix| is_variant_name(suffix)) else { continue };
+            let Some(layer) = layers.get(suffix) else { continue };
+            let base_name = format!("{}a", &suffix[..1]);
+            let Some(base) = layers.get(&base_name).filter(|base| full(base)) else { continue };
+            // 游戏 imagediffmap.csv 的 seton 项按图层名指定：Xa 只开自身，
+            // Xb… 即使覆盖整张画布，也要同时开 Xa。尺寸不能代替差分语义。
+            let visible = if suffix.ends_with('a') { vec![base.name.clone()] } else { vec![base.name.clone(), layer.name.clone()] };
+            matched.push((raw.clone(), visible, exclusive.clone()));
+        }
+        if matched.len() >= 2 {
+            return Some(matched);
+        }
+    }
+    None
+}
+
+/// cglist 中的叠加项指向另一个 PIMG。缺文件或缺层时不展示残缺的组合。
+fn cg_overlay(game: &Game, cache: &Cache, raw: &str, scene: &str) -> Option<PimgOverlay> {
+    let clean = raw.trim().trim_start_matches('*').to_ascii_lowercase();
+    let suffix = clean.strip_prefix(&format!("{scene}_"))?;
+    if suffix.len() != 2 || !suffix.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let at = game.find(&format!("{scene}_a.pimg"))?;
+    let sheet = sheet::open(game, cache, at.0, at.1).ok()??;
+    let pimg = &sheet.pimg;
+    let full = |l: &crate::pimg::Layer| l.paints() && l.left == 0 && l.top == 0 && l.width == i64::from(pimg.width) && l.height == i64::from(pimg.height);
+    let layer = pimg.layers.iter().find(|l| l.paints() && l.name.eq_ignore_ascii_case(suffix))?;
+    let base = format!("{}a", &suffix[..1]);
+    let base = pimg.layers.iter().find(|l| l.paints() && l.name.eq_ignore_ascii_case(&base) && full(l))?;
+    let visible = if suffix.ends_with('a') { vec![base.name.clone()] } else { vec![base.name.clone(), layer.name.clone()] };
+    let exclusive =
+        pimg.layers.iter().filter(|l| l.paints() && l.name.len() == 2 && l.name.bytes().all(|b| b.is_ascii_alphabetic())).map(|l| l.name.clone()).collect();
+    Some(PimgOverlay { at, visible, exclusive })
+}
+
+/// 游戏 `imagediffmap` 的 `seton`：一个名字只对应一组实际绘制层。
+/// 预览里点亮另一张差分时，按游戏规则替换整组，而不是继续叠加旧表情。
+pub(crate) struct CgSetOn {
+    choices: HashMap<usize, Vec<usize>>,
+    painted: Vec<usize>,
+    first: usize,
+    pub(crate) variants: Vec<vnab_core::browse::LayerVariant>,
+}
+
+impl CgSetOn {
+    pub(crate) fn choose(&self, own: &[bool], index: usize, on: bool) -> Option<Vec<bool>> {
+        if !on || own.len() <= index {
+            return None;
+        }
+        let chosen = self.choices.get(&index)?;
+        let mut out = own.to_vec();
+        for &i in &self.painted {
+            out[i] = false;
+        }
+        for &i in chosen {
+            out[i] = true;
+        }
+        Some(out)
+    }
+
+    pub(crate) fn initial(&self, own: &[bool]) -> Vec<bool> {
+        self.choose(own, self.first, true).unwrap_or_else(|| own.to_vec())
+    }
+}
+
+fn cg_seton_rows(pimg: &crate::pimg::Pimg, member: &str, rows: &[Vec<String>]) -> Option<CgSetOn> {
+    let stem = leaf(member).to_ascii_lowercase();
+    let canonical = stem.strip_suffix("_c").unwrap_or(&stem);
+    if !canonical.starts_with("ev") {
+        return None;
+    }
+    let by_name: HashMap<String, usize> = pimg.layers.iter().enumerate().filter(|(_, l)| l.paints()).map(|(i, l)| (l.name.to_ascii_lowercase(), i)).collect();
+    let mut choices = HashMap::new();
+    let mut first = None;
+    let mut variants = Vec::new();
+    for row in rows {
+        if row.len() < 4 || !row[1].eq_ignore_ascii_case(canonical) || !row[2].eq_ignore_ascii_case("seton") {
+            continue;
+        }
+        let selected: Option<Vec<usize>> = row[3].split(':').map(|name| by_name.get(&name.trim().to_ascii_lowercase()).copied()).collect();
+        let Some(selected) = selected.filter(|v| !v.is_empty()) else { continue };
+        let trigger = selected[0];
+        if selected.len() == 1 && first.is_none() {
+            first = Some(trigger);
+        }
+        let mut with_parents = selected;
+        for &i in with_parents.clone().iter() {
+            let mut parent = pimg.parent(i);
+            while let Some(p) = parent.filter(|p| !with_parents.contains(p)) {
+                with_parents.push(p);
+                parent = pimg.parent(p);
+            }
+        }
+        if choices.insert(trigger, with_parents).is_none() {
+            variants.push(vnab_core::browse::LayerVariant { key: row[0].clone(), label: pimg.layers[trigger].name.clone(), index: trigger });
+        }
+    }
+    if choices.len() < 2 {
+        return None;
+    }
+    Some(CgSetOn { choices, painted: pimg.layers.iter().enumerate().filter_map(|(i, l)| l.paints().then_some(i)).collect(), first: first?, variants })
+}
+
+pub(crate) fn cg_seton(game: &Game, pimg: &crate::pimg::Pimg, member: &str) -> Option<CgSetOn> {
+    if !leaf(member).to_ascii_lowercase().starts_with("ev") {
+        return None;
+    }
+    cg_seton_rows(pimg, member, &config_rows(game, "imagediffmap").ok()?)
+}
+
+/// 单个 PIMG 直接预览时沿用该场景在游戏 CG 表中的第一种有效显隐组合。
+pub(crate) fn default_cg_own(game: &Game, pimg: &crate::pimg::Pimg, member: &str) -> Option<Vec<bool>> {
+    if let Some(rule) = cg_seton(game, pimg, member) {
+        return Some(rule.initial(&crate::layered::default_own(game, pimg).ok()?));
+    }
+    cg_scene(member)?;
+    let index = load_cg_index(game);
+    let (_, visible, exclusive) = named_cg_variants(pimg, member, &index.variants)?.into_iter().next()?;
+    variant_own(game, pimg, &visible, &exclusive).ok()
+}
+
+fn variant_own(game: &Game, pimg: &crate::pimg::Pimg, visible: &[String], exclusive: &[String]) -> Result<Vec<bool>> {
+    let mut own = crate::layered::default_own(game, pimg)?;
+    let ex: HashSet<String> = exclusive.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let vis: HashSet<String> = visible.iter().map(|s| s.to_ascii_lowercase()).collect();
+    for (idx, l) in pimg.layers.iter().enumerate() {
+        if ex.contains(&l.name.to_ascii_lowercase()) {
+            own[idx] = false;
+        }
+    }
+    for (idx, l) in pimg.layers.iter().enumerate() {
+        if vis.contains(&l.name.to_ascii_lowercase()) {
+            own[idx] = true;
+            let mut parent = pimg.parent(idx);
+            let mut guard = 0usize;
+            while let Some(pg) = parent.filter(|_| guard < pimg.layers.len()) {
+                own[pg] = true;
+                parent = pimg.parent(pg);
+                guard += 1;
+            }
+        }
+    }
+    Ok(own)
+}
+
 /// 若事件 CG 的 `.pimg` 包含多张全画幅可见互斥层（如 `k01.pimg` 内的 `k01`/`k01r1`/`k01u1`…），
 /// 或被 `cglist.csv` 显式列出差分组合，将其展开为多个可选差分，同时保留完整图层面板。
 fn expand_cg_pimg_variants(game: &Game, cache: &Cache, at: (usize, usize), cglist: &[Vec<String>]) -> Option<Vec<Picture>> {
     let sheet = sheet::open(game, cache, at.0, at.1).ok()??;
     let pimg = &sheet.pimg;
+    let member = &game.archives.get(at.0)?.entries.get(at.1)?.name;
+    if let Some(variants) = named_cg_variants(pimg, member, cglist) {
+        let mut out = Vec::new();
+        for (name, visible, exclusive) in variants {
+            let mut overlays = Vec::new();
+            let mut valid = true;
+            for raw in name.split('|').skip(1) {
+                match cg_overlay(game, cache, raw, &cg_scene(member)?) {
+                    Some(overlay) => overlays.push(overlay),
+                    None => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if valid {
+                out.push(Picture { name, shape: Shape::PimgVariant { at, visible, exclusive, overlays } });
+            }
+        }
+        return Some(out);
+    }
     let w = i64::from(pimg.width);
     let h = i64::from(pimg.height);
     if w <= 0 || h <= 0 {
@@ -1304,7 +1508,7 @@ fn expand_cg_pimg_variants(game: &Game, cache: &Cache, at: (usize, usize), cglis
                         })
                         .collect();
                 }
-                matched.push(Picture { name: label, shape: Shape::PimgVariant { at, visible: parts, exclusive: ex } });
+                matched.push(Picture { name: label, shape: Shape::PimgVariant { at, visible: parts, exclusive: ex, overlays: Vec::new() } });
             }
         }
         if matched.len() >= 2 {
@@ -1316,7 +1520,10 @@ fn expand_cg_pimg_variants(game: &Game, cache: &Cache, at: (usize, usize), cglis
         return Some(
             full_layers
                 .iter()
-                .map(|name| Picture { name: name.clone(), shape: Shape::PimgVariant { at, visible: vec![name.clone()], exclusive: full_layers.clone() } })
+                .map(|name| Picture {
+                    name: name.clone(),
+                    shape: Shape::PimgVariant { at, visible: vec![name.clone()], exclusive: full_layers.clone(), overlays: Vec::new() },
+                })
                 .collect(),
         );
     }
@@ -1474,7 +1681,10 @@ impl Gallery for Viewer {
                 let sheet = sheet::open(&self.game, &self.cache, at.0, at.1)?.with_context(|| trf!("{} 不是图", "{} is not a picture", p.name))?;
                 (*at, Some(sinfo.shown(&sheet.pimg, dress, diff, face)?))
             }
-            Shape::PimgVariant { at, visible, exclusive } => {
+            Shape::PimgVariant { at, visible, exclusive, overlays } => {
+                if !overlays.is_empty() {
+                    return Ok(None);
+                }
                 let sheet = sheet::open(&self.game, &self.cache, at.0, at.1)?.with_context(|| trf!("{} 不是图", "{} is not a picture", p.name))?;
                 (*at, Some(self.pimg_variant_own(&sheet.pimg, visible, exclusive)?))
             }
@@ -1745,6 +1955,109 @@ impl Gallery for Viewer {
 mod tests {
     use super::*;
     use crate::game::tests::make;
+
+    #[test]
+    fn riddle_joker_cglist_selects_only_registered_layers() {
+        use crate::pimg::{Layer, Pimg};
+        let layer = |name: String, full: bool| Layer {
+            id: 0,
+            name,
+            left: 0,
+            top: 0,
+            width: if full { 1920 } else { 200 },
+            height: if full { 1080 } else { 100 },
+            opacity: 255,
+            visible: true,
+            kind: 0,
+            blend: 2,
+            group: None,
+            image: 0,
+            resource: Some("test".into()),
+            same_image: None,
+            diff: Vec::new(),
+            extra: Vec::new(),
+        };
+        let layers = (b'A'..=b'C')
+            .flat_map(|group| {
+                (b'a'..=b'o').map(move |diff| layer(format!("{}{}", group as char, diff as char), diff == b'a' || (group == b'A' && diff == b'f')))
+            })
+            .collect();
+        let pimg = Pimg { width: 1920, height: 1080, layers, extra: Vec::new(), unused: Vec::new(), skipped: Vec::new() };
+        let row: Vec<String> =
+            (b'a'..=b'c').flat_map(|group| (b'a'..=b'o').map(move |diff| format!("ev101{group}{diff}", group = group as char, diff = diff as char))).collect();
+        let variants = named_cg_variants(&pimg, "evimage.xp3>ev101a.pimg", &[row]).unwrap();
+        assert_eq!(variants.len(), 45);
+        assert_eq!(variants[0].1, vec!["Aa".to_owned()]);
+        assert_eq!(variants[1].1, vec!["Aa".to_owned(), "Ab".to_owned()]);
+        // 实际 ev110af 的 Af 是全画幅，但 imagediffmap 仍指定 Af:Aa。
+        assert_eq!(variants[5].1, vec!["Aa".to_owned(), "Af".to_owned()]);
+        assert_eq!(variants[15].1, vec!["Ba".to_owned()]);
+        assert_eq!(variants[16].1, vec!["Ba".to_owned(), "Bb".to_owned()]);
+        assert_eq!(variants[30].1, vec!["Ca".to_owned()]);
+        assert_eq!(variants[0].2.len(), 45);
+        let sample = make("riddle-cg-layers");
+        let game = Game::open(Some(sample.0.clone()), None).unwrap();
+        let own = variant_own(&game, &pimg, &variants[1].1, &variants[1].2).unwrap();
+        assert_eq!(own.iter().filter(|&&on| on).count(), 2);
+        assert!(own[0] && own[1] && !own[2] && !own[15]);
+        let other = variant_own(&game, &pimg, &variants[15].1, &variants[15].2).unwrap();
+        assert_eq!(other.iter().filter(|&&on| on).count(), 1);
+        assert!(other[15] && !other[0]);
+        assert!(named_cg_variants(&pimg, "ev101b.pimg", &[variants.iter().map(|v| v.0.clone()).collect()]).is_none());
+        assert_eq!(cg_scene("ev102a_c.pimg").as_deref(), Some("ev102"));
+        assert_eq!(cg_scene("ev501_a.pimg"), None);
+    }
+
+    #[test]
+    fn riddle_joker_seton_preview_replaces_faces_and_restores_base() {
+        use crate::pimg::{Layer, Pimg};
+        let layer = |name: &str, visible: bool| Layer {
+            id: 0,
+            name: name.to_owned(),
+            left: 0,
+            top: 0,
+            width: 4,
+            height: 4,
+            opacity: 255,
+            visible,
+            kind: 0,
+            blend: 13,
+            group: None,
+            image: 0,
+            resource: Some("test".into()),
+            same_image: None,
+            diff: Vec::new(),
+            extra: Vec::new(),
+        };
+        let pimg = Pimg {
+            width: 4,
+            height: 4,
+            layers: vec![layer("Dh", false), layer("Da", false), layer("Ab", true), layer("Aa", true)],
+            extra: Vec::new(),
+            unused: Vec::new(),
+            skipped: Vec::new(),
+        };
+        let rows: Vec<Vec<String>> = ["ev603aa,ev603a,seton,Aa", "ev603ab,ev603a,seton,Ab:Aa", "ev603da,ev603a,seton,Da", "ev603dh,ev603a,seton,Dh:Da"]
+            .iter()
+            .map(|row| row.split(',').map(str::to_owned).collect())
+            .collect();
+        let rule = cg_seton_rows(&pimg, "ev603a.pimg", &rows).unwrap();
+        assert_eq!(rule.variants.iter().map(|v| v.label.as_str()).collect::<Vec<_>>(), ["Aa", "Ab", "Da", "Dh"]);
+        let first = rule.initial(&[false, false, true, true]);
+        assert_eq!(first, [false, false, false, true]);
+        assert_eq!(rule.choose(&first, 0, true).unwrap(), [true, true, false, false]);
+        assert!(rule.choose(&first, 0, false).is_none());
+
+        let patch = Pimg { layers: vec![layer("Ac", true), layer("Ab", true), layer("Aa", false)], ..pimg };
+        let patch_rows: Vec<Vec<String>> = ["ev501_aa,ev501_a,seton,Aa", "ev501_ab,ev501_a,seton,Ab:Aa", "ev501_ac,ev501_a,seton,Ac:Aa"]
+            .iter()
+            .map(|row| row.split(',').map(str::to_owned).collect())
+            .collect();
+        let rule = cg_seton_rows(&patch, "ev501_a_c.pimg", &patch_rows).unwrap();
+        assert_eq!(rule.variants.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(), ["ev501_aa", "ev501_ab", "ev501_ac"]);
+        assert_eq!(rule.initial(&[true, true, false]), [false, false, true]);
+        assert_eq!(rule.choose(&[false, false, true], 0, true).unwrap(), [true, false, true]);
+    }
 
     #[test]
     fn groups_from_folders_and_definitions() {

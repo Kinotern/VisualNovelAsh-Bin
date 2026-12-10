@@ -106,6 +106,10 @@ pub struct LayerState {
     /// 各层的缩略图（有像素的层）；第一次画面板时在后台取。
     thumbs: HashMap<usize, Arc<RenderImage>>,
     thumbs_asked: bool,
+    /// 游戏差分的合成缩略图；按批后台生成，避免阻塞初次预览。
+    variant_thumbs: HashMap<usize, Arc<RenderImage>>,
+    variant_next: usize,
+    variant_busy: bool,
     /// 后台缩略图任务取消令牌（换图或释放时置 true）。
     cancel: Arc<AtomicBool>,
     /// 按住眼睛格拖动时要改成的状态。
@@ -489,6 +493,9 @@ impl LayerState {
             error: None,
             thumbs: HashMap::new(),
             thumbs_asked: false,
+            variant_thumbs: HashMap::new(),
+            variant_next: 0,
+            variant_busy: false,
             cancel: Arc::new(AtomicBool::new(false)),
             eye_drag: None,
             resize: None,
@@ -603,7 +610,15 @@ impl LayerState {
         self.cancel.store(true, Ordering::Relaxed);
         self.recompose_gen.fetch_add(1, Ordering::SeqCst);
         self.cached_frames.clear();
-        for t in self.composite.take().into_iter().map(|x| x.0).chain(self.singles.drain().map(|(_, x)| x.0)).chain(self.thumbs.drain().map(|(_, t)| t)) {
+        for t in self
+            .composite
+            .take()
+            .into_iter()
+            .map(|x| x.0)
+            .chain(self.singles.drain().map(|(_, x)| x.0))
+            .chain(self.thumbs.drain().map(|(_, t)| t))
+            .chain(self.variant_thumbs.drain().map(|(_, t)| t))
+        {
             cx.drop_image(t, None);
         }
     }
@@ -831,12 +846,16 @@ fn fetch_single<H: LayerHost>(this: &mut H, i: usize, cx: &mut Context<H>) {
 
 /// 缩小成缩略图（长边 [`THUMB_PX`]，Alpha 加权盒式面积平均，消除锯齿与透明暗边，保持原图宽高比）。
 pub(crate) fn shrink(f: &Frame) -> anyhow::Result<Frame> {
+    shrink_to(f, THUMB_PX)
+}
+
+fn shrink_to(f: &Frame, max: u32) -> anyhow::Result<Frame> {
     let rgba = f.to_rgba()?;
     let (w, h) = (f.width as usize, f.height as usize);
     if w == 0 || h == 0 {
         return Ok(Frame { width: 1, height: 1, channels: 4, pixels: vec![0; 4], delay_ms: 0 });
     }
-    let k = (f64::from(THUMB_PX) / w.max(h) as f64).min(1.0);
+    let k = (f64::from(max) / w.max(h) as f64).min(1.0);
     let tw = ((w as f64 * k).round() as usize).max(1);
     let th = ((h as f64 * k).round() as usize).max(1);
     let sx_step = w as f64 / tw as f64;
@@ -871,6 +890,83 @@ pub(crate) fn shrink(f: &Frame) -> anyhow::Result<Frame> {
         }
     }
     Ok(Frame { width: tw as u32, height: th as u32, channels: 4, pixels: out, delay_ms: 0 })
+}
+
+/// 差分缩略图聚焦脸部补丁；底图项沿用同组第一张补丁的位置。
+fn variant_crop(l: &Layered, index: usize) -> (usize, usize, usize, usize) {
+    let full = (0, 0, l.width as usize, l.height as usize);
+    let Some(info) = l.layers.get(index) else { return full };
+    let group = info.name.chars().next();
+    let focus = if info.width >= i64::from(l.width) && info.height >= i64::from(l.height) {
+        l.source
+            .variants()
+            .iter()
+            .filter(|v| v.index != index && v.label.chars().next() == group)
+            .filter_map(|v| l.layers.get(v.index))
+            .find(|x| x.width > 0 && x.height > 0 && (x.width < i64::from(l.width) || x.height < i64::from(l.height)))
+            .unwrap_or(info)
+    } else {
+        info
+    };
+    if focus.width <= 0 || focus.height <= 0 || l.width == 0 || l.height == 0 {
+        return full;
+    }
+    let margin = (focus.width.max(focus.height) / 8).clamp(12, 160);
+    let x0 = (focus.left - margin).clamp(0, i64::from(l.width) - 1) as usize;
+    let y0 = (focus.top - margin).clamp(0, i64::from(l.height) - 1) as usize;
+    let x1 = (focus.left.saturating_add(focus.width).saturating_add(margin)).clamp(x0 as i64 + 1, i64::from(l.width)) as usize;
+    let y1 = (focus.top.saturating_add(focus.height).saturating_add(margin)).clamp(y0 as i64 + 1, i64::from(l.height)) as usize;
+    (x0, y0, x1 - x0, y1 - y0)
+}
+
+/// 每批生成少量完整差分缩略图；切换文件后取消并丢弃旧结果。
+fn fetch_variant_thumbs<H: LayerHost>(this: &mut H, cx: &mut Context<H>) {
+    let key = this.layers_key();
+    let Some((l, s)) = this.layers_mut() else { return };
+    let all = l.source.variants();
+    if s.variant_busy || s.variant_next >= all.len() {
+        return;
+    }
+    let start = s.variant_next;
+    let end = (start + 6).min(all.len());
+    let batch: Vec<(usize, (usize, usize, usize, usize))> = all[start..end].iter().map(|v| (v.index, variant_crop(l, v.index))).collect();
+    s.variant_busy = true;
+    let source = l.source.clone();
+    let own = l.own();
+    let cancel = s.cancel.clone();
+    let job = cx.background_executor().spawn(async move {
+        let mut out = Vec::new();
+        for (index, (x, y, w, h)) in batch {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let Some(variant_own) = source.select(&own, index, true) else { continue };
+            if let Ok(thumb) = source.compose(&variant_own).and_then(|f| render_image(&shrink_to(&crate::viewer::logic::crop_frame(&f, x, y, w, h), 96)?)) {
+                out.push((index, thumb));
+            }
+        }
+        out
+    });
+    cx.spawn(async move |weak, cx| {
+        let got = job.await;
+        let _ = weak.update(cx, |this, cx| {
+            let same = this.layers_key() == key;
+            match this.layers_mut().map(|x| x.1).filter(|_| same) {
+                Some(s) => {
+                    s.variant_next = end;
+                    s.variant_busy = false;
+                    for (index, thumb) in got {
+                        if let Some(old) = s.variant_thumbs.insert(index, thumb) {
+                            cx.drop_image(old, None);
+                        }
+                    }
+                }
+                None => got.into_iter().for_each(|(_, thumb)| cx.drop_image(thumb, None)),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// 第一次画面板时，在后台取各层的缩略图（支持取消令牌，切图立即停止解码）。
@@ -935,7 +1031,7 @@ pub fn toggle_eye<H: LayerHost>(this: &mut H, i: usize, alt: bool, cx: &mut Cont
         }
     } else {
         let on = !s.own[i];
-        s.own = l.tree().show(&s.own, i, on);
+        s.own = l.source.select(&s.own, i, on).unwrap_or_else(|| l.tree().show(&s.own, i, on));
         s.before_solo = None;
         s.eye_drag = Some(on);
     }
@@ -951,16 +1047,81 @@ fn drag_eye<H: LayerHost>(this: &mut H, i: usize, cx: &mut Context<H>) {
         return;
     }
     s.only = false;
-    s.own = l.tree().show(&s.own, i, on);
+    s.own = l.source.select(&s.own, i, on).unwrap_or_else(|| l.tree().show(&s.own, i, on));
     s.before_solo = None;
     s.bump_rows();
     recompose(this, cx);
+}
+
+fn choose_variant<H: LayerHost>(this: &mut H, index: usize, cx: &mut Context<H>) {
+    let Some((l, s)) = this.layers_mut() else { return };
+    let Some(own) = l.source.select(&s.own, index, true) else { return };
+    s.own = own;
+    s.selected = Some(index);
+    s.only = false;
+    s.before_solo = None;
+    s.bump_rows();
+    recompose(this, cx);
+}
+
+/// 画布下方的游戏差分胶片条：缩略图是完整底图加目标差分的合成。
+pub(super) fn variant_strip(this: &crate::app::Browser, cx: &mut Context<crate::app::Browser>) -> Option<AnyElement> {
+    let (l, s) = this.layers()?;
+    let variants = l.source.variants();
+    if variants.is_empty() {
+        return None;
+    }
+    let scroll = &this.preview.as_ref()?.strip;
+    let mut cards = crate::scrollbar::area_x_with("pimg-variant-strip", scroll).flex().gap_2().px(px(8.)).pb(px(crate::scrollbar::GUTTER));
+    for (pos, variant) in variants.iter().enumerate() {
+        let index = variant.index;
+        let selected = l.source.select(&s.own, index, true).as_ref() == Some(&s.own);
+        let mut image_box = div().relative().w_full().flex_1().min_h_0().rounded(px(3.)).overflow_hidden().bg(rgb(control()));
+        if let Some(thumb) = s.variant_thumbs.get(&index) {
+            image_box = image_box
+                .child(canvas(|_, _, _| {}, |b, (), window, _| paint_checker(window, b, true)).absolute().size_full())
+                .child(img(ImageSource::Render(thumb.clone())).relative().size_full().object_fit(ObjectFit::Contain));
+        } else {
+            image_box = image_box.flex().items_center().justify_center().child(icon(ICON_PICTURE, 18., tertiary()));
+        }
+        cards = cards.child(
+            div()
+                .id(("pimg-variant", pos))
+                .flex_none()
+                .w(px(112.))
+                .h(px(92.))
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .rounded(px(6.))
+                .border_2()
+                .border_color(if selected { rgb(accent()) } else { rgb(border()) })
+                .cursor_pointer()
+                .hover(|st| st.bg(rgba(hover())))
+                .tooltip(hint(variant.key.clone()))
+                .child(image_box)
+                .child(div().text_size(px(10.5)).text_color(if selected { rgb(on_accent()) } else { rgb(secondary()) }).child(variant.label.clone()))
+                .on_click(cx.listener(move |this, _, _, cx| choose_variant(this, index, cx))),
+        );
+    }
+    Some(
+        div()
+            .flex_none()
+            .border_t_1()
+            .border_color(rgb(border()))
+            .child(div().px(px(9.)).py(px(3.)).text_size(px(11.)).text_color(rgb(secondary())).child(trf!("差分 · {}", "Variants · {}", variants.len())))
+            .child(cards)
+            .into_any_element(),
+    )
 }
 
 /// 全部显示（`true`），或者恢复游戏默认的显示状态并清除就地编辑覆盖（`false`）。
 pub fn reset<H: LayerHost>(this: &mut H, all: bool, cx: &mut Context<H>) {
     let Some((l, s)) = this.layers_mut() else { return };
     s.only = false;
+    // 游戏登记的互斥差分不能「全部显示」：那会把几十张表情叠成一张。
+    let all = all && l.source.variants().is_empty();
     s.own = if all { vec![true; l.layers.len()] } else { l.own() };
     s.before_solo = None;
     if !all {
@@ -1694,6 +1855,7 @@ fn filter_bar<H: LayerHost>(l: &Layered, s: &LayerState, shown: usize, cx: &mut 
     };
     let count_label = if shown == l.layers.len() { format!("{shown}") } else { format!("{shown}/{}", l.layers.len()) };
     div()
+        .w_full()
         .flex()
         .flex_col()
         .gap(px(5.))
@@ -1701,17 +1863,12 @@ fn filter_bar<H: LayerHost>(l: &Layered, s: &LayerState, shown: usize, cx: &mut 
         .py(px(6.))
         .border_b_1()
         .border_color(rgb(border()))
+        .child(div().w_full().min_w_0().child(s.search.clone()))
         .child(
             div()
+                .w_full()
                 .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(div().flex_1().min_w_0().child(s.search.clone()))
-                .child(div().flex_none().font_family(MONO_FONT).text_size(px(10.5)).text_color(rgb(secondary())).child(count_label)),
-        )
-        .child(
-            div()
-                .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(3.))
                 .child(fchip("lf-all", tr!("全部", "All"), LayerFilter::All, cx))
@@ -1720,7 +1877,8 @@ fn filter_bar<H: LayerHost>(l: &Layered, s: &LayerState, shown: usize, cx: &mut 
                 .child(fchip("lf-vis", tr!("仅可见", "Visible"), LayerFilter::Visible, cx))
                 .child(div().flex_1())
                 .child(fold_btn("lf-exp", "⊞", tr!("全部展开层组", "Expand all groups"), true, cx))
-                .child(fold_btn("lf-col", "⊟", tr!("全部折叠层组", "Collapse all groups"), false, cx)),
+                .child(fold_btn("lf-col", "⊟", tr!("全部折叠层组", "Collapse all groups"), false, cx))
+                .child(div().flex_none().font_family(MONO_FONT).text_size(px(10.5)).text_color(rgb(secondary())).child(count_label)),
         )
 }
 
@@ -1964,18 +2122,27 @@ pub fn layer_panel<H: LayerHost>(this: &H, window: &mut Window, cx: &mut Context
             |this, cx| this.export_layers(LayerExport::Shown, cx),
         ))
         .child(div().w(px(1.)).h(px(18.)).bg(rgb(border())))
-        .child(bar_button(
-            "layers-all",
-            ICON_LAYERS_ALL,
-            tr!("全部显示：每一层、每个层组", "Show all: every layer and group"),
-            true,
-            cx,
-            |this, cx| reset(this, true, cx),
-        ))
+        .when(l.source.variants().is_empty(), |bar| {
+            bar.child(bar_button(
+                "layers-all",
+                ICON_LAYERS_ALL,
+                tr!("全部显示：每一层、每个层组", "Show all: every layer and group"),
+                true,
+                cx,
+                |this, cx| reset(this, true, cx),
+            ))
+        })
         .child(bar_button(
             "layers-reset",
             ICON_RESET,
-            tr!("还原为游戏默认显示状态（依据文件、立绘定义与界面数据）", "Restore the game's default visibility (from file, sprite definition, and UI data)"),
+            if l.source.variants().is_empty() {
+                tr!(
+                    "还原为游戏默认显示状态（依据文件、立绘定义与界面数据）",
+                    "Restore the game's default visibility (from file, sprite definition, and UI data)"
+                )
+            } else {
+                tr!("只显示默认底图，关闭其他表情差分", "Show only the default base image and hide other face variants")
+            },
             true,
             cx,
             |this, cx| reset(this, false, cx),
@@ -2418,6 +2585,9 @@ pub fn view(this: &crate::app::Browser, window: &mut Window, cx: &mut Context<cr
     if this.layers().is_some_and(|(_, s)| !s.thumbs_asked) {
         cx.spawn(async move |weak, cx| weak.update(cx, fetch_thumbs)).detach();
     }
+    if this.layers().is_some_and(|(l, s)| !s.variant_busy && s.variant_next < l.source.variants().len()) {
+        cx.spawn(async move |weak, cx| weak.update(cx, fetch_variant_thumbs)).detach();
+    }
     let st = crate::theme::studio();
     let side = if this.settings.layer_panel
         && let Some(p) = &this.preview
@@ -2622,21 +2792,27 @@ pub fn view(this: &crate::app::Browser, window: &mut Window, cx: &mut Context<cr
                         |this, cx| this.export_layers(LayerExport::Shown, cx),
                     ))
                     .child(div().w(px(1.)).h(px(16.)).bg(rgb(border())))
-                    .child(bar_button(
-                        "layers-all",
-                        ICON_LAYERS_ALL,
-                        tr!("全部显示：每一层、每个层组", "Show all: every layer and group"),
-                        true,
-                        cx,
-                        |this, cx| reset(this, true, cx),
-                    ))
+                    .when(l.source.variants().is_empty(), |bar| {
+                        bar.child(bar_button(
+                            "layers-all",
+                            ICON_LAYERS_ALL,
+                            tr!("全部显示：每一层、每个层组", "Show all: every layer and group"),
+                            true,
+                            cx,
+                            |this, cx| reset(this, true, cx),
+                        ))
+                    })
                     .child(bar_button(
                         "layers-reset",
                         ICON_RESET,
-                        tr!(
-                            "还原为游戏默认显示状态（依据文件、立绘定义与界面数据）",
-                            "Back to the game's default visibility (file, sprite definition, UI data)"
-                        ),
+                        if l.source.variants().is_empty() {
+                            tr!(
+                                "还原为游戏默认显示状态（依据文件、立绘定义与界面数据）",
+                                "Back to the game's default visibility (file, sprite definition, UI data)"
+                            )
+                        } else {
+                            tr!("只显示默认底图，关闭其他表情差分", "Show only the default base image and hide other face variants")
+                        },
                         true,
                         cx,
                         |this, cx| reset(this, false, cx),
@@ -2701,14 +2877,15 @@ pub fn view(this: &crate::app::Browser, window: &mut Window, cx: &mut Context<cr
 
         let mut dock = vnab_studio::render_dock_shell("layers-panel", width, st).track_focus(&s.focus).relative().child(top_header);
         if let Some(tb) = top_body {
-            let mut slot = div().w_full().min_h_0().flex().flex_col().border_b_1().border_color(rgb(border())).child(tb);
+            let mut slot = div().w_full().min_h_0().flex().flex_col().overflow_hidden().border_b_1().border_color(rgb(border())).child(tb);
             slot = if top_active == 0 { slot.flex_1() } else { slot.flex_none() };
             dock = dock.child(slot);
         }
         dock = dock.child(bot_header);
         if let Some(bb) = bot_body {
             let mut slot = div().w_full().min_h_0().flex().flex_col().child(bb);
-            slot = if p.studio.top_collapsed || top_active != 0 { slot.flex_1() } else { slot.flex_none().h(px(236.)) };
+            // 属性等内容自身可滚动；与图层列表共同收缩，避免固定高度挤掉图层行。
+            slot = if p.studio.top_collapsed || top_active != 0 { slot.flex_1() } else { slot.flex_1().max_h(px(140.)) };
             dock = dock.child(slot);
         }
         let handle = div()

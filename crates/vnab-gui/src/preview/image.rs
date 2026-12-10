@@ -872,6 +872,9 @@ pub(super) fn workspace(this: &Browser, cx: &mut Context<Browser>) -> AnyElement
     if let Some(s) = frame_strip(this, cx) {
         col = col.child(s);
     }
+    if let Some(s) = super::layers::variant_strip(this, cx) {
+        col = col.child(s);
+    }
     col = col.child(status_bar_view(this));
     col.into_any_element()
 }

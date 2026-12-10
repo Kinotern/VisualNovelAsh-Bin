@@ -34,6 +34,7 @@ pub mod pe_audit;
 pub mod pe_icon;
 pub mod plugin;
 pub mod port;
+pub mod run_log;
 pub mod search;
 pub mod task;
 pub mod text;

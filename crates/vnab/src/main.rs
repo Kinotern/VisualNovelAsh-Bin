@@ -1,7 +1,6 @@
-//! `vnab` 轻量级入口程序：
-//!
-//! - 双击启动或 `vnab gui [参数…]`：按需加载 `<exe目录>/lib/vnab_gui.dll` 打开 GPUI 桌面浏览器 / 立绘查看器；
-//! - 其余全部命令行 / 交互菜单任务：直接运行 [`vnab_cli`]，不加载 GPUI 与图形栈，轻量秒开。
+//! 无控制台窗口的 GUI 启动器；命令行入口位于 `vnab-cli.exe`。
+
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[macro_use]
 extern crate vnab_core;
@@ -12,34 +11,18 @@ use std::path::PathBuf;
 const GUI_ABI: u32 = 1;
 
 #[cfg(windows)]
-mod winconsole {
-    use windows_sys::Win32::System::Console::{AllocConsole, FreeConsole, GetConsoleProcessList};
+fn show_error(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
-    /// 由资源管理器双击启动时控制台仅包含当前进程；从终端启动时还包含父 Shell 进程。
-    pub fn double_clicked() -> bool {
-        let mut ids = [0u32; 4];
-        // SAFETY: the buffer length matches the count passed.
-        unsafe { GetConsoleProcessList(ids.as_mut_ptr(), 4) == 1 }
-    }
-
-    pub fn release() {
-        // SAFETY: detaches this process from its console; no preconditions.
-        unsafe { FreeConsole() };
-    }
-
-    pub fn attach_new() {
-        // SAFETY: allocates a console for this process; no preconditions.
-        unsafe { AllocConsole() };
-    }
+    let title: Vec<u16> = "vnab".encode_utf16().chain(Some(0)).collect();
+    let message: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: both strings are NUL-terminated and remain valid for this synchronous call.
+    unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
 #[cfg(not(windows))]
-mod winconsole {
-    pub fn double_clicked() -> bool {
-        false
-    }
-    pub fn release() {}
-    pub fn attach_new() {}
+fn show_error(message: &str) {
+    eprintln!("{message}");
 }
 
 fn gui_dll_path() -> Result<PathBuf, String> {
@@ -67,7 +50,14 @@ fn launch_gui(args: &[String], double_clicked: bool) -> i32 {
                             let ptrs: Vec<*const u8> = args.iter().map(|s| s.as_ptr()).collect();
                             let lens: Vec<usize> = args.iter().map(String::len).collect();
                             // SAFETY: `ptrs` and `lens` have the same length as `args` and remain valid for the entire FFI call.
-                            return unsafe { func(GUI_ABI, ptrs.len(), ptrs.as_ptr(), lens.as_ptr(), u8::from(double_clicked)) };
+                            let code = unsafe { func(GUI_ABI, ptrs.len(), ptrs.as_ptr(), lens.as_ptr(), u8::from(double_clicked)) };
+                            if code != 0 {
+                                show_error(&trf!(
+                                    "桌面界面启动失败（退出码 {code}），请查看 logs 目录",
+                                    "Desktop UI failed (exit code {code}); check the logs folder"
+                                ));
+                            }
+                            return code;
                         }
                         Err(e) => format!("{}: {e}", path.display()),
                     }
@@ -79,13 +69,7 @@ fn launch_gui(args: &[String], double_clicked: bool) -> i32 {
     };
 
     vnab_core::i18n::init();
-    if double_clicked {
-        winconsole::attach_new();
-    }
-    eprintln!("{}", trf!("无法加载桌面界面库 lib/vnab_gui.dll：{err}", "Cannot load desktop UI library lib/vnab_gui.dll: {err}"));
-    if double_clicked {
-        let _ = std::io::stdin().read_line(&mut String::new());
-    }
+    show_error(&trf!("无法加载桌面界面库 lib/vnab_gui.dll：{err}", "Cannot load desktop UI library lib/vnab_gui.dll: {err}"));
     1
 }
 
@@ -93,15 +77,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("gui") => std::process::exit(launch_gui(args.get(1..).unwrap_or_default(), false)),
-        None if winconsole::double_clicked() => {
-            winconsole::release();
-            std::process::exit(launch_gui(&[], true));
-        }
-        _ => {
-            vnab_core::i18n::init();
-            vnab_media::link();
-            vnab_core::plugin::load();
-            std::process::exit(vnab_cli::main(&args));
-        }
+        None => std::process::exit(launch_gui(&[], true)),
+        _ => std::process::exit(launch_gui(&args, false)),
     }
 }

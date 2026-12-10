@@ -153,7 +153,11 @@ fn open_game_at(dir: &std::path::Path) -> anyhow::Result<(std::sync::Arc<dyn vna
     Ok((game, settings, name))
 }
 
-fn run_gui(args: GuiArgs) {
+fn run_gui(mut args: GuiArgs) {
+    match vnab_core::run_log::init() {
+        Ok(path) => vnab_core::run_log::message(format!("GUI 启动 · {}", path.display())),
+        Err(e) => args.errors.push(trf!("无法在程序目录创建运行日志：{e}", "Cannot create a run log beside the executable: {e}")),
+    }
     let work = args.work;
     let arg_errors = args.errors;
     Application::new().with_assets(theme::Assets).run(move |cx: &mut App| {
@@ -275,6 +279,10 @@ pub unsafe extern "C" fn vnab_gui_run(abi: u32, argc: usize, argv: *const *const
         }
     })
     .is_ok();
+    if !ok {
+        vnab_core::run_log::message("GUI 运行时发生未捕获的 panic");
+    }
+    vnab_core::run_log::finish();
     if ok { 0 } else { 1 }
 }
 

@@ -421,6 +421,30 @@ impl LayerSource for SheetLayers {
     }
 }
 
+/// 原始 PIMG 图层保持可编辑；仅点击眼睛时按游戏的 `seton` 差分表选层。
+struct CgSelectionSource {
+    inner: Arc<dyn LayerSource>,
+    rule: crate::viewer::CgSetOn,
+}
+
+impl LayerSource for CgSelectionSource {
+    fn compose(&self, own: &[bool]) -> Result<Frame> {
+        self.inner.compose(own)
+    }
+
+    fn layer(&self, index: usize) -> Result<Frame> {
+        self.inner.layer(index)
+    }
+
+    fn select(&self, own: &[bool], index: usize, on: bool) -> Option<Vec<bool>> {
+        self.rule.choose(own, index, on)
+    }
+
+    fn variants(&self) -> &[vnab_core::browse::LayerVariant] {
+        &self.rule.variants
+    }
+}
+
 /// 一张分层图：画布、各层的说明和来源。
 pub struct Layers {
     pub width: u32,
@@ -448,11 +472,18 @@ impl Layers {
     }
 
     /// 一个已解析好的 PSB，在游戏上下文中套用 `@prof` 互斥层组默认显隐（避免二次解压与二次 `Psb::parse`）。
-    pub fn of_psb_in_game(game: &Game, psb: Psb) -> Result<Option<Self>> {
+    pub fn of_psb_in_game(game: &Game, psb: Psb, member: &str) -> Result<Option<Self>> {
         let Some(mut me) = Self::of_psb(psb)? else { return Ok(None) };
-        let own = default_own(game, &me.pimg)?;
+        let rule = crate::viewer::cg_seton(game, &me.pimg, member);
+        let own = match &rule {
+            Some(rule) => rule.initial(&default_own(game, &me.pimg)?),
+            None => default_own(game, &me.pimg)?,
+        };
         for (i, l) in me.layers.iter_mut().enumerate() {
             l.visible = own[i];
+        }
+        if let Some(rule) = rule {
+            me.source = Arc::new(CgSelectionSource { inner: me.source.clone(), rule });
         }
         let ex = exclusive_names(game)?;
         for l in &mut me.layers {
@@ -480,7 +511,17 @@ impl Layers {
     pub fn of_member(game: &Arc<Game>, a: usize, i: usize) -> Result<Option<Self>> {
         let cache = Cache::default();
         let Some(sheet) = sheet::open(game, &cache, a, i)? else { return Ok(None) };
-        Ok(Some(Self::of_sheet(game, sheet, cache)?))
+        let name = game.archive(a)?.entry(i)?.name.clone();
+        let mut layers = Self::of_sheet(game, sheet, cache)?;
+        if let Some(rule) = crate::viewer::cg_seton(game, &layers.pimg, &name) {
+            layers.source = Arc::new(CgSelectionSource { inner: layers.source.clone(), rule });
+        }
+        if let Some(own) = crate::viewer::default_cg_own(game, &layers.pimg, &name) {
+            for (layer, visible) in layers.layers.iter_mut().zip(own) {
+                layer.visible = visible;
+            }
+        }
+        Ok(Some(layers))
     }
 
     /// 预览的内容：按文件里写的显示状态合成。

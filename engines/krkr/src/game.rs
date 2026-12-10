@@ -409,6 +409,8 @@ impl Game {
                 Ok((arc, stamp, hit))
             })
             .collect::<Result<_>>()?;
+        task.check()?;
+        task.stage(tr!("整理封包信息", "Preparing archive metadata"), 0);
         let mut list: Vec<Archive> = Vec::with_capacity(opened.len());
         let mut stamps: Vec<vnab_core::cache::Stamp> = Vec::with_capacity(opened.len());
         let mut from_cache: Vec<bool> = Vec::with_capacity(opened.len());
@@ -448,11 +450,17 @@ impl Game {
                 }
             }
         }
-        list.par_iter().zip(&stamps).zip(&from_cache).for_each(|((a, stamp), hit)| {
-            if !hit {
-                a.save_cache(stamp);
-            }
-        });
+        let uncached = from_cache.iter().filter(|&&hit| !hit).count();
+        if uncached > 0 {
+            task.check()?;
+            task.stage(tr!("保存封包索引缓存", "Caching archive indexes"), uncached as u64);
+            list.par_iter().zip(&stamps).zip(&from_cache).for_each(|((a, stamp), hit)| {
+                if !hit {
+                    a.save_cache(stamp);
+                    task.advance(1);
+                }
+            });
+        }
         // 仅在存在无法解密/识别过滤器的封包时才暴露 PE 探测错误（如无加密游戏使用带 BOOTSTRAP 的启动器模板时，缺 PARAMS 属正常现象）。
         if list.iter().any(|a| a.scheme.is_none()) {
             notes.extend(pe_notes);
@@ -474,6 +482,8 @@ impl Game {
                 chosen.iter().map(|s| s.detail()).collect::<Vec<_>>().join("；")
             ));
         }
+        task.check()?;
+        task.stage(tr!("整理名称索引", "Preparing name index"), 0);
         let mut names_recovered = false;
         let names = match hxv4_id(&found).filter(|_| list.iter().any(Archive::is_hxv4)) {
             Some(id) => {
@@ -490,7 +500,8 @@ impl Game {
             }
             None => Names::default(),
         };
-        task.end_quiet();
+        task.check()?;
+        task.stage(tr!("装配虚拟路径", "Building virtual paths"), 0);
         // 跨游戏名字池：仅在本次新恢复了 Hxv4 名字，或存在未命中索引缓存的普通封包时并入，避免热打开同步读写 pool.txt。
         let has_fresh_plain = list.iter().zip(&from_cache).any(|(a, &hit)| !a.is_hxv4() && !hit);
         if names_recovered || has_fresh_plain {
@@ -523,6 +534,8 @@ impl Game {
             (base, prefixes, own, dup_groups)
         };
         // 自动搜索路径（启动脚本里挂载的次序，见 `autopath`）：先查缓存，命中时直接重排封包后再建一次存储表。
+        task.check()?;
+        task.stage(tr!("解析自动搜索路径", "Resolving auto paths"), 0);
         let ap_key = autopath_cache_key(&root, &archives, &names, encoding);
         let analysis_scope = vnab_core::cache::Scope::engine("krkr", vnab_core::cache::kind::ANALYSIS);
         let mut pre_storages: Option<Storages> = None;
@@ -629,6 +642,8 @@ impl Game {
             base_of.entry(win).or_insert((a0, i0));
         }
         // 脚本驱动的运行期覆盖规则：先分析本游戏实际加载的脚本 AST 与开关，核实后再建立带溯源依据的 update 关系。
+        task.check()?;
+        task.stage(tr!("分析覆盖关系", "Analyzing overrides"), 0);
         let mut override_reasons: HashMap<(usize, usize), crate::override_rules::OverrideReason> = HashMap::new();
         let override_rules = if !mounts.is_empty() {
             let ovr_key = scripts_cache_key("krkr-override-rules", 1, &root, &archives, &names, encoding, false);
@@ -657,6 +672,8 @@ impl Game {
                 base_of: &mut base_of,
                 reasons: &mut override_reasons,
             };
+            task.check()?;
+            task.stage(tr!("应用覆盖规则", "Applying override rules"), 0);
             crate::override_rules::apply(&rules, &mut ctx)?;
             rules
         } else {
@@ -704,6 +721,7 @@ impl Game {
                 intra_active_dups.insert(latest);
             }
         }
+        task.end_quiet();
         let psb_key = psb_key
             .or_else(|| archives.iter().any(|a| matches!(a.scheme.as_ref(), Some(Scheme::NekoparaVol1 | Scheme::NekoparaVol2))).then_some(NEKOPARA_PSB_KEY));
         Ok(Self {

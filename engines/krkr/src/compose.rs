@@ -198,7 +198,11 @@ fn alone(p: Part) -> Plan {
 /// 有图层的：照游戏的默认显示状态（文件里写的，一次只显示一层的层组只留一层，见 [`crate::layered::default_own`]）。
 fn layered(game: &Game, cache: &Cache, a: usize, i: usize) -> Result<Option<Plan>> {
     let Some(s) = sheet::open(game, cache, a, i)? else { return Ok(None) };
-    let own = crate::layered::default_own(game, &s.pimg)?;
+    let name = game.archive(a)?.entry(i)?.name.clone();
+    let own = match crate::viewer::default_cg_own(game, &s.pimg, &name) {
+        Some(own) => own,
+        None => crate::layered::default_own(game, &s.pimg)?,
+    };
     s.plan(game, &s.pimg.shown_with(&own)).map(Some)
 }
 

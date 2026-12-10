@@ -2,13 +2,13 @@
 
 面向视觉小说（Visual Novel）的资源浏览器、立绘查看器、无损解包回封与本地化工具套件。
 
-`vnab` 以 **无损解析 → 可编辑文本导出 → 逐字节一致回编 → 可视化浏览与鉴赏** 为核心设计目标，采用轻量化 CLI 主程序 + 按需动态加载的桌面界面与媒体运行库 + C ABI 引擎插件体系，在保持原游戏目录严格只读的前提下，完成跨引擎的资源检视、脚本与文本提取回注、修图回封、静态脱壳与跨引擎移植导出。
+`vnab` 以 **无损解析 → 可编辑文本导出 → 逐字节一致回编 → 可视化浏览与鉴赏** 为核心设计目标，采用独立 GUI 与 CLI 入口 + 按需动态加载的桌面界面与媒体运行库 + C ABI 引擎插件体系，在保持原游戏目录严格只读的前提下，完成跨引擎的资源检视、脚本与文本提取回注、修图回封、静态脱壳与跨引擎移植导出。
 
 ---
 
 ## 支持引擎
 
-全部引擎均以独立 DLL 插件（`plugin/vnab_<id>.dll`）形式交付，完整格式清单可通过 `vnab support` 生成。
+全部引擎均以独立 DLL 插件（`plugin/vnab_<id>.dll`）形式交付，完整格式清单可通过 `vnab-cli support` 生成。
 
 | 引擎 | 插件 | 典型封包 / 图像 / 脚本格式 |
 | --- | --- | --- |
@@ -47,31 +47,34 @@ NekoConne 用“打开文件夹”选择游戏根目录；左侧显示原名 `�
 
 ## 架构与分发目录
 
-`vnab` 将命令行入口、桌面图形界面、音视频解码栈与九个引擎插件彻底解耦：日常命令行任务直接运行轻量化 `vnab.exe`（约 6.9 MB），零图形栈开销；双击或执行 `vnab gui` 时按需加载 `lib/vnab_gui.dll`；所有引擎插件统一通过 C ABI 13 与宿主通信。
+`vnab` 将命令行入口、桌面图形界面、音视频解码栈与引擎插件解耦：双击无控制台窗口的 `vnab.exe` 按需加载 `lib/vnab_gui.dll`；命令行任务使用 `vnab-cli.exe`，保留终端输出与交互菜单；所有引擎插件统一通过 C ABI 与宿主通信。
 
 ```mermaid
 flowchart LR
-    EXE["vnab.exe (~6.9 MB)\n轻量化 CLI 与启动器"]
+    EXE["vnab.exe\n无控制台 GUI 启动器"]
+    CLI["vnab-cli.exe\n命令行与交互菜单"]
     GUI["lib/vnab_gui.dll\nGPUI 桌面浏览器与立绘查看器 (GUI ABI 1)"]
     MEDIA["lib/vnab_media.dll\n纯 LGPL FFmpeg 解码与转码 (Media ABI 4)"]
     PLUGINS["plugin/vnab_*.dll\n9 个独立引擎插件 (Plugin C ABI 13)"]
     CACHE["cache/\nhost/ 与 engine/ 本地可移植缓存池"]
 
     EXE -->|"双击 / vnab gui 按需加载"| GUI
-    EXE -->|"音视频解码 / 转码"| MEDIA
+    CLI -->|"菜单启动"| EXE
+    CLI -->|"音视频解码 / 转码"| MEDIA
     GUI -->|"流式媒体与转码"| MEDIA
-    EXE -->|"C ABI 13"| PLUGINS
+    CLI -->|"C ABI 13"| PLUGINS
     GUI -->|"C ABI 13"| PLUGINS
-    EXE -.->|"Scope::host"| CACHE
+    CLI -.->|"Scope::host"| CACHE
     GUI -.->|"Scope::host"| CACHE
     PLUGINS -.->|"Scope::engine"| CACHE
 ```
 
-发布与运行时目录结构如下（仅需携带 `vnab.exe`、`lib/` 与 `plugin/`）：
+发布与运行时目录结构如下：
 
 ```text
 <vnab 目录>/
-├─ vnab.exe                  # 轻量化主程序入口（CLI + 交互菜单 + GUI 启动器）
+├─ vnab.exe                  # 无控制台窗口的 GUI 启动器
+├─ vnab-cli.exe              # 命令行与交互菜单入口
 ├─ lib/
 │  ├─ vnab_gui.dll           # GPUI 桌面浏览器与立绘查看器运行库
 │  └─ vnab_media.dll         # 内置纯 LGPL FFmpeg 音视频解码与转码运行库
@@ -85,10 +88,13 @@ flowchart LR
 │  ├─ vnab_params.dll        # Atelier Kaguya params 插件
 │  ├─ vnab_softpal.dll       # Amuse Craft / Softpal 插件
 │  └─ vnab_yuris.dll         # YU-RIS 插件
-└─ cache/                    # 本地可移植缓存池（自动按 host/ 与 engine/<id>/ 分域）
+├─ cache/                    # 本地可移植缓存池（自动按 host/ 与 engine/<id>/ 分域）
+└─ logs/                     # 每次运行的 UTF-8 诊断日志（首次启动时自动创建）
 ```
 
 > 引擎插件加载器仅识别 `plugin/vnab_*.dll`，因此可以将 `vnab` 放置在游戏目录旁使用而不会误加载游戏自身的 DLL。
+
+GUI 和命令行启动后会在可执行文件同目录的 `logs/` 下各生成一份 `vnab-时间-进程号.txt`。日志记录控制台消息与任务阶段耗时，单次最多写入约 16 MiB；旧日志保留，需自行清理。
 
 ---
 
@@ -103,14 +109,14 @@ flowchart LR
 ### 编译
 
 ```powershell
-# 发布构建：生成 vnab.exe、lib/*.dll 与 plugin/vnab_*.dll
+# 发布构建：生成 vnab.exe、vnab-cli.exe、lib/*.dll 与 plugin/vnab_*.dll
 cargo build --release
 
 # 日常开发构建：关闭 LTO、启用增量编译，构建速度更快
 cargo build --profile fast
 ```
 
-构建完成后，可执行文件位于 `target\release\vnab.exe`，运行库与引擎插件自动输出至同级 `lib\` 与 `plugin\` 目录。若仅需编译检查或运行核心单元测试而跳过 DLL 构建，可设置环境变量 `$env:VNAB_SKIP_PLUGINS = "1"`。
+构建完成后，两个可执行文件位于 `target\release\`，运行库与引擎插件自动输出至同级 `lib\` 与 `plugin\` 目录。若仅需编译检查或运行核心单元测试而跳过 DLL 构建，可设置环境变量 `$env:VNAB_SKIP_PLUGINS = "1"`。
 
 ### 使用方式
 
@@ -127,34 +133,34 @@ vnab gui --viewer "D:\Games\MyVisualNovel"
 
 **命令行**
 
-原游戏目录始终只读，全部导出与回封产物默认写入工作目录 `<游戏目录>\workplace`（可通过 `-w <工作目录>` 重定向）：
+命令行请使用 `vnab-cli.exe`；原游戏目录始终只读，全部导出与回封产物默认写入工作目录 `<游戏目录>\workplace`（可通过 `-w <工作目录>` 重定向）：
 
 ```powershell
 # 进入交互式菜单
-vnab
+vnab-cli
 
 # 查看全部顶层命令或特定引擎命令帮助
-vnab -h
-vnab krkr -h
+vnab-cli -h
+vnab-cli krkr -h
 
 # 自动识别游戏所属引擎并运行引擎命令
-vnab identify "D:\Games\MyVisualNovel"
-vnab -g "D:\Games\MyVisualNovel" -w "E:\Work\MyVN" info
-vnab -g "D:\Games\MyVisualNovel" -w "E:\Work\MyVN" msg export
+vnab-cli identify "D:\Games\MyVisualNovel"
+vnab-cli -g "D:\Games\MyVisualNovel" -w "E:\Work\MyVN" info
+vnab-cli -g "D:\Games\MyVisualNovel" -w "E:\Work\MyVN" msg export
 
 # 双正则全局搜索（内容关键词 + 目标路径过滤）
-vnab search -g "D:\Games\MyVisualNovel" "主人公" --target "\.(ks|scn)$"
+vnab-cli search -g "D:\Games\MyVisualNovel" "主人公" --target "\.(ks|scn)$"
 
 # 静态 PE 信息检测与脱壳（默认输出 <原名>.crack.exe，绝不覆盖原文件）
-vnab pe "D:\Games\MyVisualNovel\game.exe"
-vnab unpack "D:\Games\MyVisualNovel\game.exe"
+vnab-cli pe "D:\Games\MyVisualNovel\game.exe"
+vnab-cli unpack "D:\Games\MyVisualNovel\game.exe"
 
 # 导出引擎中立的移植数据包（vnab-port v2）
-vnab port -g "D:\Games\MyVisualNovel" -o "E:\Work\port_out"
+vnab-cli port -g "D:\Games\MyVisualNovel" -o "E:\Work\port_out"
 
 # 查看已加载的引擎插件或输出格式支持表
-vnab plugins
-vnab support
+vnab-cli plugins
+vnab-cli support
 ```
 
 ### 运行测试

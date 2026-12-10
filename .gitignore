@@ -1,6 +1,7 @@
 /target
 /dist
 /Release
+/logs
 /.bk
 /gpp_tools
 /docs

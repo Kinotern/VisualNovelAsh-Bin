@@ -1,4 +1,4 @@
-# 把 cargo 产物按分发布局摆进 dist\vnab-windows-x64\（vnab.exe + lib\* + plugin\*）。
+# 把 cargo 产物按分发布局摆进 dist\vnab-windows-x64\（两个 exe + lib\* + plugin\*）。
 #
 # 用途：
 #   * CI 里配合 VNAB_SKIP_PLUGINS=1 使用：直接 `cargo build --workspace` 一次编完所有 cdylib，
@@ -40,6 +40,7 @@ function Take([string]$file, [string]$dest) {
 }
 
 Take 'vnab.exe' $Dist
+Take 'vnab-cli.exe' $Dist
 foreach ($dll in 'vnab_media.dll', 'vnab_gui.dll') { Take $dll (Join-Path $Dist 'lib') }
 foreach ($dll in $engines) { Take $dll (Join-Path $Dist 'plugin') }
 foreach ($doc in 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md') { Copy-Item (Join-Path $root $doc) $Dist -Force }

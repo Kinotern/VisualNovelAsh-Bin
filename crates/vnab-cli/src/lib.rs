@@ -151,8 +151,8 @@ fn print_error(e: &anyhow::Error) {
 pub fn help() -> String {
     let mut s = String::new();
     s.push_str(tr!(
-        "vnab —— 视觉小说引擎资源工具\n\n用法：\n  vnab                              交互菜单\n  vnab gui [目录]                   资源浏览器\n  vnab gui --viewer <游戏目录>      立绘查看器\n  vnab <引擎> [-g 游戏目录] <命令…>  运行引擎命令（<引擎> -h 看命令）\n  vnab -g <游戏目录> <命令…>         自动识别引擎后运行\n  vnab search -g <目录> [词] [选项]  全局搜索（支持内容与对象双正则）\n  vnab pe <文件>                    静态检测 PE 基础信息、节表熵值与加壳情况\n  vnab unpack <exe> [-o 输出]       静态识别并解开 exe 壳（不覆盖原文件）\n  vnab port -g <游戏目录> [-o 输出]  导出移植数据包（vnab-port v2）\n  vnab identify <目录>              识别引擎\n  vnab plugins                      列出引擎插件\n  vnab support                      输出格式支持表\n\n引擎：\n",
-        "vnab — visual novel engine resource tool\n\nUsage:\n  vnab                              interactive menu\n  vnab gui [DIR]                    resource browser\n  vnab gui --viewer GAME            character viewer\n  vnab <engine> [-g GAME] <cmd...>  run an engine command (<engine> -h lists commands)\n  vnab -g GAME <cmd...>             identify the engine, then run\n  vnab search -g DIR [QUERY] [OPTS] global search (query regex + target regex)\n  vnab pe FILE                      statically inspect PE headers, sections, entropy & packers\n  vnab unpack EXE [-o OUT]          statically unpack an exe (never overwrites)\n  vnab port -g GAME [-o OUT]        export the port package (vnab-port v2)\n  vnab identify DIR                 identify the engine\n  vnab plugins                      list the engine plugins\n  vnab support                      print the format support table\n\nEngines:\n"
+        "vnab —— 视觉小说引擎资源工具\n\n用法：\n  vnab-cli                          交互菜单\n  vnab-cli gui [目录]               资源浏览器\n  vnab-cli gui --viewer <游戏目录>  立绘查看器\n  vnab-cli <引擎> [-g 游戏目录] <命令…>  运行引擎命令（<引擎> -h 看命令）\n  vnab-cli -g <游戏目录> <命令…>     自动识别引擎后运行\n  vnab-cli search -g <目录> [词] [选项]  全局搜索（支持内容与对象双正则）\n  vnab-cli pe <文件>                静态检测 PE 基础信息、节表熵值与加壳情况\n  vnab-cli unpack <exe> [-o 输出]   静态识别并解开 exe 壳（不覆盖原文件）\n  vnab-cli port -g <游戏目录> [-o 输出]  导出移植数据包（vnab-port v2）\n  vnab-cli identify <目录>          识别引擎\n  vnab-cli plugins                  列出引擎插件\n  vnab-cli support                  输出格式支持表\n\n引擎：\n",
+        "vnab — visual novel engine resource tool\n\nUsage:\n  vnab-cli                          interactive menu\n  vnab-cli gui [DIR]                resource browser\n  vnab-cli gui --viewer GAME        character viewer\n  vnab-cli <engine> [-g GAME] <cmd...>  run an engine command (<engine> -h lists commands)\n  vnab-cli -g GAME <cmd...>          identify the engine, then run\n  vnab-cli search -g DIR [QUERY] [OPTS]  global search (query regex + target regex)\n  vnab-cli pe FILE                  statically inspect PE headers, sections, entropy & packers\n  vnab-cli unpack EXE [-o OUT]      statically unpack an exe (never overwrites)\n  vnab-cli port -g GAME [-o OUT]    export the port package (vnab-port v2)\n  vnab-cli identify DIR             identify the engine\n  vnab-cli plugins                  list the engine plugins\n  vnab-cli support                  print the format support table\n\nEngines:\n"
     ));
     for e in engine::engines() {
         s.push_str(&format!("  {:<8} {} — {}\n", e.id(), e.name(), e.description()));
@@ -192,25 +192,33 @@ fn plugins() {
 /// 命令行模式主入口，返回进程退出码。
 #[must_use]
 pub fn main(args: &[String]) -> i32 {
+    if let Err(e) = vnab_core::run_log::init() {
+        eprintln!("{}", trf!("无法在程序目录创建运行日志：{e}", "Cannot create a run log beside the executable: {e}"));
+    }
     install_ctrl_c();
     // 列表、菜单等无法直接返回错误的插件调用会立即在此打印报错，后续任务调用同样会报错。
     vnab_core::plugin::on_failure(|title, error| {
         say(Line::error(Cat::Plugin, error.to_owned()).value(title.to_owned()));
     });
-    match dispatch(args) {
+    let code = match dispatch(args) {
         Ok(true) => 0,
         Ok(false) => 130,
         Err(e) => {
+            vnab_core::run_log::message(format!("命令行错误：{e:#}"));
             print_error(&e);
             1
         }
-    }
+    };
+    vnab_core::run_log::finish();
+    code
 }
 
 /// 校验子命令不含多余位置参数（恰好接受 `n` 个参数）。
 fn no_more(args: &[String], n: usize) -> anyhow::Result<()> {
     match args.get(n + 1) {
-        Some(extra) => anyhow::bail!("{}", trf!("{} 未知参数：{extra}（运行 vnab -h 查看用法）", "{}: unknown argument {extra} (see vnab -h)", args[0])),
+        Some(extra) => {
+            anyhow::bail!("{}", trf!("{} 未知参数：{extra}（运行 vnab-cli -h 查看用法）", "{}: unknown argument {extra} (see vnab-cli -h)", args[0]))
+        }
         None => Ok(()),
     }
 }
@@ -253,7 +261,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<bool> {
         id if let Some(e) = engine::by_id(id) => run_engine(e, args.get(1..).unwrap_or_default()),
         _ => {
             let Some(dir) = game_arg(args)? else {
-                anyhow::bail!("{}", trf!("未知命令 {first}（运行 vnab -h 查看用法）", "Unknown command {first} (see vnab -h)"));
+                anyhow::bail!("{}", trf!("未知命令 {first}（运行 vnab-cli -h 查看用法）", "Unknown command {first} (see vnab-cli -h)"));
             };
             let Some(id) = engine::identify(&dir, &Task::silent())? else {
                 anyhow::bail!("{}", trf!("{} 不是已知的游戏目录", "{} is not a recognised game directory", dir.display()));

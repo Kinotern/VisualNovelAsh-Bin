@@ -272,12 +272,40 @@ pub enum Event {
     CacheStats(vnab_core::cache::CacheStats),
 }
 
-/// 将后台任务日志实时转发至控制台通道的日志汇。
-struct GuiSink(Sender<Event>);
+/// 将后台任务日志实时转发至控制台通道，并计时记录运行阶段。
+struct GuiSink {
+    tx: Sender<Event>,
+    trace: vnab_core::run_log::TaskTrace,
+}
+
+impl GuiSink {
+    fn new(tx: Sender<Event>) -> Self {
+        Self { tx, trace: vnab_core::run_log::TaskTrace::new() }
+    }
+}
 
 impl Sink for GuiSink {
     fn record(&self, r: &Record) {
-        let _ = self.0.send(Event::Log(r.clone()));
+        let _ = self.tx.send(Event::Log(r.clone()));
+    }
+
+    fn stage(&self, title: &str, total: u64) {
+        self.trace.stage(title, total);
+    }
+
+    fn progress(&self, done: u64, total: u64) {
+        self.trace.progress(done, total);
+    }
+
+    fn detail(&self, text: &str) {
+        self.trace.detail(text);
+    }
+
+    fn end_stage(&self, line: Option<&Line>) {
+        self.trace.end();
+        if let Some(line) = line {
+            self.record(&Record::Line(line.clone()));
+        }
     }
 }
 
@@ -1119,6 +1147,7 @@ impl Browser {
 
     fn put_deferred(&mut self, r: impl Into<Record>) {
         let r = r.into();
+        vnab_core::run_log::record(&r);
         let error = match &r {
             Record::Line(l) => l.level == Level::Error,
             Record::Group(g) => g.head.level == Level::Error,
@@ -1290,7 +1319,7 @@ impl Browser {
         let Some(col) = self.columns.get_mut(d) else { return };
         let Some(loc) = col.loc.clone() else { return };
         // 记录进控制台；进度由界面轮询，读得久了这一次列出才在控制台里显示成任务（`promote_listings`）。
-        col.task = Task::new(GuiSink(self.tx.clone()));
+        col.task = Task::new(GuiSink::new(self.tx.clone()));
         col.loading = true;
         col.shell = None;
         col.job = None;
@@ -1863,7 +1892,7 @@ impl Browser {
         self.settings.console = true;
         let id = self.next_id;
         self.next_id += 1;
-        let task = Task::new(GuiSink(self.tx.clone()));
+        let task = Task::new(GuiSink::new(self.tx.clone()));
         self.put(Line { level: Level::Heading, cat: Cat::Task.name().to_owned(), text: title.clone(), ..Line::default() });
         self.console.tasks.push(Running { id, title, task: task.clone(), started: Instant::now(), ended: None, listing: None, refresh_preview, written_path });
         let tx = self.tx.clone();

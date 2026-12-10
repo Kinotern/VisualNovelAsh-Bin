@@ -557,6 +557,14 @@ pub struct LayerInfo {
     pub placeholder: bool,
 }
 
+/// 游戏登记的一种分层图差分；`index` 是在图层面板点亮时对应的图层。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerVariant {
+    pub key: String,
+    pub label: String,
+    pub index: usize,
+}
+
 /// 分层图的合成和单层像素都回到引擎做（混合规则属于引擎，前端不自己合成）。
 pub trait LayerSource: Send + Sync {
     /// 按各层（含层组）自己的显示状态 `own`（下标同 [`Layered::layers`]，长度必须相同）合成整张画布。
@@ -565,6 +573,14 @@ pub trait LayerSource: Send + Sync {
     /// 一层自己的像素（图自己的大小；放在画布上的位置是 [`LayerInfo::left`]、[`LayerInfo::top`]）。
     /// 层组、没有图的层报错。
     fn layer(&self, index: usize) -> anyhow::Result<Frame>;
+    /// 引擎已知的差分选择规则；返回 None 时按普通图层开关处理。
+    fn select(&self, _own: &[bool], _index: usize, _on: bool) -> Option<Vec<bool>> {
+        None
+    }
+    /// 按游戏登记顺序列出的差分选项；普通分层图没有。
+    fn variants(&self) -> &[LayerVariant] {
+        &[]
+    }
 }
 
 /// 分层图：画布、图层树、按文件里写的显示状态合成好的整图，和重新合成 / 取单层的来源。

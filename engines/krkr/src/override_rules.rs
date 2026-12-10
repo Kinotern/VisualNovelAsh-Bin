@@ -1029,6 +1029,30 @@ pub(crate) fn apply(rules: &ScriptRules, ctx: &mut ApplyCtx<'_>) -> anyhow::Resu
     //    仅将旧包中被重定向接管的散图移出活跃表并标注 `ImageMap` 依据，不改动目标 `.pimg` 的自身虚拟路径位置。
     let mut map_exts: HashSet<&str> = rules.cross_ext_image_exts.iter().map(String::as_str).collect();
     map_exts.extend(["pimg", "pbd", "webp", "gif", "dref"]);
+    // 映射表可能有上千行。先按图像基名索引活跃成员，避免每行都重新遍历整个 VFS。
+    // 后续行仍须检查 ctx.map：前面的映射可能已经移除了某个候选。
+    struct ImageCandidate {
+        key: String,
+        at: (usize, usize),
+        rank: usize,
+        layered: bool,
+    }
+    let mut by_image_stem: HashMap<String, Vec<ImageCandidate>> = HashMap::new();
+    if rules.image_diff_map_enabled || rules.image_name_map_enabled {
+        for (key, &at @ (a, i)) in ctx.map.iter() {
+            let name = &ctx.archives[a].entries[i].name;
+            let ext = ext_of(name);
+            if !map_exts.contains(ext.as_str()) {
+                continue;
+            }
+            by_image_stem.entry(stem_low(name)).or_default().push(ImageCandidate {
+                key: key.clone(),
+                at,
+                rank: rank_of(ctx.mounts, ctx.archives, ctx.base, a, i),
+                layered: ext == "pimg" || ext == "pbd",
+            });
+        }
+    }
     for (enabled, base_name, is_diff_map) in [(rules.image_diff_map_enabled, "imagediffmap", true), (rules.image_name_map_enabled, "imagenamemap", false)] {
         if !enabled {
             continue;
@@ -1043,19 +1067,13 @@ pub(crate) fn apply(rules: &ScriptRules, ctx: &mut ApplyCtx<'_>) -> anyhow::Resu
                 if alias.is_empty() || target.is_empty() || alias == target {
                     continue;
                 }
-                let target_hit = ctx
-                    .map
-                    .values()
-                    .copied()
-                    .filter(|&(ta, ti)| {
-                        let tname = &ctx.archives[ta].entries[ti].name;
-                        map_exts.contains(ext_of(tname).as_str()) && stem_low(tname) == target
-                    })
-                    .max_by_key(|&(ta, ti)| {
-                        let ext = ext_of(&ctx.archives[ta].entries[ti].name);
-                        let layered = u8::from(ext == "pimg" || ext == "pbd");
-                        (layered, rank_of(ctx.mounts, ctx.archives, ctx.base, ta, ti), ta, ti)
-                    });
+                let target_hit = by_image_stem
+                    .get(&target)
+                    .into_iter()
+                    .flatten()
+                    .filter(|candidate| ctx.map.get(&candidate.key) == Some(&candidate.at))
+                    .max_by_key(|candidate| (u8::from(candidate.layered), candidate.rank, candidate.at.0, candidate.at.1))
+                    .map(|candidate| candidate.at);
                 let Some(target_at @ (ta, ti)) = target_hit else { continue };
                 let target_rank = rank_of(ctx.mounts, ctx.archives, ctx.base, ta, ti);
                 let target_leaf = leaf_name(&ctx.archives[ta].entries[ti].name).to_owned();
@@ -1064,18 +1082,16 @@ pub(crate) fn apply(rules: &ScriptRules, ctx: &mut ApplyCtx<'_>) -> anyhow::Resu
                 } else {
                     None
                 };
-                let victims: Vec<(String, (usize, usize))> = ctx
-                    .map
-                    .iter()
-                    .filter_map(|(k, &loc @ (ba, bi))| {
-                        let bname = &ctx.archives[ba].entries[bi].name;
-                        let brk = rank_of(ctx.mounts, ctx.archives, ctx.base, ba, bi);
-                        if ba != ta && map_exts.contains(ext_of(bname).as_str()) && stem_low(bname) == alias && (map_rank > brk || target_rank > brk) {
-                            Some((k.clone(), loc))
-                        } else {
-                            None
-                        }
+                let victims: Vec<(String, (usize, usize))> = by_image_stem
+                    .get(&alias)
+                    .into_iter()
+                    .flatten()
+                    .filter(|candidate| {
+                        candidate.at.0 != ta
+                            && ctx.map.get(&candidate.key) == Some(&candidate.at)
+                            && (map_rank > candidate.rank || target_rank > candidate.rank)
                     })
+                    .map(|candidate| (candidate.key.clone(), candidate.at))
                     .collect();
                 for (vk, vat @ (ba, bi)) in victims {
                     ctx.replaced.insert(vat, target_at);
@@ -1244,7 +1260,7 @@ var list = loadConfigFile("append_replace.txt");
 objectHookInjection(%[ target:KAGParser, method:"loadScenario", func:function (orig, file, *) { return orig(file, *); } ]);
 "#;
         let append_replace = b"sc02_1.txt.scn\tsc02.txt.scn\n";
-        let diffmap = b"a30w2\ta30\tseton\ta30w2\n";
+        let diffmap = b"a30w2\ta30\tseton\ta30w2\na30w3\ta30w2\tseton\ta30w3\n";
         crate::xp3::tests::create(
             &[
                 ("startup.tjs", startup, false),
@@ -1255,6 +1271,7 @@ objectHookInjection(%[ target:KAGParser, method:"loadScenario", func:function (o
                 ("scn/sc02.txt.scn", b"old2", false),
                 ("image/st_01.png", &px, false),
                 ("image/a30w2.png", &px, false),
+                ("image/a30w3.png", &px, false),
             ],
             &crate::keys::Scheme::Plain,
             &dir.0.join("data.xp3"),
@@ -1303,6 +1320,9 @@ objectHookInjection(%[ target:KAGParser, method:"loadScenario", func:function (o
         let a30w2 = (d, entry_idx(d, "image/a30w2.png"));
         assert!(g.shadowed(a30w2.0, a30w2.1));
         assert!(matches!(g.override_reason(a30w2.0, a30w2.1), Some(OverrideReason::ImageMap { layer: Some(l), .. }) if l == "a30w2"));
+        // 下一行指向已被第一行移走的 a30w2；索引必须核验活跃表，不能错误替换 a30w3。
+        let a30w3 = (d, entry_idx(d, "image/a30w3.png"));
+        assert!(!g.shadowed(a30w3.0, a30w3.1));
         // 6) VFS items under data.xp3/scn carry update badges for both x_sc01 and sc02_1!
         let scn_items = crate::browse::tree::vfs_items(&g, "data.xp3/scn", &[]);
         assert!(
