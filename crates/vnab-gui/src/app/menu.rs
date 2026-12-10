@@ -70,7 +70,11 @@ impl Browser {
         let spec = RowMenu { depth, rows, items, game: col.game.clone(), export_only: false, column_listed: col.loc.is_some() };
         self.menu_req += 1;
         let req = self.menu_req;
-        let places = if depth == 0 { spec.items.first().and_then(|i| if let Loc::Path(p) = &i.loc { model::cached_game(p) } else { None }) } else { None };
+        let places = if depth == 0 && spec.items.len() == 1 {
+            spec.items.first().and_then(|i| if let Loc::Path(p) = &i.loc { model::cached_game(p) } else { None })
+        } else {
+            None
+        };
         let game_tools = places.as_ref().map(|g| self.game_tools(g)).unwrap_or_default();
         let (cached_ex, cached_im) = match (spec.items.as_slice(), self.preview.as_ref()) {
             ([item], Some(p)) if p.loc.key() == item.loc.key() => (p.export_actions.clone(), p.import_actions.clone()),
@@ -329,6 +333,18 @@ impl Browser {
                 });
                 return;
             }
+            BrowserAction::RemoveRoots(paths) => {
+                let n = paths.len();
+                self.confirm = Some(Confirm {
+                    title: tr!("移除选中项", "Remove selected").to_owned(),
+                    text: trf!(
+                        "从起始位置移除选中的 {n} 个文件夹？磁盘上的文件夹不会被删除。",
+                        "Remove {n} selected folders from places? The folders on disk will not be deleted."
+                    ),
+                    ok: tr!("移除", "Remove").to_owned(),
+                    then: ConfirmAction::RemoveRoots(paths),
+                });
+            }
             BrowserAction::AskRemoveAll => {
                 let n = self.settings.roots.len();
                 self.confirm = Some(Confirm {
@@ -432,6 +448,31 @@ impl Browser {
         let Some(c) = self.confirm.take() else { return };
         if ok {
             match c.then {
+                ConfirmAction::RemoveRoots(paths) => {
+                    self.guard(cx, move |this, cx| {
+                        let removed: HashSet<PathBuf> = paths.into_iter().collect();
+                        let missing: Vec<PathBuf> = removed.iter().filter(|p| !p.exists()).cloned().collect();
+                        this.settings.roots.retain(|p| !removed.contains(p));
+                        this.save_settings();
+                        this.reset_roots();
+                        this.clear_preview(cx);
+                        if !missing.is_empty() {
+                            let tx = this.tx.clone();
+                            std::thread::spawn(move || {
+                                for p in missing {
+                                    if let Err(err) = vnab_core::cache::clear_for_path(&p) {
+                                        let _ = tx.send(Event::Log(vnab_core::log::Record::Line(vnab_core::log::Line::warn(
+                                            vnab_core::log::Cat::Task,
+                                            trf!("清理失效路径缓存失败（{}）：{err:#}", "Failed to clear cache for {}: {err:#}", p.display()),
+                                        ))));
+                                    }
+                                }
+                            });
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
                 ConfirmAction::RemoveAllRoots => {
                     self.guard(cx, |this, cx| {
                         let missing: Vec<PathBuf> = this.settings.roots.iter().filter(|r| !r.exists()).cloned().collect();
@@ -466,7 +507,7 @@ impl Browser {
 
     pub(super) fn select_all(&mut self, d: usize) {
         let Some(col) = self.columns.get_mut(d) else { return };
-        let files: Vec<usize> = (0..col.view.len()).filter(|&r| col.item(r).is_some_and(|i| !model::is_container(i))).collect();
+        let files: Vec<usize> = (0..col.view.len()).filter(|&r| d == 0 || col.item(r).is_some_and(|i| !model::is_container(i))).collect();
         col.marks.rows = files.into_iter().collect();
         col.marks.anchor = col.selected;
     }
@@ -587,6 +628,7 @@ fn empty_export_placeholder() -> MenuModel<BrowserAction> {
 /// 要先问一句的动作。
 pub enum ConfirmAction {
     RemoveAllRoots,
+    RemoveRoots(Vec<PathBuf>),
     ImportNoPath { game: Arc<dyn Game>, loc: Loc, act: ImportAction },
 }
 

@@ -61,6 +61,7 @@ pub enum BrowserAction {
     CopyText(String),
     Reveal(PathBuf),
     RemoveRoot(PathBuf),
+    RemoveRoots(Vec<PathBuf>),
     AskRemoveAll,
     Tool(Arc<dyn Game>, Tool),
     Viewer(Arc<dyn Game>),
@@ -428,6 +429,25 @@ pub fn build_row_menu(
                 b.push(
                     MenuGroup::Manage,
                     MenuItem::new("manage.remove_root", tr!("从列表中移除", "Remove from the list"), BrowserAction::RemoveRoot(p.clone())).danger(true),
+                );
+            }
+        } else {
+            let paths: Vec<PathBuf> = m
+                .items
+                .iter()
+                .filter_map(|item| match &item.loc {
+                    Loc::Path(p) => Some(p.clone()),
+                    _ => None,
+                })
+                .collect();
+            if paths.len() == n {
+                b.push(
+                    MenuGroup::Export,
+                    MenuItem::new("export.selected_orig", tr!("导出选中项的原文件…", "Export selected originals…"), export_rows(model::ExportTarget::Original)),
+                );
+                b.push(
+                    MenuGroup::Manage,
+                    MenuItem::new("manage.remove_roots", trf!("移除选中的 {n} 个", "Remove {n} selected"), BrowserAction::RemoveRoots(paths)).danger(true),
                 );
             }
         }

@@ -329,6 +329,10 @@ impl Browser {
 
     /// `Esc`：自顶向下依次关闭模态框、浮层菜单/滑块、全局搜索；常规浏览下仅退出全宽预览或清空多选，不跳出当前目录。
     pub(super) fn on_close(&mut self, _: &CloseOverlay, window: &mut Window, cx: &mut Context<Self>) {
+        if self.root_reorder.take().is_some() {
+            cx.notify();
+            return;
+        }
         if self.confirm.is_some() {
             self.confirm = None;
         } else if self.pending.is_some() {

@@ -402,7 +402,7 @@ impl Browser {
                     let Some(col) = this.columns.get(d) else { return rows };
                     for row in range {
                         let Some(item) = col.item(row) else { continue };
-                        let selected = col.selected == Some(row) || col.marks.contains(row);
+                        let selected = col.marks.contains(row) || (col.selected == Some(row) && (d != 0 || col.marks.rows.is_empty()));
                         let side = match (item.kind, item.count) {
                             (_, Some(c)) => c.to_string(),
                             (ItemKind::File, _) if item.size > 0 => theme::human_size(item.size),
@@ -495,6 +495,37 @@ impl Browser {
                                 .when(same && !active_sel, |d| d.opacity(0.68))
                                 .child(label)
                         });
+                        let reorder_handle = if d == 0 && col.filter.is_empty() {
+                            match &item.loc {
+                                Loc::Path(path) => {
+                                    let path = path.clone();
+                                    Some(
+                                        div()
+                                            .id(("root-grip", row))
+                                            .flex_none()
+                                            .w(px(14.))
+                                            .text_size(px(13.))
+                                            .text_color(rgb(if selected { on_accent_muted() } else { tertiary() }))
+                                            .cursor(CursorStyle::OpenHand)
+                                            .child("⠿")
+                                            .tooltip(|_, cx| tip(tr!("拖动调整顺序", "Drag to reorder"), cx))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.root_marquee = None;
+                                                    this.root_reorder = Some(RootReorder { path: path.clone(), start: ev.position, slot: row, moved: false });
+                                                }),
+                                            )
+                                            .on_click(|_, _, cx| cx.stop_propagation()),
+                                    )
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        let dragging = this.root_reorder.as_ref().is_some_and(|r| r.moved && matches!(&item.loc, Loc::Path(p) if p == &r.path));
                         rows.push(
                             div()
                                 .id(row)
@@ -507,6 +538,8 @@ impl Browser {
                                 .rounded(px(4.))
                                 .when(selected, |s| s.bg(rgb(if d == this.active { theme::selected() } else { selected_dim() })))
                                 .when(!selected, |s| s.hover(|s| s.bg(rgba(hover()))))
+                                .when(dragging, |s| s.opacity(0.5))
+                                .children(reorder_handle)
                                 .child(icon.when(active_sel, |s| s.text_color(rgb(on_accent()))).when(unused, |s| s.opacity(0.45)))
                                 .child(
                                     div()
@@ -582,30 +615,84 @@ impl Browser {
             list
         };
         // 双击列表的空白处（所有行下方，不含行左右边距与滚动条槽）：取消这一栏的选择并返回此栏列表（单次触碰不触发，防止误操作）。
-        let body = div().id(("col-body", col.id)).flex_1().min_h_0().overflow_hidden().flex().flex_col().child(body).on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                let was_row = std::mem::take(&mut this.row_down);
-                if !should_click_blank(was_row, ev.click_count, this.has_popups(), ev.modifiers.control || ev.modifiers.shift) {
-                    return;
-                }
-                let is_blank = this.columns.get(d).is_some_and(|c| {
-                    if this.column_busy(c).is_some() {
-                        return false;
+        let marquee = if d == 0 {
+            self.root_marquee.as_ref().filter(|m| m.moved).map(|m| {
+                let bounds = col.scroll.0.borrow().base_handle.bounds();
+                let (x0, x1) = (f32::from(m.start.x), f32::from(m.end.x));
+                let (y0, y1) = (f32::from(m.start.y), f32::from(m.end.y));
+                let left = x0.min(x1) - f32::from(bounds.left());
+                let top = y0.min(y1) - f32::from(bounds.top());
+                let width = (x0 - x1).abs();
+                let height = (y0 - y1).abs();
+                div().absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height)).border_1().border_color(rgb(accent())).bg(rgba((accent() << 8) | 0x33))
+            })
+        } else {
+            None
+        };
+        let drop_marker = if d == 0 {
+            self.root_reorder.as_ref().filter(|r| r.moved).map(|r| {
+                let off = col.scroll.0.borrow().base_handle.offset();
+                let y = f32::from(off.y) + 2. + r.slot as f32 * ROW_H;
+                div().absolute().left(px(4.)).right(px(crate::scrollbar::GUTTER + 4.)).top(px(y)).h(px(2.)).rounded(px(1.)).bg(rgb(accent()))
+            })
+        } else {
+            None
+        };
+        let body = div()
+            .id(("col-body", col.id))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(body)
+            .children(marquee)
+            .children(drop_marker)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    let was_row = std::mem::take(&mut this.row_down);
+                    if d == 0 && !was_row && ev.click_count == 1 && !this.has_popups() && !this.settings.mouse_pan {
+                        if let Some(c) = this.columns.first() {
+                            let bounds = c.scroll.0.borrow().base_handle.bounds();
+                            if ev.position.x >= bounds.left()
+                                && ev.position.x < bounds.right() - px(crate::scrollbar::GUTTER)
+                                && ev.position.y >= bounds.top()
+                                && ev.position.y < bounds.bottom()
+                            {
+                                this.root_marquee = Some(RootMarquee {
+                                    start: ev.position,
+                                    end: ev.position,
+                                    additive: ev.modifiers.control,
+                                    original: if c.marks.rows.is_empty() { c.selected.into_iter().collect() } else { c.marks.rows.clone() },
+                                    moved: false,
+                                });
+                                return;
+                            }
+                        }
                     }
-                    let (bounds, off) = {
-                        let st = c.scroll.0.borrow();
-                        (st.base_handle.bounds(), st.base_handle.offset())
-                    };
-                    let in_grid = d > 0 && this.settings.image_thumbs && c.has_images();
-                    let (rows_n, row_h) = if in_grid { (c.view.len().div_ceil(thumbs::grid_cols(c.width)), thumbs::TILE_ROW_H) } else { (c.view.len(), ROW_H) };
-                    click_in_column_blank(f32::from(ev.position.y), f32::from(bounds.top()), f32::from(bounds.size.height), f32::from(off.y), rows_n, row_h)
-                });
-                if is_blank {
-                    this.click_blank(d, cx);
-                }
-            }),
-        );
+                    if !should_click_blank(was_row, ev.click_count, this.has_popups(), ev.modifiers.control || ev.modifiers.shift) {
+                        return;
+                    }
+                    let is_blank = this.columns.get(d).is_some_and(|c| {
+                        if this.column_busy(c).is_some() {
+                            return false;
+                        }
+                        let (bounds, off) = {
+                            let st = c.scroll.0.borrow();
+                            (st.base_handle.bounds(), st.base_handle.offset())
+                        };
+                        let in_grid = d > 0 && this.settings.image_thumbs && c.has_images();
+                        let (rows_n, row_h) =
+                            if in_grid { (c.view.len().div_ceil(thumbs::grid_cols(c.width)), thumbs::TILE_ROW_H) } else { (c.view.len(), ROW_H) };
+                        click_in_column_blank(f32::from(ev.position.y), f32::from(bounds.top()), f32::from(bounds.size.height), f32::from(off.y), rows_n, row_h)
+                    });
+                    if is_blank {
+                        this.click_blank(d, cx);
+                    }
+                }),
+            );
         let col_box = div()
             .id(("column", col.id))
             .w(px(width))
@@ -903,7 +990,69 @@ impl Browser {
         cx.notify();
     }
 
+    /// 鼠标框选只作用于起始位置；行号按滚动偏移换算，不触发目录打开。
+    pub(super) fn move_root_marquee(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(m) = &mut self.root_marquee else { return };
+        m.end = pos;
+        if !m.moved && (f32::from(pos.x - m.start.x).abs() >= 4. || f32::from(pos.y - m.start.y).abs() >= 4.) {
+            m.moved = true;
+        }
+        if !m.moved {
+            return;
+        }
+        let Some(col) = self.columns.first_mut() else { return };
+        let (bounds, off) = {
+            let st = col.scroll.0.borrow();
+            (st.base_handle.bounds(), st.base_handle.offset())
+        };
+        let left = f32::from(m.start.x.min(m.end.x));
+        let right = f32::from(m.start.x.max(m.end.x));
+        let list_left = f32::from(bounds.left());
+        let list_right = f32::from(bounds.right()) - crate::scrollbar::GUTTER;
+        let rows = if right >= list_left && left < list_right {
+            marquee_rows(f32::from(m.start.y), f32::from(m.end.y), f32::from(bounds.top()), f32::from(bounds.bottom()), f32::from(off.y), col.view.len())
+        } else {
+            BTreeSet::new()
+        };
+        col.marks.rows = if m.additive { m.original.union(&rows).copied().collect() } else { rows };
+        col.marks.anchor = col.marks.rows.iter().next().copied();
+        cx.notify();
+    }
+
+    /// 左侧把手拖动期间更新插入位置，正式顺序只在松开鼠标后写入设置。
+    pub(super) fn move_root_reorder(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(r) = &mut self.root_reorder else { return };
+        if !r.moved && (f32::from(pos.x - r.start.x).abs() >= 4. || f32::from(pos.y - r.start.y).abs() >= 4.) {
+            r.moved = true;
+        }
+        if !r.moved {
+            return;
+        }
+        let Some(col) = self.columns.first() else { return };
+        let (bounds, off) = {
+            let st = col.scroll.0.borrow();
+            (st.base_handle.bounds(), st.base_handle.offset())
+        };
+        r.slot = root_drop_slot(f32::from(pos.y), f32::from(bounds.top()), f32::from(off.y), col.view.len());
+        cx.notify();
+    }
+
+    pub(super) fn finish_root_reorder(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(r) = self.root_reorder.take() else { return };
+        let Some(col) = self.columns.first() else { return };
+        if !r.moved || !col.filter.is_empty() || !col.scroll.0.borrow().base_handle.bounds().contains(&pos) {
+            cx.notify();
+            return;
+        }
+        if move_root_to_slot(&mut self.settings.roots, &r.path, r.slot) {
+            self.save_settings();
+            self.reload_roots();
+        }
+        cx.notify();
+    }
+
     pub(super) fn end_drag(&mut self) {
+        self.root_marquee = None;
         if let Some(Drag::Console { .. }) = self.drag.take() {
             self.save_settings();
         }
@@ -1019,10 +1168,21 @@ impl Render for Browser {
                 }
             }))
             .on_drag_move(cx.listener(Self::on_drag_move))
-            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.end_drag()))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                this.move_root_marquee(ev.position, cx);
+                this.move_root_reorder(ev.position, cx);
+            }))
+            .capture_any_mouse_up(cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                if ev.button == MouseButton::Left {
+                    this.finish_root_reorder(ev.position, cx);
+                }
+                this.end_drag();
+                cx.notify();
+            }))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                    this.finish_root_reorder(ev.position, cx);
                     this.end_drag();
                     if let Some(p) = &mut this.preview {
                         p.drag = None;
@@ -1131,6 +1291,40 @@ fn click_in_column_blank(click_y: f32, list_top: f32, list_height: f32, scroll_y
     click_y >= rows_bottom
 }
 
+/// 起始位置框选命中的可见行；行顶的 2 px 内边距与滚动偏移和列表绘制一致。
+fn marquee_rows(start_y: f32, end_y: f32, list_top: f32, list_bottom: f32, scroll_y: f32, count: usize) -> BTreeSet<usize> {
+    let low = start_y.min(end_y).max(list_top);
+    let high = start_y.max(end_y).min(list_bottom);
+    if high <= low {
+        return BTreeSet::new();
+    }
+    (0..count)
+        .filter(|&row| {
+            let top = list_top + scroll_y + 2. + row as f32 * ROW_H;
+            top < high && top + ROW_H > low
+        })
+        .collect()
+}
+
+/// 鼠标 Y 轴落在哪两个根目录之间；中线前后分别插入该行前或后。
+fn root_drop_slot(y: f32, list_top: f32, scroll_y: f32, count: usize) -> usize {
+    (((y - list_top - scroll_y - 2.) / ROW_H + 0.5).floor() as isize).clamp(0, count as isize) as usize
+}
+
+fn move_root_to_slot(roots: &mut Vec<PathBuf>, path: &Path, slot: usize) -> bool {
+    let Some(index) = roots.iter().position(|p| p == path) else { return false };
+    if slot > roots.len() {
+        return false;
+    }
+    let target = if slot > index { slot - 1 } else { slot };
+    if target == index {
+        return false;
+    }
+    let path = roots.remove(index);
+    roots.insert(target, path);
+    true
+}
+
 /// 空白处返回该栏列表需要双击，且不能来自行内冒泡、菜单打开或修饰键多选。
 fn should_click_blank(was_row: bool, click_count: usize, menu_open: bool, has_modifier: bool) -> bool {
     !was_row && click_count >= 2 && !menu_open && !has_modifier
@@ -1144,7 +1338,33 @@ pub(super) fn visible_column_start(col_count: usize, has_preview: bool, focus_pr
 
 #[cfg(test)]
 mod tests {
-    use super::{ROW_H, click_in_column_blank, should_click_blank, visible_column_start};
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    use super::{ROW_H, click_in_column_blank, marquee_rows, move_root_to_slot, root_drop_slot, should_click_blank, visible_column_start};
+
+    #[test]
+    fn root_marquee_uses_scrolled_visible_rows() {
+        let top = 100.;
+        let hit = marquee_rows(top + 4., top + ROW_H + 4., top, top + ROW_H * 3., -ROW_H, 4);
+        assert_eq!(hit, BTreeSet::from([1, 2]));
+        assert_eq!(marquee_rows(top - 20., top - 2., top, top + 100., 0., 4), BTreeSet::new());
+    }
+
+    #[test]
+    fn root_reorder_uses_drop_slot_and_preserves_other_paths() {
+        let mut roots = vec![PathBuf::from("A"), PathBuf::from("B"), PathBuf::from("C")];
+        assert_eq!(root_drop_slot(100. + 2. + ROW_H * 0.6, 100., 0., 3), 1);
+        assert_eq!(root_drop_slot(100. + 2. + ROW_H * 1.6, 100., 0., 3), 2);
+        assert_eq!(root_drop_slot(100. + 2. + ROW_H * 0.6, 100., -ROW_H, 3), 2);
+        assert!(move_root_to_slot(&mut roots, &PathBuf::from("B"), 0));
+        assert_eq!(roots, vec![PathBuf::from("B"), PathBuf::from("A"), PathBuf::from("C")]);
+        assert!(!move_root_to_slot(&mut roots, &PathBuf::from("B"), 0));
+        assert!(move_root_to_slot(&mut roots, &PathBuf::from("B"), 3));
+        assert_eq!(roots, vec![PathBuf::from("A"), PathBuf::from("C"), PathBuf::from("B")]);
+        assert!(!move_root_to_slot(&mut roots, &PathBuf::from("missing"), 1));
+        assert!(!move_root_to_slot(&mut roots, &PathBuf::from("A"), 4));
+    }
 
     #[test]
     fn focus_preview_keeps_only_innermost_column() {

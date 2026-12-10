@@ -4,7 +4,7 @@
 //! 结果经通道每 16 ms 轮询回主线程。切换选中项会立即取消上一项预览解码，控制台任务均支持手动停止。
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -374,6 +374,25 @@ pub enum Drag {
     },
 }
 
+/// 起始位置栏从空白处开始的鼠标框选；未超过阈值时仍按普通单击处理。
+#[derive(Debug, Clone)]
+pub struct RootMarquee {
+    pub start: Point<Pixels>,
+    pub end: Point<Pixels>,
+    pub additive: bool,
+    pub original: BTreeSet<usize>,
+    pub moved: bool,
+}
+
+/// 按住起始位置行左侧把手时的重排状态；`slot` 是两行之间的插入位置。
+#[derive(Debug, Clone)]
+pub struct RootReorder {
+    pub path: PathBuf,
+    pub start: Point<Pixels>,
+    pub slot: usize,
+    pub moved: bool,
+}
+
 /// 拖拽尺寸分隔条时由 GPUI 携带的占位拖拽载荷。
 pub struct ResizeDrag;
 
@@ -439,6 +458,8 @@ pub struct Browser {
     /// JSON 预览是否默认开启格式化显示（切换至下一个 JSON 文件时保持该开关）。
     pub json_pretty: bool,
     pub drag: Option<Drag>,
+    pub root_marquee: Option<RootMarquee>,
+    pub root_reorder: Option<RootReorder>,
     pub copy_target: CopyTarget,
     pub filter: Entity<TextInput>,
     pub search: Entity<TextInput>,
@@ -666,6 +687,8 @@ impl Browser {
             pending_reparse_paths: Vec::new(),
             json_pretty,
             drag: None,
+            root_marquee: None,
+            root_reorder: None,
             copy_target: CopyTarget::Preview,
             filter,
             search,
@@ -1039,8 +1062,10 @@ impl Browser {
                     self.start_deep(d);
                 }
                 if let Some(g) = fresh {
-                    // 顶栏“工具 ▾”要的整游戏工具：先在后台取好。
-                    let _ = self.game_tools(&g);
+                    // BGI 的整游戏工具会探测所有 ARC；等用户打开菜单时再取，避免与图库首次加载争抢磁盘。
+                    if g.engine().id() != "bgi" {
+                        let _ = self.game_tools(&g);
+                    }
                     self.analyzed.insert(g.root().to_path_buf());
                     let tx = self.tx.clone();
                     std::thread::spawn(move || {
