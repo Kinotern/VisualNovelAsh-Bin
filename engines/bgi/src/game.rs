@@ -597,16 +597,23 @@ fn inspect_meta(root: &Path, archives: &[(String, Arc<Archive>)], by_member: &Ha
             }
         }
     }
-    // 4. 从 `setupforgallery` 提取官方 CG 鉴赏组（f_SetInformationOfThumbnailOfCG 0x402）
-    if let Some(&(ai, mi)) = by_member.get("setupforgallery") {
-        let (bytes, _) = archives[ai].1.read_unwrapped(mi).with_context(|| format!("{}/setupforgallery", archives[ai].0))?;
-        let parsed = v1::parse(&bytes, Codepage::Cp932).with_context(|| format!("{}/setupforgallery", archives[ai].0))?;
-        meta.cg_groups = extract_cg_groups(&parsed);
+    // 同一游戏可能同时提供普通版与扩展版目录；后者覆盖同缩略图的旧条目。
+    let mut cg_by_thumb: BTreeMap<String, CgGroup> = BTreeMap::new();
+    for script_name in ["setupforgallery", "setupforgallery_r18"] {
+        let Some(&(ai, mi)) = by_member.get(script_name) else { continue };
+        let (bytes, _) = archives[ai].1.read_unwrapped(mi).with_context(|| format!("{}/{script_name}", archives[ai].0))?;
+        let parsed = v1::parse(&bytes, Codepage::Cp932).with_context(|| format!("{}/{script_name}", archives[ai].0))?;
+        for group in extract_cg_groups(&parsed) {
+            let key = if group.thumbnail.is_empty() { format!("{}:{}", group.page, group.slot) } else { group.thumbnail.to_ascii_lowercase() };
+            cg_by_thumb.insert(key, group);
+        }
     }
+    meta.cg_groups = cg_by_thumb.into_values().collect();
+    meta.cg_groups.sort_by_key(|group| (group.page, group.slot));
     Ok(meta)
 }
 
-/// 从 `setupforgallery` 字节码中解析 `f_SetInformationOfThumbnailOfCG (0x402)` 及其局部数组写入的 CG 差分列表。
+/// 从官方鉴赏脚本中解析 `f_402` / `f_40a` 及其局部数组写入的 CG 差分列表。
 fn extract_cg_groups(script: &v1::V1Script) -> Vec<CgGroup> {
     let mut groups = Vec::new();
     let mut array_members: BTreeMap<i32, String> = BTreeMap::new();
@@ -614,8 +621,9 @@ fn extract_cg_groups(script: &v1::V1Script) -> Vec<CgGroup> {
     let mut last_str: Option<String> = None;
     let mut idx_for_move: Option<i32> = None;
     let mut saw_mul4 = false;
+    let mut local_values: HashMap<i32, i32> = HashMap::new();
 
-    for inst in &script.insts {
+    for (pos, inst) in script.insts.iter().enumerate() {
         match inst.op {
             0x000 => {
                 if let Some(v1::V1Val::I32(v)) = inst.args.first() {
@@ -634,19 +642,40 @@ fn extract_cg_groups(script: &v1::V1Script) -> Vec<CgGroup> {
                 }
             }
             0x009 => {
+                if pos >= 2
+                    && script.insts[pos - 2].op == 0x002
+                    && script.insts[pos - 1].op == 0x000
+                    && let (Some(v1::V1Val::I32(off)), Some(v1::V1Val::I32(value))) = (script.insts[pos - 2].args.first(), script.insts[pos - 1].args.first())
+                {
+                    local_values.insert(*off, *value);
+                }
                 if saw_mul4 && let (Some(idx), Some(name)) = (idx_for_move, last_str.take()) {
                     array_members.insert(idx, name);
                 }
                 saw_mul4 = false;
                 idx_for_move = None;
             }
-            0x402 => {
+            0x402 | 0x40A => {
                 let thumb = last_str.take().unwrap_or_default();
                 let n = last_ints.len();
-                let page = if n >= 1 { last_ints[n - 1] } else { 0 };
-                let slot = if n >= 2 { last_ints[n - 2] } else { groups.len() as i32 };
-                let members: Vec<String> = array_members.values().cloned().collect();
-                if !members.is_empty() {
+                // f_40a: 缩略图后面的整数是页内槽号，末尾局部变量保存图库页号。
+                let (page, slot) = if inst.op == 0x40A {
+                    let page = if pos >= 2 && script.insts[pos - 1].op == 0x008 && script.insts[pos - 2].op == 0x002 {
+                        match script.insts[pos - 2].args.first() {
+                            Some(v1::V1Val::I32(off)) => local_values.get(off).copied().unwrap_or(0),
+                            _ => 0,
+                        }
+                    } else {
+                        0
+                    };
+                    let slot = last_ints.last().copied().unwrap_or(groups.len() as i32);
+                    (page, slot)
+                } else {
+                    (last_ints.last().copied().unwrap_or(0), if n >= 2 { last_ints[n - 2] } else { groups.len() as i32 })
+                };
+                let members: Vec<String> = array_members.values().filter(|s| !s.is_empty()).cloned().collect();
+                // f_40a 也登记背景鉴赏；背景留在“其他”页，不混入事件 CG。
+                if !members.is_empty() && !thumb.to_ascii_lowercase().contains("tmb_bg") {
                     groups.push(CgGroup { page, slot, thumbnail: thumb, members });
                 }
                 array_members.clear();
@@ -662,6 +691,20 @@ fn extract_cg_groups(script: &v1::V1Script) -> Vec<CgGroup> {
 mod tests {
     use super::*;
     use crate::codec::{encode_dsc, encode_sdc, wrap_bse};
+
+    #[test]
+    fn extracts_early_bgi_f40a_cg_differences() {
+        let asm = "#v1\n#encoding cp932\n\tpush_base_offset(140);\n\tpush_dword(2);\n\tmove(2);\n\
+            \tpush_base_offset(396);\n\tpush_dword(0);\n\tpush_dword(4);\n\tmul();\n\tadd();\n\tpush_string(\"ev301a\");\n\tmove(2);\n\
+            \tpush_base_offset(396);\n\tpush_dword(1);\n\tpush_dword(4);\n\tmul();\n\tadd();\n\tpush_string(\"ev301b\");\n\tmove(2);\n\
+            \tpush_base_offset(268);\n\tpush_base_offset(396);\n\tpush_dword(2);\n\tpush_string(\"tmb_ev301\");\n\tpush_dword(0);\n\tpush_base_offset(140);\n\tload(2);\n\tusr_::f_40a();\n\tret();\n";
+        let script = v1::parse(&v1::assemble(asm, None).unwrap(), Codepage::Cp932).unwrap();
+        let groups = extract_cg_groups(&script);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].thumbnail, "tmb_ev301");
+        assert_eq!(groups[0].members, ["ev301a", "ev301b"]);
+        assert_eq!((groups[0].page, groups[0].slot), (2, 0));
+    }
 
     #[test]
     fn quick_media_peels_wrappers_without_archive_guessing() {

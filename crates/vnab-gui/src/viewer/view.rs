@@ -469,10 +469,6 @@ impl Viewer {
             } else {
                 format!("{:.0} s", self.started.elapsed().as_secs_f32())
             }))
-            .child(muted(tr!(
-                "只读分组要的数据（表、名字、图层数据），不解图；各组的图和缩略图打开后在后台读",
-                "Only the data the grouping needs is read (tables, names, layer data), no pictures; the pictures and thumbnails load in the background"
-            )))
     }
 
     fn groups_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {

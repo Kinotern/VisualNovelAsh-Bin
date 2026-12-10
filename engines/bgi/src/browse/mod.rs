@@ -955,7 +955,7 @@ impl Game for BgiGame {
     }
 
     fn analyze(&self) -> Vec<(String, String)> {
-        crate::cmd::analysis(&self.data)
+        crate::cmd::analysis_with_media(&self.data, Some(&self.media_cache))
     }
 
     fn menu_choices(&self, source: &str, _work: &Path) -> Result<Vec<(String, String)>> {

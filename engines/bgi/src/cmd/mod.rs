@@ -27,7 +27,7 @@ use crate::game::{BgiData, MemberKind, classify_unwrapped, probe_archive_media};
 use crate::images;
 use crate::msg;
 use crate::script::{self, ScriptKind, bp, v1};
-use crate::viewer::BgiGallery;
+use crate::viewer::{BgiGallery, MediaCache};
 
 /// BGI 引擎命令行定义。
 pub const TOOL: Tool = Tool {
@@ -409,6 +409,12 @@ fn archives_table(data: &BgiData) -> (Table, usize, usize, usize) {
 /// 资源浏览器打开游戏时写的分析：含顶栏徽章、悬停技术卡片、精简语义键值对与对齐封包表。
 #[must_use]
 pub fn analysis(data: &BgiData) -> Vec<(String, String)> {
+    analysis_with_media(data, None)
+}
+
+/// 浏览器概览与图库共用封包媒体探测结果。
+#[must_use]
+pub fn analysis_with_media(data: &BgiData, media_cache: Option<&MediaCache>) -> Vec<(String, String)> {
     use vnab_core::log::overview;
 
     let mut out = Vec::new();
@@ -416,7 +422,7 @@ pub fn analysis(data: &BgiData) -> Vec<(String, String)> {
     let badge = if arch.is_empty() { "BGI / Ethornell".to_owned() } else { format!("BGI · {arch}") };
     let title = if arch.is_empty() { "BGI / Ethornell".to_owned() } else { format!("BGI / Ethornell ({arch})") };
     let (table, n_arc, total_members, total_updates) = archives_table(data);
-    let vm = script::vm::analyze(data);
+    let vm = script::vm::analyze_with_media(data, media_cache);
     let (vm_scr, vm_ext) = vm_summary_pairs(&vm);
 
     let mut summary_parts = Vec::new();

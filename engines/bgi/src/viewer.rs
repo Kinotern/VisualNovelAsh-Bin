@@ -40,8 +40,9 @@ use crate::images;
 use crate::script::v1::{self, V1Script, V1Val};
 
 const GALLERY_CACHE_SCOPE: cache::Scope<'static> = cache::Scope::engine("bgi", cache::kind::GALLERY);
-const GALLERY_CACHE_MAGIC: &[u8; 16] = b"VNAB_BGI_GAL004\0";
+const GALLERY_CACHE_MAGIC: &[u8; 16] = b"VNAB_BGI_GAL006\0";
 const FACET_SIZE: &str = "size";
+const EXTRA_CG_PAGE: i32 = i32::MAX;
 
 /// 单个静态图引用（CG、背景、单层图等）。
 #[derive(Debug, Clone)]
@@ -304,6 +305,7 @@ impl BgiGallery {
         task.check()?;
         let scan = load_or_scan_sprites(&data, &archive_media, task)?;
         task.check()?;
+        task.stage(tr!("整理图库", "Organizing gallery"), 0);
         Ok(Self::assemble(data, work, archive_media, scan))
     }
 
@@ -313,10 +315,51 @@ impl BgiGallery {
         let mut plans: Vec<ComposedPlan> = Vec::new();
         let mut used_members: HashSet<String> = HashSet::new();
 
-        // 1. CG 页：优先使用 `setupforgallery` 解析出的官方 CG 鉴赏分组
-        if !data.meta.cg_groups.is_empty() {
+        // 1. 官方 CG 鉴赏表为主；同封包中的未登记剧情图和高清版本补回对应场景。
+        let mut cg_specs = data.meta.cg_groups.clone();
+        let mut cg_archives = HashSet::new();
+        let mut scene_groups: HashMap<String, usize> = HashMap::new();
+        for (idx, cg) in cg_specs.iter().enumerate() {
+            for name in &cg.members {
+                let low = name.to_ascii_lowercase();
+                if let Some(&(ai, mi)) = data.by_member.get(&low)
+                    && archive_media[ai].get(mi).copied() == Some(Media::Image)
+                {
+                    cg_archives.insert(ai);
+                    if let Some(scene) = cg_scene_id(&low) {
+                        scene_groups.entry(scene).or_insert(idx);
+                    }
+                }
+            }
+        }
+        let mut extra_slot = 0i32;
+        for (ai, (_, arc)) in data.archives.iter().enumerate() {
+            if !cg_archives.contains(&ai) {
+                continue;
+            }
+            for (mi, entry) in arc.entries.iter().enumerate() {
+                if archive_media[ai].get(mi).copied() != Some(Media::Image) {
+                    continue;
+                }
+                let low = entry.name.to_ascii_lowercase();
+                let Some(scene) = cg_scene_id(&low) else { continue };
+                let group_idx = if let Some(&idx) = scene_groups.get(&scene) {
+                    idx
+                } else {
+                    let idx = cg_specs.len();
+                    cg_specs.push(crate::game::CgGroup { page: EXTRA_CG_PAGE, slot: extra_slot, thumbnail: scene.clone(), members: Vec::new() });
+                    scene_groups.insert(scene, idx);
+                    extra_slot += 1;
+                    idx
+                };
+                if !cg_specs[group_idx].members.iter().any(|name| name.eq_ignore_ascii_case(&entry.name)) {
+                    cg_specs[group_idx].members.push(entry.name.clone());
+                }
+            }
+        }
+        if !cg_specs.is_empty() {
             let mut by_page: BTreeMap<i32, Vec<GalleryItem>> = BTreeMap::new();
-            for cg in &data.meta.cg_groups {
+            for cg in &cg_specs {
                 let mut vars = Vec::new();
                 for name in &cg.members {
                     let low = name.to_ascii_lowercase();
@@ -334,14 +377,16 @@ impl BgiGallery {
                 if vars.is_empty() {
                     continue;
                 }
+                // 该游戏的 ex_ev 是 2 倍分辨率版本，优先作为 CG 默认预览。
+                vars.sort_by_key(|pic| !pic.member_name.to_ascii_lowercase().starts_with("ex_ev"));
                 let item_key = format!("cg/{}/{}", cg.page, cg.slot);
                 let label = if !cg.thumbnail.is_empty() { cg.thumbnail.clone() } else { vars[0].label.clone() };
-                let group_name = trf!("鉴赏第 {} 页", "Gallery page {}", cg.page + 1);
+                let group_name = cg_group_name(cg.page);
                 by_page.entry(cg.page).or_default().push(GalleryItem::new(item_key.clone(), label.clone(), Some(vars.len())));
                 entries.push(Entry { key: item_key, label, group_name, shelf: Shelf::Cg, body: EntryBody::Pictures(vars) });
             }
             for (page, items) in by_page {
-                groups.push(GalleryGroup { name: trf!("鉴赏第 {} 页", "Gallery page {}", page + 1), shelf: Shelf::Cg, items });
+                groups.push(GalleryGroup { name: cg_group_name(page), shelf: Shelf::Cg, items });
             }
         }
 
@@ -473,7 +518,7 @@ impl BgiGallery {
             let media = &archive_media[ai];
             for (mi, e) in arc.entries.iter().enumerate() {
                 let low_name = e.name.to_ascii_lowercase();
-                if used_members.contains(&low_name) || scan.overlay_members.contains(&low_name) {
+                if used_members.contains(&low_name) || scan.overlay_members.contains(&low_name) || (cg_archives.contains(&ai) && low_name.contains("_tmb_")) {
                     continue;
                 }
                 if media.get(mi).copied() != Some(vnab_core::browse::Media::Image) {
@@ -955,6 +1000,7 @@ fn resolve_archive_media(data: &BgiData, media_cache: Option<&MediaCache>, task:
         }
     }
     if !missing.is_empty() {
+        task.stage(tr!("检查封包内容", "Checking archives"), missing.len() as u64);
         let probed_res: Vec<Result<(usize, Arc<Vec<Media>>)>> = missing
             .par_iter()
             .map(|&ai| {
@@ -964,6 +1010,7 @@ fn resolve_archive_media(data: &BgiData, media_cache: Option<&MediaCache>, task:
                     Some(cache) => cache.get_or_probe(arc),
                     None => Arc::new(crate::game::probe_archive_media(arc)),
                 };
+                task.advance(1);
                 Ok((ai, media))
             })
             .collect();
@@ -983,6 +1030,7 @@ fn load_or_scan_sprites(data: &BgiData, archive_media: &[Arc<Vec<Media>>], task:
     {
         return Ok(scan);
     }
+    task.stage(tr!("分析立绘", "Analyzing character art"), 0);
     let scan = scan_sprites(data, archive_media, task)?;
     let encoded = encode_scan(&scan);
     let _ = cache::write_bytes_for(GALLERY_CACHE_SCOPE, &key, GALLERY_CACHE_MAGIC, &encoded, &data.root);
@@ -1248,6 +1296,10 @@ fn scan_sprites(data: &BgiData, archive_media: &[Arc<Vec<Media>>], task: &Task) 
             }
 
             if layers.len() <= 1 {
+                // 早期 BGI 的单层 `_DrawBS` 也用于放大背景；仅由显式差分配对建立立绘。
+                if draw_bs_sig.is_some_and(|sig| sig.slot_count == 0) {
+                    continue;
+                }
                 if seen_single.insert(body_low.clone()) {
                     out.single_layer.push((body_low, call.body));
                 }
@@ -1264,6 +1316,76 @@ fn scan_sprites(data: &BgiData, archive_media: &[Arc<Vec<Media>>], task: &Task) 
             let (outfit, size) = split_outfit_size(&body_low, &aset_low);
             let label = build_variant_label(&call.anim_set, &diff_overrides, &layers);
             out.composed.push(ScannedSprite { family, outfit, size, label, layers });
+        }
+    }
+
+    // 早期 BGI 以 `stem_base` 为无脸底图、`stem_<差分>` 为完整画布上的透明表情。
+    // 与脚本里的 f_DrawBustshotEx 配合；只接受同封包内能一一配对的图片，避免背景误入。
+    if draw_bs_sig.is_some_and(|sig| sig.slot_count == 0) {
+        for (ai, (_, arc)) in data.archives.iter().enumerate() {
+            let image_names: HashSet<String> = arc
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|&(mi, _)| archive_media[ai].get(mi).copied() == Some(Media::Image))
+                .map(|(_, e)| e.name.to_ascii_lowercase())
+                .collect();
+            for base in &arc.entries {
+                let base_low = base.name.to_ascii_lowercase();
+                let base_pair_name = base_low.replace(' ', "");
+                let Some(stem) = base_pair_name.strip_suffix("_base") else { continue };
+                if stem.is_empty() || !image_names.contains(&base_low) || data.by_member.get(&base_low).map(|&(idx, _)| idx) != Some(ai) {
+                    continue;
+                }
+                let prefix = format!("{stem}_");
+                for diff in &arc.entries {
+                    let diff_low = diff.name.to_ascii_lowercase();
+                    let diff_pair_name = diff_low.replace(' ', "");
+                    let Some(suffix) = diff_pair_name.strip_prefix(&prefix) else { continue };
+                    if suffix.is_empty()
+                        || suffix == "base"
+                        || !image_names.contains(&diff_low)
+                        || data.by_member.get(&diff_low).map(|&(idx, _)| idx) != Some(ai)
+                    {
+                        continue;
+                    }
+                    let layers = vec![
+                        LayerSpec {
+                            member_low: base_low.clone(),
+                            display_name: base.name.clone(),
+                            offset_x: 0,
+                            offset_y: 0,
+                            opacity: 255,
+                            direction: 0,
+                            frame_count: 1,
+                            frame_idx: 0,
+                            slot: None,
+                        },
+                        LayerSpec {
+                            member_low: diff_low.clone(),
+                            display_name: diff.name.clone(),
+                            offset_x: 0,
+                            offset_y: 0,
+                            opacity: 255,
+                            direction: 0,
+                            frame_count: 1,
+                            frame_idx: 0,
+                            slot: Some(0),
+                        },
+                    ];
+                    if seen_plans.insert(layers.clone()) {
+                        out.overlay_members.insert(diff_low.clone());
+                        out.composed_bodies.insert(base_low.clone());
+                        out.composed.push(ScannedSprite {
+                            family: body_head4(stem),
+                            outfit: stem.to_owned(),
+                            size: String::new(),
+                            label: suffix.to_owned(),
+                            layers,
+                        });
+                    }
+                }
+            }
         }
     }
 
@@ -1303,10 +1425,11 @@ fn inspect_draw_bs_sig(fw: &V1Script) -> Option<DrawBsSig> {
 
     // 2. 在 `_DrawBS` 函数体内查找第一组 `arr[k] = load(src_off)`（k = 0..slot_count）
     //    字节码形态：push_base_offset(arr), push_dword(k), push_dword(4), mul, add, push_base_offset(src), load(2), move(2)
+    let next_export = fw.header.exports.iter().filter_map(|(_, off)| (*off > *entry_off).then_some(*off as usize)).min().unwrap_or(usize::MAX);
     let mut arrays: Vec<(i32, Vec<(i32, i32)>)> = Vec::new();
     let end = (i + 500).min(fw.insts.len());
     let mut j = i;
-    while j + 7 < end {
+    while j + 7 < end && fw.insts[j + 7].offset < next_export {
         let a = &fw.insts[j..j + 8];
         if a[0].op == 0x002
             && a[1].op == 0x000
@@ -1330,7 +1453,14 @@ fn inspect_draw_bs_sig(fw: &V1Script) -> Option<DrawBsSig> {
         j += 1;
     }
 
-    let (_, slot_pairs) = arrays.iter().find(|(_, list)| list.len() >= 16)?;
+    let Some((_, slot_pairs)) = arrays.iter().find(|(_, list)| list.len() >= 16) else {
+        // Amairo Chocolate 2 等旧版 `_DrawBS` 没有动画槽数组，而是直接调用 f_DrawBustshotEx。
+        // 参数 1 是资源名；`*_base` 与差分图片的配对在图库扫描阶段完成。
+        if arg_count == 20 && fw.insts[start_idx..].iter().take_while(|inst| inst.offset < next_export).any(|inst| inst.op == 0x2C1) {
+            return Some(DrawBsSig { arg_count, body_arg: 1, anim_set_arg: arg_count, slot_start_arg: arg_count, slot_count: 0, slot_trans_start_arg: None });
+        }
+        return None;
+    };
     let slot_count = slot_pairs.len();
     let (_, src_off_0) = slot_pairs.iter().find(|&&(k, _)| k == 0)?;
     let slot_start_arg = arg_of(*src_off_0)?;
@@ -1902,6 +2032,21 @@ fn looks_like_picture(raw: &[u8]) -> bool {
     crate::game::is_unwrapped_image_head(&head, full_size)
 }
 
+/// 仅识别事件图的场景号；`ex_` 是同场景的高清图，不把 `mv` 等素材归入 CG。
+fn cg_scene_id(low_name: &str) -> Option<String> {
+    let name = low_name.strip_prefix("ex_").unwrap_or(low_name);
+    if !(name.starts_with("ev") || name.starts_with("hv")) || name.len() < 6 {
+        return None;
+    }
+    let id = name.get(..5)?;
+    let digits = id.get(2..)?;
+    (digits.bytes().all(|b| b.is_ascii_digit()) && name.as_bytes()[5].is_ascii_alphabetic()).then(|| id.to_owned())
+}
+
+fn cg_group_name(page: i32) -> String {
+    if page == EXTRA_CG_PAGE { tr!("剧情补充", "Story CG extras").to_owned() } else { trf!("鉴赏第 {} 页", "Gallery page {}", page + 1) }
+}
+
 /// 仅用于查看器同页内折叠大量平铺成员（不跨页签分类，不影响移植包）。
 fn prefix_group(name: &str) -> String {
     let base = name.rsplit_once('.').map_or(name, |(s, _)| s);
@@ -1977,6 +2122,97 @@ mod tests {
         }
         asm.push_str("\tret();\n");
         v1::assemble(&asm, None).unwrap()
+    }
+
+    #[test]
+    fn early_bgi_base_and_expression_are_composed_without_background_as_sprite() {
+        let mut asm =
+            String::from("#v1\n#encoding cp932\n#export \"_DrawBS\" L_drawbs\nL_drawbs:\n\tload_base();\n\tpush_dword(128);\n\tadd();\n\tstore_base();\n");
+        for k in 0..20 {
+            asm.push_str(&format!("\tpush_base_offset({});\n\tmove_arg(2);\n", 48 + k * 4));
+        }
+        asm.push_str("\tf_DrawBustshotEx();\n\tret();\n");
+        let framework = v1::assemble(&asm, None).unwrap();
+        let parsed = v1::parse(&framework, Codepage::Cp932).unwrap();
+        let sig = inspect_draw_bs_sig(&parsed).unwrap();
+        assert_eq!((sig.arg_count, sig.body_arg, sig.slot_count), (20, 1, 0));
+
+        let tmp = std::env::temp_dir().join(format!("vnab-bgi-early-diff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        arc::pack_new(&tmp.join("system.arc"), arc::Version::Arc2, &[("framework._bs", framework.as_slice())]).unwrap();
+        let base = images::encode_cbg_v1(&solid_rgba(4, 4, [10, 20, 30, 255]), 32, None).unwrap();
+        let mut expression = solid_rgba(4, 4, [0, 0, 0, 0]);
+        expression.pixels[..4].copy_from_slice(&[200, 100, 50, 255]);
+        let diff = images::encode_cbg_v1(&expression, 32, None).unwrap();
+        let bg = images::encode_cbg_v1(&solid_rgba(4, 4, [5, 6, 7, 255]), 32, None).unwrap();
+        arc::pack_new(
+            &tmp.join("data02200.arc"),
+            arc::Version::Arc2,
+            &[
+                ("mik12B_base", base.as_slice()),
+                ("mik12B_601a", diff.as_slice()),
+                ("ich11C_ base", base.as_slice()),
+                ("ich11C_ 101", diff.as_slice()),
+                ("bg01DAY_ex2", bg.as_slice()),
+            ],
+        )
+        .unwrap();
+        let data = Arc::new(BgiData::open(tmp.clone(), None).unwrap());
+        let gallery = BgiGallery::build(data, tmp.join("workplace")).unwrap();
+        let index = gallery.index();
+        let sprites: Vec<&GalleryGroup> = index.iter().filter(|g| g.shelf == Shelf::Sprite).collect();
+        assert_eq!(sprites.len(), 2);
+        let item = &sprites.iter().flat_map(|group| &group.items).find(|item| item.label == "mik12b").unwrap().key;
+        assert!(sprites.iter().flat_map(|group| &group.items).any(|item| item.label == "ich11c"));
+        let variants = gallery.variants(item);
+        let variant = &variants[0].0;
+        let rendered = gallery.render(item, variant, &Task::silent()).unwrap();
+        assert_eq!(&rendered[0].pixels[..4], &[200, 100, 50, 255]);
+        assert_eq!(&rendered[0].pixels[4..8], &[10, 20, 30, 255]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn event_archive_keeps_story_cg_and_hd_variants_out_of_other() {
+        let tmp = std::env::temp_dir().join(format!("vnab-bgi-early-cg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let setup = v1::assemble(
+            "#v1\n#encoding cp932\n\tpush_base_offset(140);\n\tpush_dword(0);\n\tmove(2);\n\
+            \tpush_base_offset(396);\n\tpush_dword(0);\n\tpush_dword(4);\n\tmul();\n\tadd();\n\tpush_string(\"ev301a\");\n\tmove(2);\n\
+            \tpush_base_offset(268);\n\tpush_base_offset(396);\n\tpush_dword(1);\n\tpush_string(\"AC2_tmb_ev301\");\n\tpush_dword(0);\n\tpush_base_offset(140);\n\tload(2);\n\tusr_::f_40a();\n\tret();\n",
+            None,
+        )
+        .unwrap();
+        arc::pack_new(&tmp.join("data01130.arc"), arc::Version::Arc2, &[("setupforgallery", setup.as_slice())]).unwrap();
+        let picture = images::encode_cbg_v1(&solid_rgba(4, 4, [20, 40, 60, 255]), 32, None).unwrap();
+        arc::pack_new(
+            &tmp.join("data02270.arc"),
+            arc::Version::Arc2,
+            &[
+                ("ev301a", picture.as_slice()),
+                ("ex_ev301a", picture.as_slice()),
+                ("ev104a", picture.as_slice()),
+                ("AC2_tmb_ev301", picture.as_slice()),
+                ("mv001", picture.as_slice()),
+            ],
+        )
+        .unwrap();
+        let data = Arc::new(BgiData::open(tmp.clone(), None).unwrap());
+        let gallery = BgiGallery::build(data, tmp.join("workplace")).unwrap();
+        let index = gallery.index();
+        let cg_items: Vec<&GalleryItem> = index.iter().filter(|group| group.shelf == Shelf::Cg).flat_map(|group| &group.items).collect();
+        assert_eq!(cg_items.len(), 2);
+        let official = cg_items.iter().find(|item| item.label == "AC2_tmb_ev301").unwrap();
+        let variants = gallery.variants(&official.key);
+        assert_eq!(variants.len(), 2);
+        assert_eq!(variants[0].1, "ex_ev301a");
+        assert!(cg_items.iter().any(|item| item.label == "ev104"));
+        let other_items: Vec<&GalleryItem> = index.iter().filter(|group| group.shelf == Shelf::Other).flat_map(|group| &group.items).collect();
+        assert_eq!(other_items.len(), 1);
+        assert_eq!(other_items[0].label, "mv001");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     fn push_draw_bs(asm: &mut String, body: &str, anim_set: &str, ov_slot: Option<(usize, &str)>) {

@@ -5,6 +5,7 @@
 //! - 结果序列化缓存于 `engine/bgi/index`，冷分析并行执行，二次打开毫秒级返回。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ use crate::script::bp::{self, BpArg, BpScript};
 use crate::script::opcodes;
 use crate::script::v1::{self, V1Val};
 use crate::script::{self, ScriptKind};
+use crate::viewer::MediaCache;
 
 const VM_CACHE_SCOPE: cache::Scope<'static> = cache::Scope::engine("bgi", cache::kind::INDEX);
 const VM_CACHE_MAGIC: &[u8; 16] = b"VNAB_BGI_VM0003\0";
@@ -296,6 +298,12 @@ fn collect_v1_dispatch(bps: &[(String, BpScript)], base: u64, table_len: usize) 
 /// 分析一部 BGI 游戏的双虚拟机与扩展指令概况（自动命中/写入 `engine/bgi/index` 缓存）。
 #[must_use]
 pub fn analyze(data: &BgiData) -> VmProfile {
+    analyze_with_media(data, None)
+}
+
+/// 浏览器传入共享媒体缓存，避免概览分析和图库同时重复扫描同一封包。
+#[must_use]
+pub fn analyze_with_media(data: &BgiData, media_cache: Option<&MediaCache>) -> VmProfile {
     if data.archives.is_empty() {
         return VmProfile::default();
     }
@@ -309,9 +317,13 @@ pub fn analyze(data: &BgiData) -> VmProfile {
         .par_iter()
         .enumerate()
         .flat_map_iter(|(ai, (_, arc))| {
-            let media = probe_archive_media(arc);
+            let media = match media_cache {
+                Some(cache) => cache.get_or_probe(arc),
+                None => Arc::new(probe_archive_media(arc)),
+            };
             media
-                .into_iter()
+                .iter()
+                .copied()
                 .enumerate()
                 .filter_map(move |(mi, m)| {
                     if m != Media::Script {
