@@ -428,7 +428,7 @@ impl Game {
                         filters.push(Found { scheme: s.clone(), from: a.scheme_from.clone() });
                     }
                 }
-            } else {
+            } else if list.iter().any(|a| !a.is_hxv4() && a.scheme.is_none()) {
                 task.stage(tr!("推导加密参数", "Deriving encryption"), 0);
                 let mut derived: Vec<Scheme> = Vec::new();
                 for a in list.iter().filter(|a| !a.is_hxv4()) {
@@ -443,9 +443,13 @@ impl Game {
                 if !derived.is_empty() {
                     let from = tr!("文件头推导", "Header derivation");
                     filters.extend(derived.into_iter().map(|scheme| Found { scheme, from: from.to_owned() }));
+                    task.stage(tr!("校验加密参数", "Checking encryption"), list.len() as u64);
                     for (a, hit) in list.iter_mut().zip(&mut from_cache) {
+                        task.check()?;
+                        task.detail(a.name());
                         a.rechoose(&filters);
                         *hit = false;
+                        task.advance(1);
                     }
                 }
             }

@@ -2,7 +2,7 @@
 //!
 //! 只做这个引擎需要的那部分：
 //! * UnityFS v6/v7/v8 头、块表（LZ4/LZ4HC，LZMA 明确报不支持）、目录；
-//! * SerializedFile v22 元数据：内嵌类型树、对象表；
+//! * SerializedFile v17/v22 元数据：内嵌类型树、对象表；
 //! * 通用类型树读取（`Value`），主包无树时补充本作同版本、可审计的三种类型树；
 //! * Texture2D → RGBA8（RGBA32/RGB24/ARGB32/BC1/BC3/BC7）。
 
@@ -178,7 +178,7 @@ fn is_stream(name: &str) -> bool {
 
 fn parse_info(info: &[u8], version: u32) -> Result<(Vec<Block>, Vec<Node>)> {
     let mut c = Cur { d: info, p: 0 };
-    if version >= 7 {
+    if version >= 6 {
         c.skip(16)?; // 束哈希
     }
     let n_blocks = c.be_i32()?;
@@ -423,7 +423,7 @@ fn read_type_tree_blob(c: &mut Cur<'_>, version: u32) -> Result<TypeNode> {
     }
     let mut raw = Vec::with_capacity(count as usize);
     for _ in 0..count {
-        // 节点 32 字节：u16 version / u8 level / u8 flags / u32 类型串偏移 /
+        // 节点 v17 为 24 字节、v19+ 为 32 字节：u16 version / u8 level / u8 flags / u32 类型串偏移 /
         // u32 名字串偏移 / i32 字节长 / i32 index / u32 meta / u64 ref_type_hash
         let _v = c.u16()?;
         let level = c.u8()?;
@@ -433,7 +433,9 @@ fn read_type_tree_blob(c: &mut Cur<'_>, version: u32) -> Result<TypeNode> {
         let _byte_size = c.i32()?;
         let _index = c.i32()?;
         let meta = c.u32()?;
-        let _ref_hash = c.u64()?;
+        if version >= 19 {
+            c.u64()?; // ref_type_hash（v19+）
+        }
         raw.push((level, type_off, name_off, meta));
     }
     let buf = c.take(buf_size as usize)?.to_vec();

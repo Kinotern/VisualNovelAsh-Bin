@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 vnab-core.workspace = true
 anyhow.workspace = true
+encoding_rs.workspace = true
 clap.workspace = true
 iced-x86.workspace = true
 rayon.workspace = true

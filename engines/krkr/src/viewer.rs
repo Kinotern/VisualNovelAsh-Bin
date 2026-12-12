@@ -31,6 +31,8 @@ const MOTION_BYTES: u64 = 64 << 10;
 enum Shape {
     /// 一个成员。
     Member(usize, usize),
+    /// KAG 身体图和同目录的脸部差分 PNG。
+    FaceComposite { body: (usize, usize), face: (usize, usize) },
     /// 立绘：PIMG 成员、服装、差分、表情。
     Stand { at: (usize, usize), sinfo: Arc<Sinfo>, dress: String, diff: String, face: String },
     /// 动态模型：成员、动作（没有的是默认姿势）。
@@ -602,6 +604,7 @@ const GALLERY_CACHE_MAGIC: &[u8] = b"VGAL0009";
 #[derive(serde::Serialize, serde::Deserialize)]
 enum CachedShape {
     Member(usize, usize),
+    FaceComposite { body: (usize, usize), face: (usize, usize) },
     Stand { at: (usize, usize), sinfo_idx: usize, dress: String, diff: String, face: String },
     Model { at: (usize, usize), motion: Option<String> },
     Emote { at: (usize, usize), play: Option<emote::Play> },
@@ -667,6 +670,7 @@ impl ViewerCache {
                                 name: p.name.clone(),
                                 shape: match &p.shape {
                                     Shape::Member(a, i) => CachedShape::Member(*a, *i),
+                                    Shape::FaceComposite { body, face } => CachedShape::FaceComposite { body: *body, face: *face },
                                     Shape::Stand { at, sinfo, dress, diff, face } => {
                                         CachedShape::Stand { at: *at, sinfo_idx: intern(sinfo), dress: dress.clone(), diff: diff.clone(), face: face.clone() }
                                     }
@@ -698,6 +702,7 @@ impl ViewerCache {
                 for p in it.pictures {
                     let shape = match p.shape {
                         CachedShape::Member(a, i) => Shape::Member(a, i),
+                        CachedShape::FaceComposite { body, face } => Shape::FaceComposite { body, face },
                         CachedShape::Stand { at, sinfo_idx, dress, diff, face } => {
                             let sinfo = sinfos.get(sinfo_idx)?.clone();
                             Shape::Stand { at, sinfo, dress, diff, face }
@@ -735,7 +740,7 @@ impl ViewerCache {
 }
 
 fn gallery_cache_key(game: &Game) -> String {
-    let mut stamp = vnab_core::cache::Stamp::new("krkr-gallery", 3);
+    let mut stamp = vnab_core::cache::Stamp::new("krkr-gallery", 4);
     stamp.path(&game.root);
     stamp.str(vnab_core::i18n::lang_code());
     stamp.str(game.encoding.map_or("none", vnab_core::encoding::Codepage::name));
@@ -778,10 +783,42 @@ impl Viewer {
         {
             return Ok(Self { game: game.clone(), cache, groups, motions: Mutex::default() });
         }
-        // 只认 KAG 框架资源目录（`fgimage` / `evimage` / `bgimage` / `face`）或同名封包，其余归 `Kind::Other`。
+        let tricolour =
+            game.archives.iter().any(|arc| stem(&arc.path).eq_ignore_ascii_case("fgimage") && arc.entries.iter().any(|e| e.name.ends_with("/faces.tjs")));
+        // 此游戏的 bgimage 封包混放 bg/ 与 cgNN/；编号封包沿用同一布局。
         let top_of = |a: usize, name: &str| -> (Kind, String) {
             let arc = game.archives.get(a).map(|x| stem(&x.path)).unwrap_or_default();
             let (dir, first) = (name.rsplit_once('/').map_or("", |x| x.0), name.split_once('/').map(|x| x.0));
+            if tricolour {
+                let archive = arc.to_ascii_lowercase();
+                let prefix = first.unwrap_or_default().to_ascii_lowercase();
+                let leaf_name = leaf(name).to_ascii_lowercase();
+                if archive.starts_with("bgimage") {
+                    if prefix == "bg" {
+                        return (Kind::Back, dir.strip_prefix("bg/").unwrap_or_default().to_owned());
+                    }
+                    if prefix.strip_prefix("cg").is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())) {
+                        return (Kind::Event, dir.to_owned());
+                    }
+                    return (Kind::Other, dir.to_owned());
+                }
+                if archive.starts_with("append") {
+                    if prefix == "bg" && leaf_name.starts_with("vn_bg") {
+                        return (Kind::Back, dir.to_owned());
+                    }
+                    if (prefix == "bg" && leaf_name.starts_with("vn_ev")) || (prefix == "cg" && !leaf_name.starts_with("thum")) {
+                        return (Kind::Event, dir.to_owned());
+                    }
+                }
+                if archive.starts_with("patch") && dir.is_empty() {
+                    if leaf_name.strip_prefix("bg").is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit)) {
+                        return (Kind::Back, String::new());
+                    }
+                    if leaf_name.strip_prefix("ev").is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit)) {
+                        return (Kind::Event, String::new());
+                    }
+                }
+            }
             match first.map(|f| (f, Kind::of(f))) {
                 Some((f, kind)) if kind != Kind::Other => (kind, dir.get(f.len() + 1..).unwrap_or_default().to_owned()),
                 _ => (Kind::of(&arc), dir.to_owned()),
@@ -944,7 +981,7 @@ impl Viewer {
             let start = groups.len();
             let mut used = HashSet::new();
             if matches!(kind, Kind::Stand | Kind::Event) {
-                let (list, done) = stands(game, &index, &tables, &title, &list, task, kind == Kind::Event)?;
+                let (list, done) = stands(game, &index, &tables, &title, &list, task, kind == Kind::Event, tricolour)?;
                 groups.extend(list);
                 used = done;
             }
@@ -1012,6 +1049,7 @@ impl Viewer {
         match &p.shape {
             Shape::Model { .. } | Shape::Emote { .. } | Shape::Amv(..) | Shape::Video(..) | Shape::Asd { .. } => anyhow::bail!("{}", p.name),
             Shape::Member(a, i) => compose::plan(&self.game, &self.cache, *a, *i)?.with_context(|| trf!("{} 不是图", "{} is not a picture", p.name)),
+            Shape::FaceComposite { body, face } => compose::face_plan(&self.game, *body, *face),
             Shape::Stand { at, sinfo, dress, diff, face } => {
                 let sheet = sheet::open(&self.game, &self.cache, at.0, at.1)?.with_context(|| trf!("{} 不是图", "{} is not a picture", p.name))?;
                 sheet.plan(&self.game, &sinfo.shown(&sheet.pimg, dress, diff, face)?)
@@ -1160,9 +1198,10 @@ type Used = HashSet<(usize, usize)>;
 /// 人名只有 `charlist` 写了的；没写的按列着它的 `.stand` 分组（只供浏览）。
 /// 复用已算好的 `tables` 集合，并对去重后的 `.sinfo` 文件并行解析与共享缓存。
 fn stands(
-    game: &Game, index: &Stands, tables: &HashSet<(usize, usize)>, kind: &str, list: &[Listed], task: &Task, flat_group: bool,
+    game: &Game, index: &Stands, tables: &HashSet<(usize, usize)>, kind: &str, list: &[Listed], task: &Task, flat_group: bool, tricolour: bool,
 ) -> Result<(Vec<Group>, Used)> {
     use rayon::prelude::*;
+    let (mut groups, mut used) = if tricolour && !flat_group { tricolour_stands(game, kind, list, task)? } else { (Vec::new(), HashSet::new()) };
     let mut matched: Vec<(&str, (usize, usize), String, String)> = Vec::new();
     let mut unique_files: BTreeSet<String> = BTreeSet::new();
     for (_, name, at) in list {
@@ -1175,7 +1214,7 @@ fn stands(
         }
     }
     if matched.is_empty() {
-        return Ok((Vec::new(), HashSet::new()));
+        return Ok((groups, used));
     }
     let files_vec: Vec<String> = unique_files.into_iter().collect();
     let zh = vnab_core::i18n::zh();
@@ -1192,7 +1231,6 @@ fn stands(
         .collect::<Result<_>>()?;
     let sinfo_map: HashMap<String, Option<Arc<Sinfo>>> = parsed_list.into_iter().collect();
     let mut by: BTreeMap<String, Vec<Item>> = BTreeMap::new();
-    let mut used = HashSet::new();
     for (name, at, file, base) in matched {
         let Some(Some(sinfo)) = sinfo_map.get(&file) else { continue };
         used.insert(at);
@@ -1211,7 +1249,45 @@ fn stands(
             by.entry(who.clone()).or_default().push(Item { title, pictures: pictures.collect() });
         }
     }
-    Ok((by.into_iter().map(|(title, items)| Group { kind: kind.to_owned(), title, items, shelf: Shelf::Other }).collect(), used))
+    groups.extend(by.into_iter().map(|(title, items)| Group { kind: kind.to_owned(), title, items, shelf: Shelf::Other }));
+    Ok((groups, used))
+}
+
+/// 《三色绘恋》的立绘由同目录完整身体图和独立脸图组成。按目录配对，
+/// 一套身体图是一项，脸图是它的可选表情；不读取图片即可建索引。
+fn tricolour_stands(game: &Game, kind: &str, list: &[Listed], task: &Task) -> Result<(Vec<Group>, Used)> {
+    let mut dirs: BTreeMap<String, (Vec<(String, (usize, usize))>, Vec<(String, (usize, usize))>)> = BTreeMap::new();
+    for (dir, name, at) in list {
+        task.check()?;
+        if dir.is_empty() || member_ext(game, *at) != "png" || !game.archives.get(at.0).is_some_and(|arc| stem(&arc.path).eq_ignore_ascii_case("fgimage")) {
+            continue;
+        }
+        let pair = dirs.entry(dir.clone()).or_default();
+        if name.contains("_face_") {
+            pair.1.push((name.clone(), *at));
+        } else {
+            pair.0.push((name.clone(), *at));
+        }
+    }
+    let mut groups = Vec::new();
+    let mut used = HashSet::new();
+    for (dir, (mut bodies, mut faces)) in dirs {
+        if bodies.is_empty() || faces.is_empty() {
+            continue;
+        }
+        bodies.sort_by(|a, b| a.0.cmp(&b.0));
+        faces.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut items = Vec::new();
+        for (body_name, body) in bodies {
+            used.insert(body);
+            let pictures =
+                faces.iter().map(|(face_name, face)| Picture { name: face_name.clone(), shape: Shape::FaceComposite { body, face: *face } }).collect();
+            items.push(Item { title: body_name, pictures });
+        }
+        used.extend(faces.iter().map(|(_, at)| *at));
+        groups.push(Group { kind: kind.to_owned(), title: dir, items, shelf: Shelf::Other });
+    }
+    Ok((groups, used))
 }
 
 /// 动作文件（里面有图，小的不会是）。先流式判 PSB 魔数，再解析 PSB 并传播真实读错（不污染共享小 LRU）。

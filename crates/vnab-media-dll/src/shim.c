@@ -288,10 +288,8 @@ MediaStream *vm_open(void *user, vm_read_fn read, vm_seek_fn seek, int out_rate,
     if (v->vi < 0 && !v->has_audio) { set_err(err, err_len, "no video or audio stream", 0); vm_close(v); return NULL; }
     if (v->vi >= 0 && !(v->vdec = open_decoder(v->fmt->streams[v->vi], &code))) { set_err(err, err_len, "video decoder", code); vm_close(v); return NULL; }
     if (v->ai >= 0 && !(v->adec = open_decoder(v->fmt->streams[v->ai], &code))) set_err(v->audio_err, sizeof v->audio_err, "audio decoder", code);
-    if (v->adec && (code = set_swr(v, &v->adec->ch_layout, v->adec->sample_fmt, v->adec->sample_rate)) < 0) {
-        set_err(v->audio_err, sizeof v->audio_err, "audio resampler", code);
-        avcodec_free_context(&v->adec);
-    }
+    /* Some codecs finalize their output format in the first decoded frame.
+       take_audio initializes/reconfigures the resampler from that frame. */
     if (v->audio_err[0] && (strict || v->vi < 0)) { set_err(err, err_len, v->audio_err, 0); vm_close(v); return NULL; }
     if (!v->adec) v->ai = -1;
     for (unsigned i = 0; i < v->fmt->nb_streams; i++)
@@ -865,7 +863,20 @@ int vm_next(MediaStream *v, double *pts) {
                 r = damaged(v, AVERROR_INVALIDDATA);
                 counted = 1;
             }
-            if (r >= 0) r = avcodec_send_packet(dec, v->pkt);
+            if (r >= 0) {
+                /* WMA Pro can emit frames without a timestamp after a seek.
+                   Seed the fallback clock from the first submitted packet. */
+                double *next_pts = dec == v->adec ? &v->next_apts : &v->next_vpts;
+                if (isnan(*next_pts)) {
+                    int64_t ts = v->pkt->pts != AV_NOPTS_VALUE ? v->pkt->pts : v->pkt->dts;
+                    if (ts != AV_NOPTS_VALUE) {
+                        *next_pts = ts * av_q2d(v->fmt->streams[v->pkt->stream_index]->time_base);
+                        if (v->fmt->start_time != AV_NOPTS_VALUE)
+                            *next_pts -= (double)v->fmt->start_time / AV_TIME_BASE;
+                    }
+                }
+                r = avcodec_send_packet(dec, v->pkt);
+            }
             if (r == AVERROR_INVALIDDATA) r = (settle || counted) ? 0 : damaged(v, r);
         }
         av_packet_unref(v->pkt);

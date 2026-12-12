@@ -21,7 +21,10 @@
 | **YU-RIS** | `vnab_yuris.dll` | `.ypf`；`.ycg`；`.ybn`（支持源码路径层级还原与 `YS_BIN/#148` 密钥派生）；`.ymv` |
 | **GX4 / NeXAS** | `vnab_gx4.dll` | `.pac`（含 QuickLZ 与 Update 覆盖）；UnityFS 贴图、FSB5 Vorbis 语音、VideoClip；SPM 图集 |
 | **NekoConne / Unity** | `vnab_nekocon.dll` | 原名资源清单与按需 XOR；UnityFS v8 主包/AssetBundle 对象浏览；DX10 BC7 DDS、Texture2D、SpriteAtlas 裁切、TextAsset 预览 |
+| **NVLUnity / Tiny Snow、Epiphyllum in Love、Dream Ending** | vnab_nvlunity.dll | .nvldata 头修复与异或；UnityFS v6 双层浏览；Texture2D/Sprite、TextAsset、FSB5 AudioClip 与外层 MP4；Sprite 立绘/CG/其他图库 |
 | **Amuse Craft / Softpal** | `vnab_softpal.dll` | `PAC ` 封包；GE-PGD 图片与 PGD3 差分；MIX/ANI/文本及索引 DAT 查看编辑和 PAC 回封；OGG、BMP、TGA、MPG、CSV |
+
+上述 NVLUnity 游戏用“打开文件夹”选择游戏根目录；.nvldata 按 UnityFS 节点、类型和对象展开，Dream Ending 的 patch.nvldata 也进入图库。大纹理流按需读取；实际音频编码能否播放取决于媒体解码器。普通 .assets、.resS、.resource 与 StreamingAssets 视频也可浏览。详情见 [适配报告](开发文档/2026_12_12_Tiny_Snow_NVLUnity_适配开发报告.md)。
 
 NekoConne 用“打开文件夹”选择游戏根目录；左侧显示原名 `普通资源`、`AssetBundles` 和 `data.unity3d`。Unity 主包按“序列化节点 → 类型 → PathID 对象”浏览，点击 DDS、Texture2D、Sprite 或 TextAsset 预览。当前适配的 Unity 版本及未覆盖的对象类型见 [开发日志](开发文档/2026_12_07_NekoConne_Unity查看器开发日志.md)。
 

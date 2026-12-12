@@ -5218,6 +5218,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruzstd"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6840,6 +6849,7 @@ dependencies = [
  "vnab-core",
  "vnab-kit",
  "vnab-media",
+ "vnab-unity",
 ]
 
 [[package]]
@@ -6855,6 +6865,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "encoding_rs",
  "iced-x86",
  "rayon",
  "serde",
@@ -6945,6 +6956,30 @@ dependencies = [
  "sha2 0.11.1",
  "vnab-core",
  "vnab-media",
+ "vnab-unity",
+]
+
+[[package]]
+name = "vnab-nexas"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "encoding_rs",
+ "image",
+ "ruzstd",
+ "vnab-core",
+ "vnab-kit",
+]
+
+[[package]]
+name = "vnab-nvlunity"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "png 0.18.1",
+ "vnab-core",
+ "vnab-media",
+ "vnab-unity",
 ]
 
 [[package]]
@@ -7006,6 +7041,17 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui",
+ "vnab-core",
+]
+
+[[package]]
+name = "vnab-unity"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bcdec_rs",
+ "serde",
+ "serde_json",
  "vnab-core",
 ]
 

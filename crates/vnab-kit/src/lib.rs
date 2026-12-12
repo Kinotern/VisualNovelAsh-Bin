@@ -13,4 +13,6 @@ pub mod palette;
 pub mod pic;
 pub mod preview;
 pub mod psd;
+pub mod spm;
+pub mod spm_view;
 pub mod tomlfmt;

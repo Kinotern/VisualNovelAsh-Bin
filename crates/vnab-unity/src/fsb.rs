@@ -14,9 +14,9 @@
 //! ```
 //!
 //! 《Aonatsu Line》的 FSB5 Vorbis 使用外置 setup ID 与 u16 长度前缀的音频包。
-//! setup 包来自 vgmstream 的 FSB codebook 表，见 `data/LICENSE.vgmstream`。
+//! setup 包来自 vgmstream 的 FSB codebook 表，许可见 `engines/gx4/data/LICENSE.vgmstream`。
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 /// 头魔术。
 pub const MAGIC: &[u8] = b"FSB5";
@@ -77,7 +77,7 @@ impl Header {
             self.mode,
             self.codec(),
             self.data_start(),
-            crate::unity_fmt_size(u64::from(self.data_size))
+            format!("{} bytes", self.data_size)
         )
     }
 }
@@ -133,16 +133,29 @@ fn u64_at(bytes: &[u8], at: usize) -> Result<u64> {
 pub fn vorbis_sample(bytes: &[u8]) -> Result<VorbisSample<'_>> {
     let h = parse(bytes)?;
     if h.mode & 0xff != 15 || h.num_samples != 1 {
-        bail!("{}", trf!("FSB5：预期单子声音 Vorbis，得到 {} / {} 子声音", "FSB5: expected one Vorbis subsound, got {} / {} subsounds", h.codec(), h.num_samples));
+        bail!(
+            "{}",
+            trf!("FSB5：预期单子声音 Vorbis，得到 {} / {} 子声音", "FSB5: expected one Vorbis subsound, got {} / {} subsounds", h.codec(), h.num_samples)
+        );
     }
-    let header_end = HEADER_LEN.checked_add(h.sample_header_size as usize).ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：头长度溢出", "FSB5: header length overflow")))?;
+    let header_end =
+        HEADER_LEN.checked_add(h.sample_header_size as usize).ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：头长度溢出", "FSB5: header length overflow")))?;
     let mode = u64_at(bytes, HEADER_LEN)?;
-    let channels = match (mode >> 5) & 3 { 0 => 1, 1 => 2, 2 => 6, _ => 8 };
+    let channels = match (mode >> 5) & 3 {
+        0 => 1,
+        1 => 2,
+        2 => 6,
+        _ => 8,
+    };
     let rates = [4000, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000];
     let rate_index = ((mode >> 1) & 0xf) as usize;
-    let mut rate = *rates.get(rate_index).ok_or_else(|| anyhow::anyhow!("{}", trf!("FSB5：采样率代码 {rate_index} 未知", "FSB5: unknown sample rate code {rate_index}")))?;
+    let mut rate = *rates
+        .get(rate_index)
+        .ok_or_else(|| anyhow::anyhow!("{}", trf!("FSB5：采样率代码 {rate_index} 未知", "FSB5: unknown sample rate code {rate_index}")))?;
     let frames = (mode >> 34) as u32;
-    let data_offset = (((mode >> 7) & 0x07ff_ffff) as usize).checked_mul(32).ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：码流偏移溢出", "FSB5: stream offset overflow")))?;
+    let data_offset = (((mode >> 7) & 0x07ff_ffff) as usize)
+        .checked_mul(32)
+        .ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：码流偏移溢出", "FSB5: stream offset overflow")))?;
     let mut setup_id = None;
     let mut at = HEADER_LEN + 8;
     if mode & 1 != 0 {
@@ -150,31 +163,41 @@ pub fn vorbis_sample(bytes: &[u8]) -> Result<VorbisSample<'_>> {
             let flag = u32_at(bytes, at)?;
             let kind = flag >> 25;
             let len = ((flag >> 1) & 0x00ff_ffff) as usize;
-            let payload = bytes.get(at + 4..at + 4 + len).ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：扩展头越界", "FSB5: extension header out of bounds")))?;
+            let payload =
+                bytes.get(at + 4..at + 4 + len).ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：扩展头越界", "FSB5: extension header out of bounds")))?;
             match kind {
                 2 if len == 4 => rate = u32::from_le_bytes(payload.try_into()?),
                 11 if len >= 4 => setup_id = Some(u32::from_le_bytes(payload[..4].try_into()?)),
                 _ => {}
             }
             at += 4 + len;
-            if flag & 1 == 0 { break; }
+            if flag & 1 == 0 {
+                break;
+            }
         }
     }
-    if at > header_end { bail!("{}", tr!("FSB5：子声音头越界", "FSB5: subsound header out of bounds")); }
+    if at > header_end {
+        bail!("{}", tr!("FSB5：子声音头越界", "FSB5: subsound header out of bounds"));
+    }
     let setup_id = setup_id.ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：缺 Vorbis setup ID", "FSB5: missing Vorbis setup ID")))?;
     let start = h.data_start().checked_add(data_offset).ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：码流偏移溢出", "FSB5: stream offset overflow")))?;
-    let end = h.data_start().checked_add(h.data_size as usize).ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：码流长度溢出", "FSB5: stream length overflow")))?;
+    let end =
+        h.data_start().checked_add(h.data_size as usize).ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：码流长度溢出", "FSB5: stream length overflow")))?;
     let mut packets = Vec::new();
     let mut pos = start;
     while pos + 2 <= end {
         let size = u16::from_le_bytes(bytes[pos..pos + 2].try_into()?) as usize;
         pos += 2;
-        if size == 0 || size == usize::from(u16::MAX) { break; }
+        if size == 0 || size == usize::from(u16::MAX) {
+            break;
+        }
         let packet = bytes.get(pos..pos + size).ok_or_else(|| anyhow::anyhow!("{}", tr!("FSB5：Vorbis 包越界", "FSB5: Vorbis packet out of bounds")))?;
         packets.push(packet);
         pos += size;
     }
-    if packets.is_empty() { bail!("{}", tr!("FSB5：没有 Vorbis 音频包", "FSB5: no Vorbis audio packets")); }
+    if packets.is_empty() {
+        bail!("{}", tr!("FSB5：没有 Vorbis 音频包", "FSB5: no Vorbis audio packets"));
+    }
     Ok(VorbisSample { channels, rate, frames, setup_id, packets })
 }
 
@@ -195,7 +218,9 @@ fn ogg_crc(bytes: &[u8]) -> u32 {
 
 fn ogg_page(out: &mut Vec<u8>, packet: &[u8], sequence: u32, flags: u8, granule: u64) -> Result<()> {
     let full = packet.len() / 255;
-    if full >= 255 { bail!("{}", tr!("Ogg：单包超过页大小", "Ogg: packet exceeds page size")); }
+    if full >= 255 {
+        bail!("{}", tr!("Ogg：单包超过页大小", "Ogg: packet exceeds page size"));
+    }
     let segments = full + 1;
     let start = out.len();
     out.extend_from_slice(b"OggS");
@@ -217,7 +242,8 @@ fn ogg_page(out: &mut Vec<u8>, packet: &[u8], sequence: u32, flags: u8, granule:
 /// 将 FSB5 Vorbis 封装成可由宿主媒体解码器读取的 Ogg。
 pub fn to_ogg(bytes: &[u8]) -> Result<Vec<u8>> {
     let s = vorbis_sample(bytes)?;
-    let setup = setup_packet(s.setup_id).ok_or_else(|| anyhow::anyhow!("{}", trf!("FSB5：未知 Vorbis setup ID 0x{:08X}", "FSB5: unknown Vorbis setup ID 0x{:08X}", s.setup_id)))?;
+    let setup = setup_packet(s.setup_id)
+        .ok_or_else(|| anyhow::anyhow!("{}", trf!("FSB5：未知 Vorbis setup ID 0x{:08X}", "FSB5: unknown Vorbis setup ID 0x{:08X}", s.setup_id)))?;
     let mut id = Vec::with_capacity(30);
     id.extend_from_slice(b"\x01vorbis");
     id.extend_from_slice(&0u32.to_le_bytes());

@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $source = [IO.File]::ReadAllText([IO.Path]::GetFullPath($HeaderPath))
-$target = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\engines\gx4\src\setup_packets.rs'))
+$target = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\crates\vnab-unity\src\setup_packets.rs'))
 
 # 文件名是 FSB 扩展头中的 setup ID；校验值对应固定上游数组及旧版 .bin。
 $packets = @(

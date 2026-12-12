@@ -7,6 +7,8 @@
 # 输出：本目录下的 include\ 与 lib\（提交进仓库，平时编译 vnab 不需要再跑这个脚本）。
 set -euo pipefail
 export LC_ALL=C
+# FFmpeg parses MSVC /showIncludes output to track generated codec tables.
+export VSLANG=1033
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${1:?pass the FFmpeg 9.1 source directory}
 BDIR=${2:?pass an absolute temporary build directory}
@@ -22,7 +24,7 @@ mkdir -p "$BDIR/obj" && cd "$BDIR/obj"
 DEMUX=mpegps,mpegvideo,ogg,asf,avi,mov,matroska,mp3,wav,flv,flac,aac,ac3,hca,ivf,usm
 MUX=mp4,ipod,matroska,ogg,flac,wav,mp3
 DEC=mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1,h264,hevc,vp8,vp9,theora,av1
-DEC=$DEC,mp1,mp1float,mp2,mp2float,mp3,mp3float,aac,vorbis,opus,flac,wmav1,wmav2,ac3,eac3,hca,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,adpcm_ms,adpcm_ima_wav
+DEC=$DEC,mp1,mp1float,mp2,mp2float,mp3,mp3float,aac,vorbis,opus,flac,wmav1,wmav2,wmapro,wmalossless,wmavoice,ac3,eac3,hca,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,adpcm_ms,adpcm_ima_wav
 ENC=h264_mf,hevc_mf,mpeg4,aac,aac_mf,mp3_mf,flac,opus,vorbis,pcm_s16le,pcm_f32le
 PARSE=mpegvideo,mpegaudio,mpeg4video,h264,hevc,vc1,vp8,vp9,aac,ac3,vorbis,opus,flac,av1
 BSF=null,h264_mp4toannexb,aac_adtstoasc,extract_extradata

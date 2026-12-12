@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 vnab-core.workspace = true
+vnab-unity.workspace = true
 anyhow.workspace = true
 bcdec_rs.workspace = true
 serde_json.workspace = true

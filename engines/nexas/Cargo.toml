@@ -1,0 +1,22 @@
+[package]
+name = "vnab-nexas"
+description = "NeXAS PAC archive browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vnab-core.workspace = true
+vnab-kit.workspace = true
+anyhow.workspace = true
+image.workspace = true
+encoding_rs.workspace = true
+ruzstd = "0.8"
+
+[lints]
+workspace = true

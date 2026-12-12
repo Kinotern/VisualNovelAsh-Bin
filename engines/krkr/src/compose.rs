@@ -190,6 +190,21 @@ pub(crate) fn pos_plan(game: &Game, a: usize, i: usize) -> Result<Option<Plan>> 
     Ok(Some(Plan { width: under.size.0, height: under.size.1, parts: vec![under, Part { left, top, blend: COPY, ..own }] }))
 }
 
+/// KAG 角色的完整身体图与独立脸部 PNG：脸图的像素坐标相对身体画布原点，
+/// 只有文件本身带 `offs_x` / `offs_y` 时才平移。
+pub(crate) fn face_plan(game: &Game, body: (usize, usize), face: (usize, usize)) -> Result<Plan> {
+    let body_name = &game.archive(body.0)?.entry(body.1)?.name;
+    let face_name = &game.archive(face.0)?.entry(face.1)?.name;
+    let mut under = member_part(game, body_name, body.0, body.1)?;
+    let mut over = member_part(game, face_name, face.0, face.1)?;
+    let face_bytes = game.picture(face.0, face.1)?;
+    let (left, top) = offset(&face_bytes)?.unwrap_or((0, 0));
+    under.blend = COPY;
+    over.left = left;
+    over.top = top;
+    Ok(Plan { width: under.size.0, height: under.size.1, parts: vec![under, over] })
+}
+
 /// 只有一张图：原样。
 fn alone(p: Part) -> Plan {
     Plan { width: p.size.0, height: p.size.1, parts: vec![Part { left: 0, top: 0, blend: COPY, ..p }] }

@@ -328,6 +328,10 @@ struct Shared {
     stop: AtomicBool,
     /// 跳转代数：每次 `seek()` 递增，解码线程丢弃旧代数的帧 / 音频 / EOF。
     seek_gen: AtomicU64,
+    /// Generation whose startup audio/video buffers are ready.
+    buffered_gen: AtomicU64,
+    /// Samples before this wall-clock recovery point were replaced by silence.
+    audio_floor: AtomicU64,
     /// 跳转请求（秒，f64 位模式；NaN = 没有）。
     seek: AtomicU64,
     error: Mutex<Option<String>>,
@@ -365,6 +369,7 @@ const MAX_PICTURES: usize = 16;
 const MAX_PICTURE_BYTES: u64 = 384 << 20;
 const MAX_PICTURE_COUNT: usize = 112;
 const MIN_AUDIO_SECONDS: f64 = 0.3;
+const START_AUDIO_SECONDS: f64 = 0.15;
 const MIN_AUDIO_AHEAD_SECONDS: f64 = 0.5;
 const MAX_AUDIO_SECONDS: f64 = 1.5;
 const HARD_MAX_AUDIO_SECONDS: f64 = 10.0;
@@ -412,6 +417,7 @@ impl Player {
         }
         let shared = Arc::new(Shared {
             seek: AtomicU64::new(f64::NAN.to_bits()),
+            buffered_gen: AtomicU64::new(u64::MAX),
             volume: AtomicU32::new(1.0f32.to_bits()),
             speed: AtomicU64::new(1.0f64.to_bits()),
             ..Default::default()
@@ -503,6 +509,7 @@ impl Player {
             let mut audio = self.shared.audio.lock().unwrap_or_else(PoisonError::into_inner);
             *audio = (VecDeque::new(), 0);
             self.shared.set_clock(t);
+            self.shared.audio_floor.store(t.to_bits(), Ordering::Release);
         }
         self.shown_pts = f64::NAN;
         self.cycle_dropped = 0;
@@ -560,9 +567,13 @@ impl Player {
         let now = Instant::now();
         // ASF/WMV 的音频包可能晚于画面包；短暂断供时也按墙上时钟推进，避免画面周期性停住。
         let audio_empty = self.shared.audio.lock().unwrap_or_else(PoisonError::into_inner).0.is_empty();
-        if self.playing() && (self._audio.is_none() || audio_empty || (self.speed() - 1.0).abs() > 1e-3) {
+        let ready = self.shared.buffered_gen.load(Ordering::Acquire) == self.shared.seek_gen.load(Ordering::Acquire);
+        if self.playing() && ready && (self._audio.is_none() || audio_empty || (self.speed() - 1.0).abs() > 1e-3) {
             let dt = now.duration_since(self.wall).as_secs_f64();
             self.shared.advance_clock(self.shared.clock() + dt * self.speed());
+            if self._audio.is_some() && audio_empty && (self.speed() - 1.0).abs() <= 1e-3 {
+                self.shared.audio_floor.fetch_max(self.shared.clock().to_bits(), Ordering::AcqRel);
+            }
         }
         self.wall = now;
 
@@ -679,6 +690,9 @@ fn decode_loop(mut dec: Decoder, s: &Shared, has_out: bool, rate: u32, channels:
         };
         let pictures = lock(&s.pictures);
         let eof = s.eof.load(Ordering::Acquire);
+        if (pictures >= 2 || eof) && (!has_out || audio_secs >= START_AUDIO_SECONDS || eof) {
+            s.buffered_gen.store(handled_gen, Ordering::Release);
+        }
         // 队列里“有 0.3 秒声音”不代表这段声音还在播放时钟之后；WMV 的画面包可领先音频数秒。
         let audio_ahead = audio_end.map_or(0.0, |end| end - s.clock());
         let audio_ok = !has_out || (audio_secs >= MIN_AUDIO_SECONDS && audio_ahead >= MIN_AUDIO_AHEAD_SECONDS) || eof;
@@ -780,16 +794,30 @@ fn open_output(device: &cpal::Device, config: &cpal::SupportedStreamConfig, shar
 
 fn pull<T: Copy + Default>(out: &mut [T], s: &Shared, rate: u32, channels: usize, conv: impl Fn(f32) -> T) {
     let speed = f64::from_bits(s.speed.load(Ordering::Acquire));
-    if !s.playing.load(Ordering::Acquire) || (speed - 1.0).abs() > 1e-3 {
+    if !s.playing.load(Ordering::Acquire) || (speed - 1.0).abs() > 1e-3 || s.buffered_gen.load(Ordering::Acquire) != s.seek_gen.load(Ordering::Acquire) {
         out.fill(T::default());
         return;
     }
     let vol = f32::from_bits(s.volume.load(Ordering::Acquire)).clamp(0.0, 1.0);
     let mut a = s.audio.lock().unwrap_or_else(PoisonError::into_inner);
+    if s.buffered_gen.load(Ordering::Acquire) != s.seek_gen.load(Ordering::Acquire) {
+        out.fill(T::default());
+        return;
+    }
     let mut written = 0;
     while written < out.len() {
-        let used = a.1;
+        let mut used = a.1;
         let Some((pts, chunk)) = a.0.front() else { break };
+        // After a decoder underrun the wall clock may have moved ahead. Resume
+        // from current audio rather than replaying a growing backlog of old PCM.
+        let floor = f64::from_bits(s.audio_floor.load(Ordering::Acquire));
+        let stale_frames = ((floor - *pts) * f64::from(rate)).floor().max(0.0) as usize;
+        used = used.max(stale_frames.saturating_mul(channels.max(1)).min(chunk.len()));
+        if used == chunk.len() {
+            a.0.pop_front();
+            a.1 = 0;
+            continue;
+        }
         let n = (chunk.len() - used).min(out.len() - written);
         for (o, &x) in out[written..written + n].iter_mut().zip(&chunk[used..used + n]) {
             *o = conv(x * vol);
@@ -909,15 +937,65 @@ pub fn open_source(src: &vnab_core::browse::MovieSource) -> Result<Box<dyn Strea
         MovieSource::Range { path, offset, len } => {
             Box::new(Range { file: std::fs::File::open(path).with_context(|| path.display().to_string())?, start: *offset, len: *len, pos: 0, file_pos: None })
         }
-        MovieSource::Bytes(b) => Box::new(std::io::Cursor::new(b.as_ref().clone())),
+        MovieSource::Bytes(b) => Box::new(SharedMemory { bytes: b.clone(), position: 0 }),
         MovieSource::Open(f) => Box::new(f()?),
         MovieSource::WithAudio { video, .. } | MovieSource::Scored { video, .. } => open_source(video)?,
     })
 }
 
+/// Each reader owns its position while sharing the immutable movie buffer.
+struct SharedMemory {
+    bytes: Arc<Vec<u8>>,
+    position: u64,
+}
+impl Read for SharedMemory {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let available = usize::try_from(self.position).ok().and_then(|p| self.bytes.get(p..)).unwrap_or(&[]);
+        let len = out.len().min(available.len());
+        out[..len].copy_from_slice(&available[..len]);
+        self.position += len as u64;
+        Ok(len)
+    }
+}
+impl Seek for SharedMemory {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let pos = match to {
+            SeekFrom::Start(pos) => Some(pos),
+            SeekFrom::Current(delta) => self.position.checked_add_signed(delta),
+            SeekFrom::End(delta) => (self.bytes.len() as u64).checked_add_signed(delta),
+        }
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before start or offset overflow"))?;
+        self.position = pos;
+        Ok(pos)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn movie_memory_readers_share_storage_and_seek_independently() -> Result<()> {
+        use vnab_core::browse::MovieSource;
+        let bytes = Arc::new(vec![10, 20, 30, 40]);
+        let source = MovieSource::Bytes(bytes.clone());
+        let mut first = open_source(&source)?;
+        let mut second = open_source(&source)?;
+        assert_eq!(Arc::strong_count(&bytes), 4);
+        let mut pair = [0; 2];
+        first.read_exact(&mut pair)?;
+        assert_eq!(pair, [10, 20]);
+        second.read_exact(&mut pair)?;
+        assert_eq!(pair, [10, 20]);
+        first.seek(SeekFrom::End(-2))?;
+        first.read_exact(&mut pair)?;
+        assert_eq!(pair, [30, 40]);
+        assert!(first.seek(SeekFrom::Start(20)).is_ok());
+        assert_eq!(first.read(&mut pair)?, 0);
+        assert!(second.seek(SeekFrom::Current(-3)).is_err());
+        assert_eq!(second.stream_position()?, 2);
+        Ok(())
+    }
 
     /// 读到一半出错的数据源。
     struct Failing(u64);
@@ -1020,9 +1098,46 @@ mod tests {
         }
         let mut out = [0.0f32; 4];
         pull(&mut out, &shared, 10, 2, |x| x);
+        assert_eq!(out, [0.1; 4]);
         assert!((shared.clock() - 0.5).abs() < 1e-9);
         pull(&mut out, &shared, 10, 2, |x| x);
+        assert_eq!(out, [0.2; 4]);
         assert!((shared.clock() - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn startup_buffering_waits_for_the_current_seek_generation() {
+        let s = Shared { speed: AtomicU64::new(1.0f64.to_bits()), volume: AtomicU32::new(1.0f32.to_bits()), ..Default::default() };
+        s.playing.store(true, Ordering::Release);
+        s.seek_gen.store(8, Ordering::Release);
+        s.buffered_gen.store(7, Ordering::Release);
+        s.audio.lock().unwrap().0.push_back((0.0, vec![0.5; 4]));
+        let mut out = [1.0f32; 4];
+        pull(&mut out, &s, 10, 2, |x| x);
+        assert_eq!(out, [0.0; 4]);
+        assert_eq!(s.clock(), 0.0);
+        assert_eq!(s.audio.lock().unwrap().0.len(), 1);
+        s.buffered_gen.store(8, Ordering::Release);
+        pull(&mut out, &s, 10, 2, |x| x);
+        assert_eq!(out, [0.5; 4]);
+        assert!((s.clock() - 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn resumed_audio_discards_samples_older_than_the_media_clock() {
+        let s = Shared { speed: AtomicU64::new(1.0f64.to_bits()), volume: AtomicU32::new(1.0f32.to_bits()), ..Default::default() };
+        s.playing.store(true, Ordering::Release);
+        s.set_clock(1.0);
+        s.audio_floor.store(1.0f64.to_bits(), Ordering::Release);
+        {
+            let mut audio = s.audio.lock().unwrap();
+            audio.0.push_back((0.0, vec![0.1; 4]));
+            audio.0.push_back((1.0, vec![0.7; 4]));
+        }
+        let mut out = [0.0f32; 4];
+        pull(&mut out, &s, 10, 2, |x| x);
+        assert_eq!(out, [0.7; 4]);
+        assert!((s.clock() - 1.2).abs() < 1e-9);
     }
 
     #[test]

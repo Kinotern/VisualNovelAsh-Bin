@@ -7,13 +7,12 @@
 #[macro_use]
 extern crate vnab_core;
 
-pub mod cmd;
 pub mod assets;
+pub mod cmd;
 pub mod common_strings;
 pub mod engine;
 pub mod gallery;
-pub mod fsb;
-mod setup_packets;
+pub use vnab_unity::fsb;
 pub mod game;
 pub mod lz4;
 pub mod pac;
@@ -56,4 +55,3 @@ mod plugin_tests {
         assert!(vnab_core::engine::by_id("gx4").is_some());
     }
 }
-
