@@ -1,0 +1,21 @@
+[package]
+name = "vnab-bke"
+description = "BKEngine BKARC hash archive browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vnab-core.workspace = true
+anyhow.workspace = true
+bzip2.workspace = true
+image.workspace = true
+regex.workspace = true
+
+[lints]
+workspace = true

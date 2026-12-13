@@ -15,3 +15,22 @@ Thumbs.db
 /.idea/
 *.swp
 *.swo
+
+# Compiler and linker outputs
+*.exp
+*.lib
+*.obj
+*.o
+*.pdb
+*.ilk
+*.idb
+*.iobj
+*.ipdb
+*.pch
+
+# Vendored FFmpeg dependencies required for source builds
+!/third_party/ffmpeg/lib/avcodec.lib
+!/third_party/ffmpeg/lib/avformat.lib
+!/third_party/ffmpeg/lib/avutil.lib
+!/third_party/ffmpeg/lib/swresample.lib
+!/third_party/ffmpeg/lib/swscale.lib

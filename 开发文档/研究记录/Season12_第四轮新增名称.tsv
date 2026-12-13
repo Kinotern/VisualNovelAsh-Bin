@@ -1,0 +1,4 @@
+名称哈希	恢复路径	证据
+D39533A9	data/sound/downa@11.wav	chapter02.bkbin 的 se 原始字符串参数；FNV 匹配；WAV 11025 Hz
+25BA0F06	data/sound/thunderb@08.wav	chapter06 / juzi01.bkbin 的 se 原始字符串参数；FNV 匹配；WAV 8000 Hz
+DC798122	data/map/end_sel.edu.orig	已验证 end_sel.edu 的 .orig 候选；FNV 匹配；原始表字段差异与索引位置一致

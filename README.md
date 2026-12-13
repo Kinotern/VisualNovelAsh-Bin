@@ -15,6 +15,7 @@
 | **BGI / Ethornell** | `vnab_bgi.dll` | `.arc`（ARC1/ARC2/Hunex）、DSC/BSE/SDC；CBG v1/v2、`CompressedBG_MT`、`BF_Movie`；BW 音频；v1 编译脚本、`._bp`、`.gdb`、`._bsi` |
 | **BISHOP** | `vnab_bishop.dll` | `.bsa` / `.mod`（BSArc v1–v3，含 `.link` 别名）；`.bsg`（`BSS-Graphics` / `BSS-Composition`）；`bsxx.dat`（BSXScript 3.3）、`cg.dat`、`scene.dat`、`save/no*` |
 | **CatSystem2** | `vnab_cs.dll` | `.int`（KIF）；`.hg3` / `.hg2` / `.anm`；`.cst`（CatScene）、`.kcs`、`.fes`、`.qdb`、`.kx2`、`.dat` |
+| **BKEngine / Season of 12 Colors** | `vnab_bke.dll` | `.bkarc` v2.1 哈希封包；静态名称恢复、PNG/JPEG/BMP、MP3/Ogg/WAVE、字体、UTF-16/UTF-8 文本；按语言分开的 CG 鉴赏与素材图库；`.bkbin` 正文、对白、宏与类型参数阅读；完整表情差分、脚本定义组合与素材分类 |
 | **EAGLS** | `vnab_eagls.dll` | `.idx` / `.pak`；`.gr` / `.bmp`；`.dat` 脚本与存档状态块；脚本联动配乐视频 |
 | **KiriKiri 2 / Z** | `vnab_krkr.dll` | `.xp3`（含 Hxv4、NEKOPARA Vol. 1 过滤器与哈希名还原）；`.tlg`（含 TLGmux 分块立绘与 TLGqoi 单图）/ `.pimg` / `.pbd` / `.dref` / `.ktx` / `.l2d`；`.ks` / `.tjs` / `.scn` / `.psb` / `.stand` / `.sinfo` |
 | **Atelier Kaguya params** | `vnab_params.dll` | `.arc`（LINK）；`.ap` / `.ap0` / `.ap2` / `.ap3` / `.anm` / `.plt`；`.scr`（Ver5–5.3）、`message.dat`、`params.dat` |
@@ -25,6 +26,8 @@
 | **Amuse Craft / Softpal** | `vnab_softpal.dll` | `PAC ` 封包；GE-PGD 图片与 PGD3 差分；MIX/ANI/文本及索引 DAT 查看编辑和 PAC 回封；OGG、BMP、TGA、MPG、CSV |
 
 上述 NVLUnity 游戏用“打开文件夹”选择游戏根目录；.nvldata 按 UnityFS 节点、类型和对象展开，Dream Ending 的 patch.nvldata 也进入图库。大纹理流按需读取；实际音频编码能否播放取决于媒体解码器。普通 .assets、.resS、.resource 与 StreamingAssets 视频也可浏览。详情见 [适配报告](开发文档/2026_12_12_Tiny_Snow_NVLUnity_适配开发报告.md)。
+
+Season of 12 Colors 用“打开文件夹”选择游戏目录，展开 `.bkarc` 浏览资源。当前样本四个封包的 963 个唯一名称全部恢复；其他样本的未匹配项仍按哈希和内容类型显示。图库在引擎设置中选择简体、繁体或英文资源，支持 CG 鉴赏、30 个完整立绘表情和 14 个章节组合。BKC 可阅读对白、宏和类型参数，暂不执行或回编脚本，详情见 [开发报告](开发文档/2026_12_13_BKEngine_bkc正文与立绘分类补全.md)。
 
 NekoConne 用“打开文件夹”选择游戏根目录；左侧显示原名 `普通资源`、`AssetBundles` 和 `data.unity3d`。Unity 主包按“序列化节点 → 类型 → PathID 对象”浏览，点击 DDS、Texture2D、Sprite 或 TextAsset 预览。当前适配的 Unity 版本及未覆盖的对象类型见 [开发日志](开发文档/2026_12_07_NekoConne_Unity查看器开发日志.md)。
 

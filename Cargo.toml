@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-hca", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "crates/vnab-psb", "crates/vnab-unity", "engines/nvlunity", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/nexas", "engines/softpal", "engines/nekocon"]
+members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-hca", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "crates/vnab-psb", "crates/vnab-unity", "engines/nvlunity", "engines/bke", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/nexas", "engines/softpal", "engines/nekocon"]
 default-members = ["crates/vnab", "crates/vnab-plugins"]
 
 [workspace.package]
@@ -25,6 +25,7 @@ argon2 = { version = "0.5.3", default-features = false, features = ["alloc"] }
 bcdec_rs = "0.2.1"
 blake2 = "0.10.6"
 blake3 = "1.8"
+bzip2 = "0.6.1"
 blowfish = "0.9"
 brotli-decompressor = "5.0.3"
 cc = "1"
