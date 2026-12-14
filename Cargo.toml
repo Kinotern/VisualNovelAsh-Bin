@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-hca", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "crates/vnab-psb", "crates/vnab-unity", "engines/nvlunity", "engines/bke", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/nexas", "engines/softpal", "engines/nekocon"]
+members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-hca", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "crates/vnab-psb", "crates/vnab-unity", "engines/nvlunity", "engines/bke", "engines/renpy", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/nexas", "engines/softpal", "engines/nekocon"]
 default-members = ["crates/vnab", "crates/vnab-plugins"]
 
 [workspace.package]
@@ -21,6 +21,8 @@ vnab-cli = { path = "crates/vnab-cli" }
 vnab-studio = { path = "crates/vnab-studio" }
 
 anyhow = "1"
+base64 = "0.22"
+avif-decode = { version = "3.0.0", default-features = false }
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc"] }
 bcdec_rs = "0.2.1"
 blake2 = "0.10.6"
@@ -96,4 +98,5 @@ opt-level = 3
 # GPUI 0.2.2 放在 third_party/gpui，改了 build.rs 找 fxc.exe 的部分（在所有已装的 Windows SDK 里找，
 # 不只认 C 盘的一个版本），加了触摸输入和输入过滤器，见 THIRD_PARTY_NOTICES.md。
 [patch.crates-io]
+avif-decode = { path = "third_party/avif-decode" }
 gpui = { path = "third_party/gpui" }

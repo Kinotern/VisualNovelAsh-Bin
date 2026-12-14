@@ -16,6 +16,7 @@
 | **BISHOP** | `vnab_bishop.dll` | `.bsa` / `.mod`（BSArc v1–v3，含 `.link` 别名）；`.bsg`（`BSS-Graphics` / `BSS-Composition`）；`bsxx.dat`（BSXScript 3.3）、`cg.dat`、`scene.dat`、`save/no*` |
 | **CatSystem2** | `vnab_cs.dll` | `.int`（KIF）；`.hg3` / `.hg2` / `.anm`；`.cst`（CatScene）、`.kcs`、`.fes`、`.qdb`、`.kx2`、`.dat` |
 | **BKEngine / Season of 12 Colors** | `vnab_bke.dll` | `.bkarc` v2.1 哈希封包；静态名称恢复、PNG/JPEG/BMP、MP3/Ogg/WAVE、字体、UTF-16/UTF-8 文本；按语言分开的 CG 鉴赏与素材图库；`.bkbin` 正文、对白、宏与类型参数阅读；完整表情差分、脚本定义组合与素材分类 |
+| **Ren’Py / FreshWomen Season 2、DDLC** | `vnab_renpy.dll` | RPA 2/3、RPY 原文、RPYC 静态 AST 阅读（含 Python 2）、静态 Composite 表情合成、CHR 魔数与 Base64 预览、PNG/JPEG/WebP/AVIF、Opus/Vorbis、WebM 流式播放；剧情引用与全部图像素材图库 |
 | **EAGLS** | `vnab_eagls.dll` | `.idx` / `.pak`；`.gr` / `.bmp`；`.dat` 脚本与存档状态块；脚本联动配乐视频 |
 | **KiriKiri 2 / Z** | `vnab_krkr.dll` | `.xp3`（含 Hxv4、NEKOPARA Vol. 1 过滤器与哈希名还原）；`.tlg`（含 TLGmux 分块立绘与 TLGqoi 单图）/ `.pimg` / `.pbd` / `.dref` / `.ktx` / `.l2d`；`.ks` / `.tjs` / `.scn` / `.psb` / `.stand` / `.sinfo` |
 | **Atelier Kaguya params** | `vnab_params.dll` | `.arc`（LINK）；`.ap` / `.ap0` / `.ap2` / `.ap3` / `.anm` / `.plt`；`.scr`（Ver5–5.3）、`message.dat`、`params.dat` |
@@ -24,6 +25,8 @@
 | **NekoConne / Unity** | `vnab_nekocon.dll` | 原名资源清单与按需 XOR；UnityFS v8 主包/AssetBundle 对象浏览；DX10 BC7 DDS、Texture2D、SpriteAtlas 裁切、TextAsset 预览 |
 | **NVLUnity / Tiny Snow、Epiphyllum in Love、Dream Ending** | vnab_nvlunity.dll | .nvldata 头修复与异或；UnityFS v6 双层浏览；Texture2D/Sprite、TextAsset、FSB5 AudioClip 与外层 MP4；Sprite 立绘/CG/其他图库 |
 | **Amuse Craft / Softpal** | `vnab_softpal.dll` | `PAC ` 封包；GE-PGD 图片与 PGD3 差分；MIX/ANI/文本及索引 DAT 查看编辑和 PAC 回封；OGG、BMP、TGA、MPG、CSV |
+
+Ren’Py 游戏选择含 `game` 和 `renpy` 的游戏目录；附加游戏单独打开其目录。RPY 保留原文，RPYC 提供静态阅读；复杂 Python / ATL 显示结构，不执行游戏逻辑。图库保留未确定用途的素材，AVIF 使用 Rust 软件解码。
 
 上述 NVLUnity 游戏用“打开文件夹”选择游戏根目录；.nvldata 按 UnityFS 节点、类型和对象展开，Dream Ending 的 patch.nvldata 也进入图库。大纹理流按需读取；实际音频编码能否播放取决于媒体解码器。普通 .assets、.resS、.resource 与 StreamingAssets 视频也可浏览。详情见 [适配报告](开发文档/2026_12_12_Tiny_Snow_NVLUnity_适配开发报告.md)。
 

@@ -1,0 +1,24 @@
+[package]
+name = "vnab-renpy"
+description = "RenPy archives, scripts and gallery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+base64.workspace = true
+vnab-core.workspace = true
+anyhow.workspace = true
+avif-decode.workspace = true
+flate2.workspace = true
+image.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
