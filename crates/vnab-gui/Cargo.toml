@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 vnab-core.workspace = true
+vnab-scene.workspace = true
 vnab-media.workspace = true
 vnab-model.workspace = true
 vnab-cli.workspace = true

@@ -968,6 +968,65 @@ impl Viewer {
             .child(muted(rate_text))
     }
 
+    fn scene_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let time = self.scene.as_ref().map_or(0., |s| s.time);
+        let speed = self.scene.as_ref().map_or(1., |s| s.speed);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px(px(10.))
+            .py(px(6.))
+            .child(button("scene-play", if self.settings.playing { tr!("暂停", "Pause") } else { tr!("播放", "Play") }, false, true).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.settings.playing = !this.settings.playing;
+                    this.last_tick = std::time::Instant::now();
+                    cx.notify()
+                },
+            )))
+            .child(button("scene-back", "−1 s", false, true).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(s) = &mut this.scene {
+                    s.seek(s.time - 1.)
+                }
+                cx.notify()
+            })))
+            .child(muted(format!("{time:.2} s")))
+            .child(button("scene-forward", "+1 s", false, true).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(s) = &mut this.scene {
+                    s.seek(s.time + 1.)
+                }
+                cx.notify()
+            })))
+            .child(button("scene-reset", tr!("重置", "Reset"), false, true).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(s) = &mut this.scene {
+                    s.seek(0.)
+                }
+                this.preview_err = None;
+                this.last_tick = std::time::Instant::now();
+                cx.notify()
+            })))
+            .child(button("scene-random", tr!("重新随机", "Randomize"), false, true).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(s) = &mut this.scene {
+                    s.reroll()
+                }
+                this.preview_err = None;
+                cx.notify()
+            })))
+            .child(button("scene-speed", &format!("{speed}×"), false, true).on_click(cx.listener(|this, _, _, cx| {
+                if let Some(s) = &mut this.scene {
+                    s.speed = if s.speed == 1. {
+                        0.5
+                    } else if s.speed == 0.5 {
+                        2.
+                    } else {
+                        1.
+                    }
+                }
+                cx.notify()
+            })))
+    }
+
     /// 流式视频舞台与紧凑播放控制栏（复用 `VideoState` 的无缝循环与 GPU 短循环缓存）。
     fn video_stage(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(v) = &self.video else { return div().into_any_element() };
@@ -1290,6 +1349,7 @@ impl Viewer {
             .flex()
             .flex_col()
             .when(frames > 1, |s| s.child(self.anim_controls(frames, cx)))
+            .when(self.scene.is_some(), |s| s.child(self.scene_controls(cx)))
             .child(div().flex_1().min_h_0().flex().p(px(8.)).child(stage))
     }
 

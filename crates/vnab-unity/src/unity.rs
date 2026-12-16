@@ -16,6 +16,56 @@ use crate::lz4;
 /// 束魔术。
 pub const BUNDLE_MAGIC: &[u8] = b"UnityFS\0";
 
+/// Decode only the prefix needed by a range request, avoiding image-stream work when listing metadata.
+pub fn lzma_prefix(data: &[u8], expected: usize, prefix: usize) -> Result<Vec<u8>> {
+    anyhow::ensure!(prefix <= expected && expected <= 256 * 1024 * 1024, "invalid LZMA prefix range");
+    if prefix == expected {
+        return lzma_block(data, expected);
+    }
+    struct Prefix {
+        bytes: Vec<u8>,
+        limit: usize,
+        stopped: bool,
+    }
+    impl std::io::Write for Prefix {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let count = bytes.len().min(self.limit - self.bytes.len());
+            self.bytes.extend_from_slice(&bytes[..count]);
+            if self.bytes.len() == self.limit {
+                self.stopped = true;
+                return Err(std::io::Error::other("Unity prefix complete"));
+            }
+            Ok(count)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let options = lzma_rs::decompress::Options {
+        unpacked_size: lzma_rs::decompress::UnpackedSize::UseProvided(Some(expected as u64)),
+        memlimit: Some(256 * 1024 * 1024),
+        ..Default::default()
+    };
+    let mut out = Prefix { bytes: Vec::new(), limit: prefix, stopped: false };
+    let result = lzma_rs::lzma_decompress_with_options(&mut std::io::Cursor::new(data), &mut out, &options);
+    anyhow::ensure!(out.stopped && out.bytes.len() == prefix, "LZMA prefix incomplete: {result:?}");
+    Ok(out.bytes)
+}
+
+/// UnityFS LZMA stores five property bytes and omits the usual size header.
+pub fn lzma_block(data: &[u8], expected: usize) -> Result<Vec<u8>> {
+    anyhow::ensure!(expected <= 256 * 1024 * 1024, "UnityFS LZMA output too large");
+    let options = lzma_rs::decompress::Options {
+        unpacked_size: lzma_rs::decompress::UnpackedSize::UseProvided(Some(expected as u64)),
+        memlimit: Some(256 * 1024 * 1024),
+        ..Default::default()
+    };
+    let mut output = Vec::new();
+    lzma_rs::lzma_decompress_with_options(&mut std::io::Cursor::new(data), &mut output, &options).map_err(|e| anyhow::anyhow!("UnityFS LZMA: {e}"))?;
+    anyhow::ensure!(output.len() == expected, "UnityFS LZMA size mismatch");
+    Ok(output)
+}
+
 /// 常见 classID。
 pub mod class_id {
     pub const TEXTURE2D: i32 = 28;
@@ -111,11 +161,11 @@ impl Bundle {
         let info = match compress {
             0 => info_raw.to_vec(),
             2 | 3 => lz4::block(info_raw, info_u)?,
-            1 => bail!("{}", tr!("UnityFS：blocksInfo 使用 LZMA 压缩，暂不支持", "UnityFS: LZMA-compressed blocksInfo is unsupported")),
+            1 => lzma_block(info_raw, info_u)?,
             other => bail!("{}", trf!("UnityFS：未知压缩类型 {other}", "UnityFS: unknown compression type {other}")),
         };
         let mut data_start = if info_at_end { head_end } else { info_end };
-        if version >= 7 {
+        if flags & 0x200 != 0 {
             data_start = data_start.checked_add(15).context("UnityFS data offset overflow")? & !15;
         }
 
@@ -140,7 +190,7 @@ impl Bundle {
                     src.to_vec()
                 }
                 2 | 3 => lz4::block(src, b.uncompressed as usize)?,
-                1 => bail!("{}", tr!("UnityFS：块使用 LZMA 压缩，暂不支持", "UnityFS: LZMA-compressed blocks are unsupported")),
+                1 => lzma_block(src, b.uncompressed as usize)?,
                 other => bail!("{}", trf!("UnityFS：块压缩类型 {other} 未知", "UnityFS: unknown block compression type {other}")),
             };
             blob.extend_from_slice(&out);
@@ -219,18 +269,19 @@ pub struct TypeNode {
     pub children: Vec<TypeNode>,
 }
 
-/// Unity 6000.2.15f1 的三种内置类型树，从本作 `character_list_bg.ab` 导出为可审计 JSON。
+/// 从同版本资源束导出的内置类型树，以可审计 JSON 存储（包含 Cat’sKiss 2018.4.19f1）。
 /// 主包禁用内嵌类型树时只对完全相同的 Unity 版本启用。
 pub fn fallback_tree(version: &str, class_id: i32) -> Option<&'static TypeNode> {
-    if version != "6000.2.15f1" {
-        return None;
-    }
-    static TREES: OnceLock<Vec<SerType>> = OnceLock::new();
-    TREES
-        .get_or_init(|| serde_json::from_str(include_str!("../data/unity_6000_2_15f1.json")).unwrap_or_default())
-        .iter()
-        .find(|t| t.class_id == class_id)
-        .and_then(|t| t.node.as_ref())
+    static MODERN: OnceLock<Vec<SerType>> = OnceLock::new();
+    static DDLCPLUS: OnceLock<Vec<SerType>> = OnceLock::new();
+    static CATSKISS: OnceLock<Vec<SerType>> = OnceLock::new();
+    let trees = match version {
+        "6000.2.15f1" => MODERN.get_or_init(|| serde_json::from_str(include_str!("../data/unity_6000_2_15f1.json")).unwrap_or_default()),
+        "2019.4.20f1" => DDLCPLUS.get_or_init(|| serde_json::from_str(include_str!("../data/unity_2019_4_20f1.json")).unwrap_or_default()),
+        "2018.4.19f1" => CATSKISS.get_or_init(|| serde_json::from_str(include_str!("../data/unity_2018_4_19f1.json")).unwrap_or_default()),
+        _ => return None,
+    };
+    trees.iter().find(|t| t.class_id == class_id).and_then(|t| t.node.as_ref())
 }
 
 impl TypeNode {
@@ -255,6 +306,7 @@ pub struct Serialized {
     pub unity_version: String,
     pub types: Vec<SerType>,
     pub objects: Vec<ObjectInfo>,
+    pub externals: Vec<String>,
     data_offset: u64,
 }
 
@@ -330,7 +382,25 @@ impl Serialized {
             objects.push(ObjectInfo { path_id, start, size, type_id });
         }
 
-        Ok(Self { version, unity_version, types, objects, data_offset })
+        let mut externals = Vec::new();
+        if c.p + 4 <= data_offset as usize {
+            let scripts = c.i32()?;
+            anyhow::ensure!((0..=100000).contains(&scripts), "invalid Unity script reference count");
+            for _ in 0..scripts {
+                c.i32()?;
+                c.align4()?;
+                c.i64()?;
+            }
+            let count = c.i32()?;
+            anyhow::ensure!((0..=100000).contains(&count), "invalid Unity external count");
+            for _ in 0..count {
+                c.cstr()?;
+                c.skip(16)?;
+                c.i32()?;
+                externals.push(c.cstr()?);
+            }
+        }
+        Ok(Self { version, unity_version, types, objects, externals, data_offset })
     }
 
     /// 取某对象的字节。
@@ -543,6 +613,12 @@ impl Value {
 pub fn read_object(root: &TypeNode, bytes: &[u8]) -> Result<Value> {
     let mut c = Cur { d: bytes, p: 0 };
     read_value(root, &mut c)
+}
+
+/// Parse a fixed, verified object layout and reject any unconsumed tail.
+pub fn read_object_exact(root: &TypeNode, bytes: &[u8]) -> Result<Value> {
+    let mut c=Cur { d:bytes,p:0 };let value=read_value(root,&mut c)?;
+    anyhow::ensure!(c.p==bytes.len(),"Unity object layout mismatch: consumed {} of {}",c.p,bytes.len());Ok(value)
 }
 
 fn read_value(node: &TypeNode, c: &mut Cur<'_>) -> Result<Value> {
@@ -933,5 +1009,20 @@ mod tests {
             assert_eq!(&rgba[32..36], &[0, 0, 255, 255]);
             assert_eq!(&rgba[48..52], &[255, 0, 0, 255]);
         }
+    }
+}
+
+#[cfg(test)]
+mod unity_lzma_tests {
+    #[test]
+    fn unity_properties_without_size_header_decode_and_validate() {
+        let data = b"UnityFS block with repeated repeated repeated bytes";
+        let mut encoded = Vec::new();
+        lzma_rs::lzma_compress(&mut std::io::Cursor::new(data), &mut encoded).unwrap();
+        encoded.drain(5..13);
+        assert_eq!(super::lzma_block(&encoded, data.len()).unwrap(), data);
+        assert_eq!(super::lzma_prefix(&encoded, data.len(), 9).unwrap(), &data[..9]);
+        assert!(super::lzma_block(&encoded[..4], data.len()).is_err());
+        assert!(super::lzma_block(&encoded, 257 * 1024 * 1024).is_err());
     }
 }

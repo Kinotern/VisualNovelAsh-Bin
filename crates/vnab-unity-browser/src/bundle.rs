@@ -1,31 +1,16 @@
-//! NVLUnity's repaired UnityFS v6 header and range-based bundle reader.
+//! Range-based UnityFS reader; envelope keys are supplied by the owning adapter.
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-const HEADER_V101: [u8; 32] = [
-    0x55, 0x6E, 0x69, 0x74, 0x79, 0x46, 0x53, 0, 0, 0, 0, 6, 0x35, 0x2E, 0x78, 0x2E, 0x78, 0, 0x32, 0x30, 0x31, 0x38, 0x2E, 0x34, 0x2E, 0x32, 0x36, 0x66, 0x31,
-    0, 0, 0,
-];
-const HEADER_V100: [u8; 32] = [
-    0x55, 0x6E, 0x69, 0x74, 0x79, 0x46, 0x53, 0, 0, 0, 0, 6, 0x35, 0x2E, 0x78, 0x2E, 0x78, 0, 0x32, 0x30, 0x31, 0x38, 0x2E, 0x34, 0x2E, 0x30, 0x66, 0x31, 0, 0,
-    0, 0,
-];
-
 #[derive(Debug, Clone, Copy)]
-struct CryptoProfile {
-    name: &'static str,
-    header: &'static [u8; 32],
-    key: [u8; 12],
+pub struct CryptoProfile {
+    pub name: &'static str,
+    pub header: Option<&'static [u8; 32]>,
+    pub key: [u8; 12],
 }
-
-const PROFILES: [CryptoProfile; 3] = [
-    CryptoProfile { name: "Tiny Snow", header: &HEADER_V101, key: [0x61, 0xBB, 0x79, 0xA8, 0x62, 0xD0, 0x7E, 0x7D, 0xEA, 0x6B, 0x76, 0xE4] },
-    CryptoProfile { name: "Epiphyllum in Love", header: &HEADER_V100, key: [0x13, 0x97, 0x69, 0x3C, 0x12, 0x29, 0xD3, 0xB7, 0x8F, 0x53, 0x4C, 0x7E] },
-    CryptoProfile { name: "Dream Ending", header: &HEADER_V100, key: [0xA3, 0x34, 0x55, 0xCC, 0xB5, 0xDF, 0xF2, 0x9B, 0xD8, 0x4C, 0x77, 0x62] },
-];
 
 #[derive(Debug, Clone)]
 pub struct Node {
@@ -73,8 +58,10 @@ fn cstr(data: &[u8], at: &mut usize) -> Result<String> {
 fn decrypt(data: &mut [u8], absolute: u64, profile: CryptoProfile) {
     for (i, byte) in data.iter_mut().enumerate() {
         let at = absolute + i as u64;
-        if at < profile.header.len() as u64 {
-            *byte = profile.header[at as usize];
+        if let Some(header) = profile.header
+            && at < header.len() as u64
+        {
+            *byte = header[at as usize];
         } else {
             *byte ^= profile.key[(at % profile.key.len() as u64) as usize];
         }
@@ -93,15 +80,16 @@ fn read_at(file: &mut File, offset: u64, len: usize, profile: Option<CryptoProfi
 }
 
 impl Bundle {
-    pub fn open(path: &Path) -> Result<Self> {
-        let encrypted = path.extension().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("nvldata"));
+    pub fn open(path: &Path, profiles: &[CryptoProfile]) -> Result<Self> {
         let mut file = File::open(path)?;
         let size = file.metadata()?.len();
         ensure!(size >= 64, "UnityFS 文件太短");
         let raw_head = read_at(&mut file, 0, size.min(128) as usize, None)?;
-        let profile = if encrypted {
+        let profile = if raw_head.starts_with(b"UnityFS\0") {
+            None
+        } else {
             Some(
-                PROFILES
+                profiles
                     .iter()
                     .copied()
                     .find(|&candidate| {
@@ -116,10 +104,8 @@ impl Bundle {
                         }
                         be64(&test, at).is_ok_and(|declared| declared == size)
                     })
-                    .with_context(|| format!("{}：NVLUnity 密钥或头版本未匹配", path.display()))?,
+                    .with_context(|| format!("{}：封包头与当前适配器不匹配", path.display()))?,
             )
-        } else {
-            None
         };
         let mut head = raw_head;
         if let Some(profile) = profile {
@@ -153,6 +139,7 @@ impl Bundle {
                 ensure!(info_c == info_u, "UnityFS 未压缩块表长度不符");
                 raw
             }
+            1 => vnab_unity::lzma_block(&raw, info_u)?,
             2 | 3 => vnab_unity::lz4::block(&raw, info_u)?,
             other => bail!("UnityFS 块表压缩类型 {other} 暂不支持"),
         };
@@ -182,7 +169,7 @@ impl Bundle {
             nodes.push(Node { name, offset, size });
         }
         let mut input = if flags & 0x80 == 0 { info_at + info_c as u64 } else { p as u64 };
-        if version >= 7 {
+        if flags & 0x200 != 0 {
             input = (input + 15) & !15;
         }
         let mut output = 0u64;
@@ -224,6 +211,7 @@ impl Bundle {
                     ensure!(raw.len() == block.uncompressed as usize, "UnityFS 块长度不符");
                     raw
                 }
+                1 => vnab_unity::lzma_prefix(&raw, block.uncompressed as usize, (end.min(block_end) - block.output) as usize)?,
                 2 | 3 => vnab_unity::lz4::block(&raw, block.uncompressed as usize)?,
                 other => bail!("UnityFS 数据块压缩类型 {other} 暂不支持"),
             };
@@ -234,29 +222,70 @@ impl Bundle {
         ensure!(out.len() == len, "UnityFS 资源读取不完整：{} / {len}", out.len());
         Ok(out)
     }
+}
 
-    pub fn stream_for(&self, node: usize) -> Option<usize> {
-        let name = &self.nodes.get(node)?.name;
-        self.nodes
-            .iter()
-            .position(|n| n.name.eq_ignore_ascii_case(&format!("{name}.resS")))
-            .or_else(|| self.nodes.iter().position(|n| n.name.eq_ignore_ascii_case(&format!("{name}.resource"))))
-            .or_else(|| self.nodes.iter().position(|n| n.name.ends_with(".resS") || n.name.ends_with(".resource")))
+#[cfg(test)]
+mod cy_tests {
+    use super::*;
+    #[test]
+    fn cy_xor_and_v7_data_alignment_flags() {
+        for aligned in [false, true] {
+            let data = b"Unity node payload";
+            let mut info = vec![0; 16];
+            info.extend_from_slice(&1u32.to_be_bytes());
+            info.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            info.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            info.extend_from_slice(&0u16.to_be_bytes());
+            info.extend_from_slice(&1u32.to_be_bytes());
+            info.extend_from_slice(&0u64.to_be_bytes());
+            info.extend_from_slice(&(data.len() as u64).to_be_bytes());
+            info.extend_from_slice(&0u32.to_be_bytes());
+            info.extend_from_slice(b"CAB-test\0");
+            let mut raw = b"UnityFS\0".to_vec();
+            raw.extend_from_slice(&7u32.to_be_bytes());
+            raw.extend_from_slice(b"5.x.x\02019.4.20f1\0");
+            let size_at = raw.len();
+            raw.extend_from_slice(&0u64.to_be_bytes());
+            raw.extend_from_slice(&(info.len() as u32).to_be_bytes());
+            raw.extend_from_slice(&(info.len() as u32).to_be_bytes());
+            raw.extend_from_slice(&(0x40u32 | if aligned { 0x200 } else { 0 }).to_be_bytes());
+            while raw.len() % 16 != 0 {
+                raw.push(0)
+            }
+            raw.extend_from_slice(&info);
+            if aligned {
+                while raw.len() % 16 != 0 {
+                    raw.push(0)
+                }
+            }
+            raw.extend_from_slice(data);
+            let size = raw.len() as u64;
+            raw[size_at..size_at + 8].copy_from_slice(&size.to_be_bytes());
+            for byte in &mut raw {
+                *byte ^= 0x28
+            }
+            let file = std::env::temp_dir().join(format!("vnab-cy-{}-{aligned}.cy", std::process::id()));
+            std::fs::write(&file, raw).unwrap();
+            let b = Bundle::open(&file, &[CryptoProfile { name: "test", header: None, key: [0x28; 12] }]).unwrap();
+            assert_eq!(b.read_node(0).unwrap(), data);
+            std::fs::remove_file(file).unwrap();
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+mod envelope_tests {
     use super::*;
     #[test]
-    fn decrypt_uses_absolute_offset_across_header() {
-        let mut raw = vec![0xff; 48];
-        raw[32..].fill(0);
-        let mut expected = raw.clone();
-        decrypt(&mut expected, 0, PROFILES[0]);
-        assert_eq!(&expected[..32], &HEADER_V101);
-        let mut part = raw[24..].to_vec();
-        decrypt(&mut part, 24, PROFILES[0]);
-        assert_eq!(part, expected[24..]);
+    fn repaired_header_and_xor_use_absolute_offsets() {
+        static HEADER: [u8; 32] = [42; 32];
+        let profile = CryptoProfile { name: "test", header: Some(&HEADER), key: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] };
+        let input = vec![0xff; 48];
+        let mut whole = input.clone();
+        decrypt(&mut whole, 0, profile);
+        assert_eq!(&whole[..32], &HEADER);
+        let mut part = input[24..].to_vec();
+        decrypt(&mut part, 24, profile);
+        assert_eq!(part, whole[24..]);
     }
 }

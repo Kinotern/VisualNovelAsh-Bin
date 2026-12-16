@@ -19,13 +19,8 @@ pub fn root_type(bytes: &[u8]) -> Option<&str> {
 
 /// UTF-8 validity alone is insufficient: binary AST files often contain valid
 /// ASCII control bytes and can otherwise look like ordinary text.
-pub fn plain_text(bytes: &[u8]) -> Option<&str> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    if bytes.iter().any(|&b| b == 0 || b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t')) {
-        return None;
-    }
-    Some(text)
-}
+#[cfg(test)]
+use vnab_unity_browser::plain_text;
 
 fn is_han(c: char) -> bool {
     matches!(c as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x3040..=0x30ff)

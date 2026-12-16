@@ -1,4 +1,5 @@
 use crate::catalog::{Catalog, extension, picture, video};
+use crate::gallery_classify::{self as classify, Role};
 use crate::gallery_composite::Composition;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -9,7 +10,7 @@ use std::{
 use vnab_core::{
     Task,
     browse::Frame,
-    engine::{Gallery, GalleryExport, GalleryGroup, GalleryInfo, GalleryItem, GalleryLayer, GalleryMedia, Shelf},
+    engine::{Gallery, GalleryExport, GalleryGroup, GalleryInfo, GalleryItem, GalleryLayer, GalleryMedia},
     log::Cat,
 };
 
@@ -28,7 +29,8 @@ pub struct Library {
     groups: Vec<GalleryGroup>,
     variants: HashMap<String, Vec<(String, String)>>,
     records: HashMap<String, (String, usize)>,
-    referenced: HashSet<usize>,
+    roles: BTreeMap<usize, Role>,
+    backgrounds: Vec<(String, String)>,
     composites: BTreeMap<String, Composition>,
 }
 impl Library {
@@ -57,6 +59,10 @@ impl Library {
         let definition = regex::Regex::new(r"^\s*image\s+(.+?)\s*=\s*(.+)$")?;
         let character = regex::Regex::new(r#"(?:DynamicCharacter|Character)\s*\([^\r\n]*?\bimage\s*=\s*["']([^"']+)["']"#)?;
         let mut character_tags = HashSet::new();
+        let explicit_cg = image_assets.iter().any(|&i| classify::cg_folder(&c.assets[i].name))
+            && image_assets.iter().any(|&i| classify::background_folder(&c.assets[i].name));
+        let mut scripts = Vec::new();
+        let mut graph_values = 0usize;
         for (i, a) in c.assets.iter().enumerate() {
             task.check()?;
             let ext = extension(&a.name);
@@ -74,6 +80,11 @@ impl Library {
                 let graph = crate::script::graph(&a.read(task)?, task)?;
                 for (name, expr) in crate::displayable::image_expressions(&graph) {
                     definitions.insert(name, (expr, a.name.clone()));
+                }
+                if explicit_cg {
+                    graph_values = graph_values.saturating_add(graph.values.len());
+                    ensure!(graph_values <= 2_000_000, "RenPy scene AST memory limit");
+                    scripts.push((a.name.clone(), graph));
                 }
             }
             for cap in character.captures_iter(&source) {
@@ -124,6 +135,38 @@ impl Library {
                 }
             }
         }
+        let background_aliases: HashSet<_> = aliases.iter().filter_map(|(name, &id)| classify::background_name(name).then_some(id)).collect();
+        let scenes = if scripts.is_empty() { Vec::new() } else { crate::gallery_scene::build(&c, &scripts, &definitions, &aliases, &automatic, task)? };
+        let has_scenes = !scenes.is_empty();
+        let mut component_ids = HashSet::new();
+        let mut recipes = Vec::new();
+        for (ordinal, (name, (expr, source))) in definitions.into_iter().enumerate() {
+            task.check()?;
+            let recipe = match crate::displayable::parse_composite(&expr) {
+                Ok(Some(r)) => r,
+                Ok(None) => continue,
+                Err(e) => {
+                    task.warn(Cat::Viewer, format!("{source} / {name}: {e:#}"));
+                    continue;
+                }
+            };
+            let tag = name.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+            let role = if character_tags.contains(&tag) {
+                Role::Sprite
+            } else if recipe.parts.iter().any(|p| classify::cg_folder(&p.path)) {
+                Role::Cg
+            } else if classify::background_name(&name) {
+                Role::Background
+            } else if used_names.contains(&name.to_ascii_lowercase()) && !explicit_cg {
+                Role::Cg
+            } else {
+                Role::Other
+            };
+            if role == Role::Sprite {
+                component_ids.extend(recipe.parts.iter().filter_map(|p| c.resolve(&p.path)));
+            }
+            recipes.push((ordinal, name, source, recipe, role));
+        }
         for name in &used_names {
             if let Some(&i) = aliases.get(name) {
                 referenced.insert(i);
@@ -131,28 +174,35 @@ impl Library {
                 referenced.extend(ids);
             }
         }
-        let mut out = Self { catalog: c, groups: Vec::new(), variants: HashMap::new(), records: HashMap::new(), referenced, composites: BTreeMap::new() };
-        let mut buckets = BTreeMap::<(u8, String), Vec<usize>>::new();
+        let mut out = Self {
+            catalog: c,
+            groups: Vec::new(),
+            variants: HashMap::new(),
+            records: HashMap::new(),
+            roles: BTreeMap::new(),
+            backgrounds: Vec::new(),
+            composites: BTreeMap::new(),
+        };
+        let mut buckets = BTreeMap::<(Role, String), Vec<usize>>::new();
         for (i, a) in out.catalog.assets.iter().enumerate() {
             task.check()?;
             if !image_assets.contains(&i) && !video(&a.name) {
                 continue;
             }
-            let low = a.name.to_ascii_lowercase();
-            let shelf = if low.starts_with("gui/") || low.contains("/ui/") {
-                2
-            } else if extension(&a.name) != "chr" && (low.starts_with("sprites/") || low.starts_with("characters/")) {
-                0
-            } else if out.referenced.contains(&i) {
-                1
+            let role = if has_scenes && classify::cg_folder(&a.name) {
+                Role::CgSource
             } else {
-                2
+                classify::classify(&a.name, background_aliases.contains(&i), component_ids.contains(&i), referenced.contains(&i), explicit_cg)
             };
+            out.roles.insert(i, role);
+            if role == Role::Background {
+                out.backgrounds.push((i.to_string(), a.name.clone()));
+            }
             let path = Path::new(&a.name);
             let parent = path.parent().unwrap_or_else(|| Path::new("")).to_string_lossy().replace('\\', "/");
-            buckets.entry((shelf, parent)).or_default().push(i);
+            buckets.entry((role, parent)).or_default().push(i);
         }
-        for ((shelf, dir), ids) in buckets {
+        for ((role, dir), ids) in buckets {
             let mut families = BTreeMap::<String, Vec<usize>>::new();
             for i in ids {
                 let name = &out.catalog.assets[i].name;
@@ -168,7 +218,7 @@ impl Library {
             }
             let mut items = Vec::new();
             for (family, ids) in families {
-                let key = format!("{shelf}/{dir}/{family}");
+                let key = format!("{}/{dir}/{family}", role as u8);
                 let count = ids.len();
                 for i in ids {
                     let variant = i.to_string();
@@ -177,59 +227,44 @@ impl Library {
                 }
                 items.push(GalleryItem::new(key, family, Some(count)));
             }
-            out.groups.push(GalleryGroup {
-                name: if dir.is_empty() { tr!("根目录素材", "Root assets").into() } else { dir },
-                shelf: match shelf {
-                    0 => Shelf::Sprite,
-                    1 => Shelf::Cg,
-                    _ => Shelf::Other,
-                },
-                items,
-            });
+            out.groups.push(GalleryGroup { name: role.group(&dir), shelf: role.shelf(), items });
         }
         let expected = image_assets.len() + out.catalog.assets.iter().filter(|a| video(&a.name)).count();
         ensure!(out.records.len() == expected, "RenPy gallery coverage mismatch");
-        let mut defined_groups = BTreeMap::<String, Vec<(String, String)>>::new();
-        for (ordinal, (name, (expr, source))) in definitions.into_iter().enumerate() {
+        let mut defined_groups = BTreeMap::<(Role, String), Vec<(String, String)>>::new();
+        for (ordinal, name, source, recipe, role) in recipes {
             task.check()?;
-            let recipe = match crate::displayable::parse_composite(&expr) {
-                Ok(Some(r)) => r,
-                Ok(None) => continue,
-                Err(e) => {
-                    task.warn(Cat::Viewer, format!("{source} / {name}: {e:#}"));
-                    continue;
-                }
-            };
-            let tag = name.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
-            let shelf = if character_tags.contains(&tag) {
-                Shelf::Sprite
-            } else if used_names.contains(&name.to_ascii_lowercase()) {
-                Shelf::Cg
-            } else {
-                Shelf::Other
-            };
-            let r = Composition::new(&out.catalog, name.clone(), source, recipe, shelf, ordinal);
+            let r = Composition::new(&out.catalog, name.clone(), source, recipe, role.shelf(), ordinal);
             let key = format!("image:{name}");
-            defined_groups.entry(r.group.clone()).or_default().push((key.clone(), name));
+            if role == Role::Background && r.problem.is_none() {
+                out.backgrounds.push((key.clone(), name.clone()));
+            }
+            defined_groups.entry((role, r.group.clone())).or_default().push((key.clone(), name));
             out.composites.insert(key, r);
         }
-        let mut categories = BTreeMap::<u8, (Shelf, Vec<GalleryItem>)>::new();
-        for (group, variants) in defined_groups {
+        let mut categories = BTreeMap::<Role, Vec<GalleryItem>>::new();
+        for ((role, group), variants) in defined_groups {
             let first = &out.composites[&variants[0].0];
-            let id = match first.shelf {
-                Shelf::Sprite => 0,
-                Shelf::Cg => 1,
-                Shelf::Other => 2,
-            };
-            categories.entry(id).or_insert_with(|| (first.shelf, Vec::new())).1.push(GalleryItem::new(
-                &group,
-                first.name.split_whitespace().next().unwrap_or("image"),
-                Some(variants.len()),
-            ));
+            categories.entry(role).or_default().push(GalleryItem::new(&group, first.name.split_whitespace().next().unwrap_or("image"), Some(variants.len())));
             out.variants.insert(group, variants);
         }
-        for (_, (shelf, items)) in categories {
-            out.groups.push(GalleryGroup { name: tr!("图像定义", "Image definitions").into(), shelf, items });
+        for (role, items) in categories {
+            out.groups.push(GalleryGroup { name: format!("{} · {}", role.title(), tr!("图像定义", "Image definitions")), shelf: role.shelf(), items });
+        }
+        let mut scene_items = BTreeMap::<String, Vec<(String, String)>>::new();
+        for (i, scene) in scenes.into_iter().enumerate() {
+            let key = format!("scene:{i}");
+            scene_items.entry(scene.group.clone()).or_default().push((key.clone(), scene.name.clone()));
+            out.composites.insert(key, scene);
+        }
+        let mut items = Vec::new();
+        for (group, variants) in scene_items {
+            let label = group.strip_prefix("scene-cg/").unwrap_or(&group);
+            items.push(GalleryItem::new(&group, label, Some(variants.len())));
+            out.variants.insert(group, variants);
+        }
+        if !items.is_empty() {
+            out.groups.push(GalleryGroup { name: tr!("CG · 剧情组合", "CG · Scene assemblies").into(), shelf: vnab_core::engine::Shelf::Cg, items });
         }
         task.info(Cat::Viewer, trf!("Ren’Py 静态组合：{} 项", "Ren’Py static compositions: {}", out.composites.len()));
         task.info(
@@ -239,7 +274,7 @@ impl Library {
                 "Ren’Py gallery: {} images, {} videos; {} assets referenced by scenes",
                 image_assets.len(),
                 out.catalog.assets.iter().filter(|a| video(&a.name)).count(),
-                out.referenced.len()
+                referenced.len()
             ),
         );
         Ok(out)
@@ -281,10 +316,17 @@ impl Gallery for Library {
         if video(&a.name) { Ok(Some(GalleryMedia::Video(a.movie()?))) } else { Ok(None) }
     }
     fn backgrounds(&self) -> Vec<(String, String)> {
-        Vec::new()
+        self.backgrounds.clone()
     }
-    fn background(&self, _: &str) -> Result<Option<Frame>> {
-        Ok(None)
+    fn background(&self, key: &str) -> Result<Option<Frame>> {
+        if !self.backgrounds.iter().any(|(k, _)| k == key) {
+            return Ok(None);
+        }
+        if let Ok(i) = key.parse::<usize>() {
+            return Ok(Some(self.catalog.assets[i].frame(&Task::silent())?));
+        }
+        let r = self.composites.get(key).context("invalid RenPy background")?;
+        Ok(Some(r.frame(&self.catalog, &Task::silent())?))
     }
     fn info(&self, item: &str, variant: &str) -> Option<GalleryInfo> {
         if let Some(r) = self.composition(item, variant).ok()? {
@@ -294,7 +336,7 @@ impl Gallery for Library {
         let a = &self.catalog.assets[i];
         Some(GalleryInfo {
             group: item.into(),
-            kind: if self.referenced.contains(&i) { tr!("剧情引用图像", "Scene reference") } else { tr!("独立素材", "Individual asset") }.into(),
+            kind: self.roles.get(&i).copied().unwrap_or(Role::Other).title().into(),
             canvas: (0, 0),
             frames: 1,
             layers: vec![GalleryLayer { name: a.name.clone(), source: self.catalog.root.display().to_string(), ..Default::default() }],

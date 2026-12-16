@@ -56,8 +56,11 @@ fn installed_game_scripts_and_coverage() -> Result<()> {
     let g = gallery::Library::build(root, &task)?;
     let mut count = 0;
     let mut raw_ids = std::collections::HashSet::new();
+    let mut raw_shelves = std::collections::BTreeMap::new();
     let mut composed = 0;
     let mut audit_done = false;
+    let mut scene_cg = 0;
+    let mut n_cg2 = std::collections::BTreeSet::new();
     let mut shelves = [0usize; 3];
     for group in g.index() {
         for item in group.items {
@@ -66,6 +69,7 @@ fn installed_game_scripts_and_coverage() -> Result<()> {
             for (variant, _) in &variants {
                 if let Ok(id) = variant.parse::<usize>() {
                     raw_ids.insert(id);
+                    raw_shelves.insert(id, group.shelf);
                 } else if variant.starts_with("image:") {
                     composed += 1;
                     let info = g.info(&item.key, variant).context("composition info missing")?;
@@ -81,6 +85,31 @@ fn installed_game_scripts_and_coverage() -> Result<()> {
                             im.save(out.join("ddlc_natsuki_plugin.png"))?;
                         }
                         audit_done = true;
+                    }
+                } else if variant.starts_with("scene:") {
+                    scene_cg += 1;
+                    let info = g.info(&item.key, variant).context("scene composition info missing")?;
+                    ensure!(group.shelf == vnab_core::engine::Shelf::Cg && info.problem.is_none());
+                    if item.key == "scene-cg/n_cg2" {
+                        let names = info.layers.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+                        ensure!(info.canvas == (1280, 720));
+                        ensure!(info.layers.iter().all(|l| l.offset == (0, 0)), "full-canvas expression was moved");
+                        let suffix = match names.len() {
+                            2 => "base",
+                            3 => "exp1",
+                            4 => "exp1_exp2",
+                            _ => anyhow::bail!("unexpected n_cg2 stack: {names:?}"),
+                        };
+                        let f = g.render(&item.key, variant, &task)?.remove(0);
+                        ensure!((f.width, f.height) == (1280, 720));
+                        if let Some(out) = std::env::var_os("VNAB_RENPY_AUDIT_DIR") {
+                            let out = Path::new(&out);
+                            std::fs::create_dir_all(out)?;
+                            image::RgbaImage::from_raw(f.width, f.height, f.to_rgba()?)
+                                .context("CG audit RGBA")?
+                                .save(out.join(format!("ddlc_n_cg2_plugin_{suffix}.png")))?;
+                        }
+                        n_cg2.insert(names);
                     }
                 }
             }
@@ -124,6 +153,30 @@ fn installed_game_scripts_and_coverage() -> Result<()> {
         }
     }
     if c.names.contains_key("characters/monika.chr") {
+        use vnab_core::engine::Shelf;
+        let backgrounds = g.backgrounds();
+        let mut bg_count = 0;
+        let mut cg_count = 0;
+        for (id, a) in c.assets.iter().enumerate() {
+            if a.name.starts_with("images/bg/") && catalog::picture(&a.name) {
+                ensure!(raw_shelves.get(&id) == Some(&Shelf::Other), "background leaked into CG: {}", a.name);
+                ensure!(backgrounds.iter().any(|(key, label)| key == &id.to_string() && label == &a.name), "background absent from selector: {}", a.name);
+                bg_count += 1;
+            }
+            if a.name.starts_with("images/cg/") && catalog::picture(&a.name) {
+                ensure!(raw_shelves.get(&id) == Some(&Shelf::Other), "CG raw part presented as a complete artwork: {}", a.name);
+                cg_count += 1;
+            }
+        }
+        ensure!(bg_count == 41 && cg_count == 92, "unexpected DDLC image catalog: bg={bg_count}, cg={cg_count}");
+        ensure!(backgrounds.len() == bg_count, "non-background resources entered the background selector");
+        let club = c.resolve("bg/club.png").context("DDLC club background missing")?;
+        let bg = g.background(&club.to_string())?.context("DDLC background preview missing")?;
+        let original = c.assets[club].frame(&task)?;
+        ensure!((bg.width, bg.height, bg.pixels) == (original.width, original.height, original.pixels), "wrong DDLC background preview");
+        let cg_bg = c.resolve("cg/n_cg1_bg.png").context("DDLC CG background component missing")?;
+        ensure!(g.background(&cg_bg.to_string())?.is_none(), "CG background component exposed as a scene background");
+        println!("DDLC classification: {bg_count} backgrounds, {cg_count} CG resources");
         let b = game::Browser::new(root);
         for (name, width, height) in [("characters/monika.chr", 800, 800), ("characters/natsuki.chr", 528, 647)] {
             let a = c.assets.iter().find(|a| a.name == name).context("DDLC character asset missing")?;
@@ -133,6 +186,21 @@ fn installed_game_scripts_and_coverage() -> Result<()> {
             ensure!((frames[0].width, frames[0].height) == (width, height), "{name} dimensions differ");
         }
         ensure!(audit_done, "DDLC Natsuki composition missing");
+        let bg = "images/cg/n_cg2_bg.png".to_owned();
+        let base = "images/cg/n_cg2_base.png".to_owned();
+        let exp1 = "images/cg/n_cg2_exp1.png".to_owned();
+        let exp2 = "images/cg/n_cg2_exp2.png".to_owned();
+        ensure!(
+            n_cg2
+                == std::collections::BTreeSet::from([vec![bg.clone(), base.clone()], vec![bg.clone(), base.clone(), exp1.clone()], vec![bg, base, exp1, exp2]]),
+            "wrong n_cg2 assemblies: {n_cg2:?}"
+        );
+        ensure!(scene_cg > 3, "other narrative CG assemblies missing");
+        println!("DDLC narrative CG: {scene_cg} assemblies, n_cg2 {:?}", n_cg2);
+        println!(
+            "DDLC CG groups: {:?}",
+            g.index().into_iter().filter(|g| g.shelf == Shelf::Cg).flat_map(|g| g.items).map(|i| (i.key, i.count)).collect::<Vec<_>>()
+        );
         ensure!(composed >= 751, "DDLC static composition coverage insufficient: {composed}");
         ensure!(shelves[0] >= 751, "DDLC character definitions were not classified as sprites");
         let children = b.children_task(&vnab_core::browse::Loc::Path(root.join("characters")), &settings, &task)?;

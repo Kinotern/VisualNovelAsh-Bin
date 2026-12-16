@@ -30,6 +30,8 @@ fn main() -> Result<()> {
     for p in [
         "engines",
         "crates/vnab-core",
+        "crates/vnab-unity",
+        "crates/vnab-unity-browser",
         "crates/vnab-kit",
         "crates/vnab-model",
         "crates/vnab-media",
@@ -37,6 +39,7 @@ fn main() -> Result<()> {
         "crates/vnab-cli",
         "crates/vnab-studio",
         "crates/vnab-gui",
+        "crates/vnab-scene",
         "Cargo.toml",
         "Cargo.lock",
     ] {

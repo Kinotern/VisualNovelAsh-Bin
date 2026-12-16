@@ -12,6 +12,7 @@
 //! 导出（当前 / 整组 / 全部）统一经 [`Gallery::export_with`] 执行；所有偏好持久化至 `%APPDATA%\vnab\viewer.toml`。
 
 pub(crate) mod logic;
+mod scene;
 mod store;
 mod view;
 mod work;
@@ -303,6 +304,7 @@ pub struct Viewer {
     layered: Option<(Layered, LayerState)>,
     /// 当前显示的交互式 Live2D 状态（共享主窗口完整的 2048px 舞台与 5 页分析面板）。
     live2d: Option<crate::preview::live2d::Live2dState>,
+    scene: Option<scene::State>,
     /// 当前显示的流式视频播放器（复用无缝循环与 GPU 短循环缓存）。
     video: Option<crate::preview::VideoState>,
     /// 动画播放时钟（原生执行引擎动画程序的步进、隐藏帧、tick 速率与循环点）。
@@ -414,7 +416,8 @@ impl Viewer {
                     if dirty {
                         cx.notify();
                     }
-                    this.live2d.as_ref().is_some_and(|l| l.motion_playing)
+                    this.scene.as_ref().is_some_and(|s| this.settings.playing || s.pending())
+                        || this.live2d.as_ref().is_some_and(|l| l.motion_playing)
                         || this.video.as_ref().is_some_and(|v| v.playing())
                         || this.anim.as_ref().is_some_and(|c| c.playing)
                         || (this.settings.playing && this.preview.as_ref().is_some_and(|p| p.images.len() > 1))
@@ -555,6 +558,7 @@ impl Viewer {
             preview_task: Task::silent(),
             layered: None,
             live2d: None,
+            scene: None,
             video: None,
             anim: None,
             l2d_meta_scroll: ScrollHandle::new(),
@@ -982,7 +986,9 @@ impl Viewer {
                         self.drop_preview(cx);
                         self.frame = 0;
                         self.last_tick = Instant::now();
-                        if let Some((bundle, motion)) = p.live2d.take() {
+                        if let Some(scene) = p.scene.take() {
+                            self.scene = Some(scene::State::new(scene));
+                        } else if let Some((bundle, motion)) = p.live2d.take() {
                             let mut l2d = crate::preview::live2d::Live2dState::new(bundle, cx);
                             if let Some(m) = motion.as_deref() {
                                 l2d.select_motion_by_name(m);
@@ -1126,6 +1132,33 @@ impl Viewer {
         dirty |= matches!(self.phase, Phase::Loading) || self.export.is_some() || self.pool.as_ref().is_some_and(|p| p.pending() > 0);
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.25);
+        if let Some(scene) = &mut self.scene {
+            let elapsed = now.duration_since(self.last_tick).as_secs_f64();
+            self.last_tick = now;
+            // The worker performs bounded logical catch-up; UI stalls must not
+            // silently discard elapsed time like a capped frame-delta clock.
+            if let Some(result) = scene.tick(elapsed, self.settings.playing) {
+                match result.and_then(|frame| crate::preview::render_image(&frame).map(|img| (frame, img)).map_err(|e| format!("{e:#}"))) {
+                    Ok((frame, image)) => {
+                        if let Some(p) = &mut self.preview {
+                            for old in p.images.drain(..) {
+                                cx.drop_image(old, None)
+                            }
+                            p.size = (frame.width, frame.height);
+                            p.images.push(image);
+                            p.frames = vec![Arc::new(frame)];
+                        }
+                        self.preview_err = None;
+                    }
+                    Err(error) => {
+                        self.preview_err = Some(error);
+                        self.settings.playing = false;
+                    }
+                }
+                dirty = true;
+            }
+            return dirty || self.settings.playing;
+        }
         if let Some(l2d) = &mut self.live2d {
             self.last_tick = now;
             dirty |= l2d.tick(dt, cx);
@@ -1171,6 +1204,7 @@ impl Viewer {
     // ------------------------------------------------------------------ 选择与切换
 
     fn drop_preview(&mut self, cx: &mut Context<Self>) {
+        self.scene = None;
         if let Some(p) = self.preview.take() {
             for img in p.images {
                 cx.drop_image(img, None);
@@ -1322,6 +1356,7 @@ impl Viewer {
     }
 
     fn request_preview(&mut self) {
+        self.scene = None;
         self.preview_task.cancel();
         self.preview_task = Task::silent();
         self.preview_req += 1;
@@ -1647,6 +1682,17 @@ impl Viewer {
         } else {
             None
         };
+        if scope == Scope::Current && self.scene.is_some() {
+            let Some(frame) = self.preview.as_ref().and_then(|p| p.frames.first()).cloned() else {
+                self.status = tr!("画面尚未就绪", "The frame is not ready").into();
+                return;
+            };
+            let label = self.variant.as_ref().and_then(|v| self.variants.iter().find(|x| &x.0 == v)).map(|x| x.1.as_str()).unwrap_or("frame");
+            let base = crate::preview::sanitize_file_name(label);
+            self.export = Some(Task::silent());
+            work::export_scene_current(frame, self.settings.trim, background, out.join(format!("{base}.png")), self.tx.clone());
+            return;
+        }
         // 分层图在图层面板改过显隐时，“导出当前”按当前开关所见即所得合成导出。
         if scope == Scope::Current
             && let Some((l, s)) = &self.layered

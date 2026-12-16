@@ -1,4 +1,4 @@
-//! Filesystem -> NVLUnity -> UnityFS nodes -> SerializedFile classes -> objects.
+//! Filesystem -> Unity -> UnityFS nodes -> SerializedFile classes -> objects.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -21,27 +21,44 @@ enum Place {
 type ParsedSlot = Arc<Mutex<Option<(PathBuf, usize, Arc<Parsed>)>>>;
 
 #[derive(Debug)]
-struct NvlLoc {
+struct UnityLoc {
     root: PathBuf,
     path: PathBuf,
     place: Place,
     label: String,
     container: bool,
     cache: ParsedSlot,
+    adapter: &'static crate::Adapter,
 }
 
-fn is_bundle(path: &Path) -> bool {
-    path.extension().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("nvldata"))
+pub fn is_bundle(path: &Path, profiles: &[crate::bundle::CryptoProfile]) -> bool {
+    if profiles.iter().any(|p| p.header.is_some()) && path.extension().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("nvldata")) {
+        return true;
+    }
+    use std::io::Read;
+    std::fs::File::open(path)
+        .ok()
+        .and_then(|mut f| {
+            let mut magic = [0; 8];
+            f.read_exact(&mut magic).ok().map(|_| magic)
+        })
+        .is_some_and(|magic| {
+            &magic == b"UnityFS\0"
+                || profiles.iter().any(|p| p.header.is_none() && magic.iter().zip(b"UnityFS\0").enumerate().all(|(i, (&a, &b))| a ^ p.key[i % 12] == b))
+        })
 }
 
-fn is_serialized(path: &Path) -> bool {
+pub fn is_serialized(path: &Path) -> bool {
     path.extension().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("assets"))
-        || path.file_name().is_some_and(|s| s.to_string_lossy() == "globalgamemanagers" || s.to_string_lossy() == "level0")
+        || path.file_name().is_some_and(|s| {
+            let name = s.to_string_lossy().to_ascii_lowercase();
+            name == "globalgamemanagers" || name.strip_prefix("level").is_some_and(|tail| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))
+        })
 }
 
-fn source_data(path: &Path, node: usize) -> Result<Vec<u8>> {
-    if is_bundle(path) {
-        Bundle::open(path)?.read_node(node)
+fn source_data(path: &Path, node: usize, profiles: &'static [crate::bundle::CryptoProfile]) -> Result<Vec<u8>> {
+    if is_bundle(path, profiles) {
+        Bundle::open(path, profiles)?.read_node(node)
     } else if node == 0 {
         Ok(std::fs::read(path)?)
     } else {
@@ -49,9 +66,9 @@ fn source_data(path: &Path, node: usize) -> Result<Vec<u8>> {
     }
 }
 
-impl EngineLoc for NvlLoc {
+impl EngineLoc for UnityLoc {
     fn key(&self) -> String {
-        format!("nvlunity:{}:{:?}", self.path.display(), self.place)
+        format!("{}:{}:{:?}", self.adapter.engine.id(), self.path.display(), self.place)
     }
     fn cache_key(&self) -> String {
         let stamp = std::fs::metadata(&self.path)
@@ -75,19 +92,31 @@ impl EngineLoc for NvlLoc {
     }
     fn read(&self) -> Result<Vec<u8>> {
         match self.place {
-            Place::Node(node) => source_data(&self.path, node),
+            Place::Node(node) => source_data(&self.path, node, self.adapter.crypto),
             Place::Class { .. } => bail!("虚拟分类没有原始字节"),
             Place::Object { node, index } => {
-                let parsed = parsed_at(&self.cache, &self.path, node)?;
+                let parsed = parsed_at(&self.cache, &self.path, node, self.adapter.crypto)?;
                 let object = parsed.ser.objects.get(index).context("Unity 对象索引越界")?;
                 let raw = parsed.ser.object_bytes(&parsed.data, object)?;
+                if parsed.ser.type_of(object).is_some_and(|t| t.class_id == unity::class_id::TEXT_ASSET && t.node.is_none()) {
+                    return text_asset_payload(raw);
+                }
+
                 if let Some(ty) = parsed.ser.type_of(object)
-                    && ty.class_id == unity::class_id::TEXT_ASSET
-                    && let Some(tree) = ty.node.as_ref()
+                    && let Some(tree) = ty.node.as_ref().or_else(|| unity::fallback_tree(&parsed.ser.unity_version, ty.class_id))
                 {
                     let value = unity::read_object(tree, raw)?;
-                    if let Some(script) = value.get("m_Script").and_then(unity::Value::as_bytes) {
+                    if ty.class_id == unity::class_id::TEXT_ASSET
+                        && let Some(script) = value.get("m_Script").and_then(unity::Value::as_bytes)
+                    {
                         return Ok(script.to_vec());
+                    }
+                    if ty.class_id == unity::class_id::AUDIO_CLIP {
+                        let payload = media_payload(&parsed, node, &value, "m_AudioData")?;
+                        return if payload.starts_with(b"FSB5") { unity::fsb::to_audio(&payload) } else { Ok(payload) };
+                    }
+                    if ty.class_id == unity::class_id::VIDEO_CLIP {
+                        return media_payload(&parsed, node, &value, "m_VideoData");
                     }
                 }
                 Ok(raw.to_vec())
@@ -100,18 +129,75 @@ impl EngineLoc for NvlLoc {
 }
 
 #[derive(Debug)]
-pub(crate) struct Parsed {
-    path: PathBuf,
+pub struct Parsed {
+    pub path: PathBuf,
     bundle: Option<Bundle>,
-    pub(crate) data: Vec<u8>,
-    pub(crate) ser: unity::Serialized,
+    pub data: Vec<u8>,
+    pub ser: unity::Serialized,
+    externals: Mutex<BTreeMap<i64, (Arc<Parsed>, usize)>>,
+    profiles: &'static [crate::bundle::CryptoProfile],
 }
 
 impl Parsed {
-    fn stream(&self, node: usize, path: &str, offset: u64, size: u64) -> Result<Vec<u8>> {
+    pub fn external(&self, pointer: &unity::Value) -> Result<Option<(Arc<Parsed>, usize)>> {
+        let file = pointer.get("m_FileID").and_then(unity::Value::as_i64).unwrap_or(0);
+        if file == 0 {
+            return Ok(None);
+        }
+        if let Some(value) = self.externals.lock().unwrap_or_else(|e| e.into_inner()).get(&file) {
+            return Ok(Some(value.clone()));
+        }
+        let name = self.ser.externals.get(usize::try_from(file - 1)?).context("Unity external file ID out of bounds")?;
+        let leaf = name.rsplit(['/', '\\']).next().context("external path missing")?;
+        let parent = self.path.parent().context("asset directory missing")?;
+        let mut found = None;
+        if parent.join(leaf).is_file() {
+            found = Some((parent.join(leaf), 0));
+        } else {
+            for entry in std::fs::read_dir(parent)? {
+                let path = entry?.path();
+                if !is_bundle(&path, self.profiles) {
+                    continue;
+                }
+                let bundle = Bundle::open(&path, self.profiles)?;
+                if let Some(node) = bundle.nodes.iter().position(|n| n.name.eq_ignore_ascii_case(leaf)) {
+                    found = Some((path, node));
+                    break;
+                }
+            }
+        }
+        let (path, node) = found.with_context(|| format!("Unity external asset not found: {name}"))?;
+        let parsed = parsed_at(&Arc::new(Mutex::new(None)), &path, node, self.profiles)?;
+        self.externals.lock().unwrap_or_else(|e| e.into_inner()).insert(file, (parsed.clone(), node));
+        Ok(Some((parsed, node)))
+    }
+
+    fn stream(&self, _node: usize, path: &str, offset: u64, size: u64) -> Result<Vec<u8>> {
         ensure!(size <= 256 * 1024 * 1024, "单个资源超过 256 MB，当前预览不加载");
         if let Some(bundle) = &self.bundle {
-            let stream = bundle.stream_for(node).context("UnityFS 未找到 .resS/.resource 流节点")?;
+            let wanted = Path::new(path).file_name().context("Unity 流路径为空")?.to_string_lossy();
+            let stream = bundle
+                .nodes
+                .iter()
+                .enumerate()
+                .find(|(_, n)| {
+                    (n.name.ends_with(".resS") || n.name.ends_with(".resource"))
+                        && Path::new(&n.name).file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(&wanted))
+                })
+                .map(|(i, _)| i)
+                .or_else(|| {
+                    // Unity bundles may store the single declared stream under a relative path.
+                    bundle
+                        .nodes
+                        .iter()
+                        .enumerate()
+                        .find(|(_, n)| {
+                            (n.name.ends_with(".resS") || n.name.ends_with(".resource"))
+                                && n.name.replace('\\', "/").eq_ignore_ascii_case(path.trim_start_matches("archive:/"))
+                        })
+                        .map(|(i, _)| i)
+                })
+                .context("UnityFS 未找到与对象声明路径匹配的流节点")?;
             let base = bundle.nodes[stream].offset;
             ensure!(offset.checked_add(size).is_some_and(|end| end <= bundle.nodes[stream].size), "Unity 流资源越界");
             bundle.read_range(base + offset, size)
@@ -121,10 +207,10 @@ impl Parsed {
             let paired = PathBuf::from(format!("{}.resS", self.path.display()));
             let file = named
                 .filter(|candidate| candidate.is_file())
-                .or_else(|| paired.is_file().then_some(paired))
+                .or_else(|| (path.is_empty() && paired.is_file()).then_some(paired))
                 .or_else(|| {
                     let candidate = parent.join("resources.resource");
-                    candidate.is_file().then_some(candidate)
+                    (path.is_empty() && candidate.is_file()).then_some(candidate)
                 })
                 .context("Unity 外部流文件不存在")?;
             use std::io::{Read, Seek, SeekFrom};
@@ -138,7 +224,7 @@ impl Parsed {
     }
 }
 
-fn parsed_at(cache: &ParsedSlot, path: &Path, node: usize) -> Result<Arc<Parsed>> {
+fn parsed_at(cache: &ParsedSlot, path: &Path, node: usize, profiles: &'static [crate::bundle::CryptoProfile]) -> Result<Arc<Parsed>> {
     let mut slot = cache.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((old_path, old_node, parsed)) = slot.as_ref()
         && old_path == path
@@ -146,32 +232,44 @@ fn parsed_at(cache: &ParsedSlot, path: &Path, node: usize) -> Result<Arc<Parsed>
     {
         return Ok(parsed.clone());
     }
-    let bundle = if is_bundle(path) { Some(Bundle::open(path)?) } else { None };
-    let data = if let Some(b) = &bundle { b.read_node(node)? } else { source_data(path, node)? };
+    let bundle = if is_bundle(path, profiles) { Some(Bundle::open(path, profiles)?) } else { None };
+    let data = if let Some(b) = &bundle { b.read_node(node)? } else { source_data(path, node, profiles)? };
     let ser = unity::Serialized::parse(&data).with_context(|| format!("解析 SerializedFile {} 失败", path.display()))?;
-    let parsed = Arc::new(Parsed { path: path.to_path_buf(), bundle, data, ser });
+    let parsed = Arc::new(Parsed { path: path.to_path_buf(), bundle, data, ser, externals: Mutex::new(BTreeMap::new()), profiles });
     *slot = Some((path.to_path_buf(), node, parsed.clone()));
     Ok(parsed)
 }
 
-pub struct NvlUnityGame {
+pub struct UnityGame {
     root: PathBuf,
     last: ParsedSlot,
+    pub adapter: &'static crate::Adapter,
 }
 
-impl NvlUnityGame {
-    pub fn new(root: &Path) -> Self {
-        Self { root: root.to_path_buf(), last: Arc::new(Mutex::new(None)) }
+impl UnityGame {
+    pub fn new(root: &Path, adapter: &'static crate::Adapter) -> Self {
+        Self { adapter, root: root.to_path_buf(), last: Arc::new(Mutex::new(None)) }
     }
 
-    pub(crate) fn parsed(&self, path: &Path, node: usize) -> Result<Arc<Parsed>> {
-        parsed_at(&self.last, path, node)
+    pub fn parsed(&self, path: &Path, node: usize) -> Result<Arc<Parsed>> {
+        parsed_at(&self.last, path, node, self.adapter.crypto)
     }
 
     fn loc(&self, path: &Path, place: Place, label: String, container: bool) -> Loc {
-        Loc::Engine(Arc::new(NvlLoc { root: self.root.clone(), path: path.to_path_buf(), place, label, container, cache: self.last.clone() }))
+        Loc::Engine(Arc::new(UnityLoc {
+            root: self.root.clone(),
+            path: path.to_path_buf(),
+            place,
+            label,
+            container,
+            cache: self.last.clone(),
+            adapter: self.adapter,
+        }))
     }
 
+    pub fn object_loc(&self, path: &Path, node: usize, index: usize) -> Loc {
+        self.loc(path, Place::Object { node, index }, "object".into(), false)
+    }
     fn item(&self, path: &Path, place: Place, label: String, kind: ItemKind, size: u64, count: Option<usize>, media: Media) -> Item {
         let container = matches!(kind, ItemKind::Archive | ItemKind::Group | ItemKind::Dir);
         Item { name: label.clone(), kind, size, count, time: 0, loc: self.loc(path, place, label, container), tag: Tag::media(media) }
@@ -199,7 +297,7 @@ impl NvlUnityGame {
     }
 
     fn node_items(&self, path: &Path) -> Result<Vec<Item>> {
-        let bundle = Bundle::open(path)?;
+        let bundle = Bundle::open(path, self.adapter.crypto)?;
         Ok(bundle
             .nodes
             .iter()
@@ -254,6 +352,18 @@ impl NvlUnityGame {
             prop(tr!("类型", "Type"), format!("{} ({})", unity::class_id::label(ty.class_id), ty.class_id)),
             prop(tr!("长度", "Length"), bytes.len()),
         ];
+        if ty.class_id == unity::class_id::SPRITE && ty.node.is_none() && parsed.ser.unity_version == "2018.4.19f1" {
+            let value = crate::sprite2018::parse(&bytes)?;
+            let frame = sprite_frame(&parsed, node, &value)?;
+            return Ok(self.content(loc, bytes, "Unity Sprite".into(), notes, Body::Image(vec![frame])));
+        }
+        if ty.class_id == unity::class_id::TEXT_ASSET && ty.node.is_none() {
+            let script = text_asset_payload(&bytes)?;
+            let body = crate::plain_text(&script)
+                .map(|text| Body::text(text.lines().map(str::to_owned).collect(), None))
+                .unwrap_or_else(|| Body::Info(vec!["Binary TextAsset; export payload to inspect".into()]));
+            return Ok(self.content(loc, script, "TextAsset".into(), notes, body));
+        }
         let Some(tree) = ty.node.as_ref().or_else(|| unity::fallback_tree(&parsed.ser.unity_version, ty.class_id)) else {
             return Ok(self.content(
                 loc,
@@ -285,10 +395,10 @@ impl NvlUnityGame {
         }
         if ty.class_id == unity::class_id::TEXT_ASSET {
             if let Some(script) = value.get("m_Script").and_then(unity::Value::as_bytes) {
-                let body = if let Some(lines) = crate::script::reader_lines(script) {
-                    notes.push(prop(tr!("格式", "Format"), "NVLMaker compiled AST"));
+                let body = if let Some(lines) = self.adapter.compiled_text.and_then(|read| read(script)) {
+                    notes.push(prop(tr!("格式", "Format"), "Compiled script"));
                     Body::text(lines, None)
-                } else if let Some(text) = crate::script::plain_text(script) {
+                } else if let Some(text) = crate::plain_text(script) {
                     Body::text(text.lines().map(str::to_owned).collect(), None)
                 } else {
                     Body::Info(vec![tr!("二进制脚本；可查看结构或导出原始字节。", "Binary script; inspect its structure or export raw bytes.").into()])
@@ -304,7 +414,7 @@ impl NvlUnityGame {
                             Ok(header) => notes.push(prop("FSB5", header.summary())),
                             Err(error) => notes.push(prop("FSB5", format!("{error:#}"))),
                         }
-                        unity::fsb::to_ogg(&payload).and_then(|ogg| vnab_media::audio::decode_any(&ogg))
+                        unity::fsb::to_audio(&payload).and_then(|ogg| vnab_media::audio::decode_any(&ogg))
                     } else {
                         vnab_media::audio::decode_any(&payload)
                     };
@@ -331,7 +441,7 @@ impl NvlUnityGame {
     }
 }
 
-pub(crate) fn quick_name(bytes: &[u8]) -> Option<String> {
+pub fn quick_name(bytes: &[u8]) -> Option<String> {
     let len = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
     if !(1..=256).contains(&len) {
         return None;
@@ -368,7 +478,7 @@ fn external_range(value: &unity::Value) -> Result<(String, u64, u64)> {
     Ok((source, offset, size))
 }
 
-fn texture_from_value(parsed: &Parsed, node: usize, value: &unity::Value) -> Result<unity::Texture> {
+pub fn texture_from_value(parsed: &Parsed, node: usize, value: &unity::Value) -> Result<unity::Texture> {
     if let Ok(texture) = unity::texture(value, None) {
         return Ok(texture);
     }
@@ -390,7 +500,7 @@ fn texture_from_value(parsed: &Parsed, node: usize, value: &unity::Value) -> Res
     })
 }
 
-fn media_payload(parsed: &Parsed, node: usize, value: &unity::Value, inline: &str) -> Result<Vec<u8>> {
+pub fn media_payload(parsed: &Parsed, node: usize, value: &unity::Value, inline: &str) -> Result<Vec<u8>> {
     if let Some(data) = value.get(inline).and_then(unity::Value::as_bytes)
         && !data.is_empty()
     {
@@ -401,9 +511,18 @@ fn media_payload(parsed: &Parsed, node: usize, value: &unity::Value, inline: &st
     parsed.stream(node, &path, offset, size)
 }
 
-pub(crate) fn sprite_frame(parsed: &Parsed, node: usize, value: &unity::Value) -> Result<Frame> {
+pub fn sprite_frame(parsed: &Parsed, node: usize, value: &unity::Value) -> Result<Frame> {
+    if parsed.ser.unity_version == "2019.4.20f1" { sprite_frame_full(parsed, node, value) } else { sprite_frame_impl(parsed, node, value, false) }
+}
+pub fn sprite_frame_full(parsed: &Parsed, node: usize, value: &unity::Value) -> Result<Frame> {
+    crate::sprite_mesh::clip(sprite_frame_impl(parsed, node, value, true)?, value)
+}
+fn sprite_frame_impl(parsed: &Parsed, node: usize, value: &unity::Value, full: bool) -> Result<Frame> {
     let rd = value.get("m_RD").context("Sprite 缺少渲染数据")?;
     if rd.get("texture").and_then(pointer_id).unwrap_or(0) == 0 {
+        let atlas_ptr = value.get("m_SpriteAtlas").context("Sprite atlas pointer missing")?;
+        let external = parsed.external(atlas_ptr)?;
+        let (parsed, node) = external.as_ref().map_or((parsed, node), |(p, n)| (p.as_ref(), *n));
         let atlas_id = value.get("m_SpriteAtlas").and_then(pointer_id).filter(|&id| id != 0).context("Sprite 没有直接纹理或本地图集引用")?;
         let atlas_obj = parsed.ser.objects.iter().find(|obj| obj.path_id == atlas_id).context("SpriteAtlas 对象未找到")?;
         let atlas_type = parsed.ser.type_of(atlas_obj).context("SpriteAtlas 类型缺失")?;
@@ -416,18 +535,19 @@ pub(crate) fn sprite_frame(parsed: &Parsed, node: usize, value: &unity::Value) -
             _ => bail!("SpriteAtlas 渲染表缺失"),
         };
         let entry = map.iter().find(|entry| entry.get("first") == Some(key)).context("Sprite 图集键未命中")?;
-        return sprite_frame_with_render(parsed, node, entry.get("second").context("SpriteAtlas 渲染数据缺失")?);
+        return sprite_frame_with_render(parsed, node, entry.get("second").context("SpriteAtlas 渲染数据缺失")?, if full { value.get("m_Rect") } else { None });
     }
-    sprite_frame_with_render(parsed, node, rd)
+    sprite_frame_with_render(parsed, node, rd, if full { value.get("m_Rect") } else { None })
 }
 
 fn pointer_id(value: &unity::Value) -> Option<i64> {
-    (value.get("m_FileID")?.as_i64()? == 0).then(|| value.get("m_PathID")?.as_i64()).flatten()
+    value.get("m_PathID")?.as_i64()
 }
 
-fn sprite_frame_with_render(parsed: &Parsed, node: usize, rd: &unity::Value) -> Result<Frame> {
+fn sprite_frame_with_render(parsed: &Parsed, node: usize, rd: &unity::Value, original: Option<&unity::Value>) -> Result<Frame> {
     let ptr = rd.get("texture").context("Sprite 渲染数据没有纹理引用")?;
-    ensure!(ptr.get("m_FileID").and_then(unity::Value::as_i64) == Some(0), "Sprite 纹理位于其他文件");
+    let external = parsed.external(ptr)?;
+    let (parsed, node) = external.as_ref().map_or((parsed, node), |(p, n)| (p.as_ref(), *n));
     let id = ptr.get("m_PathID").and_then(unity::Value::as_i64).context("Sprite 纹理 PathID 缺失")?;
     let obj = parsed.ser.objects.iter().find(|o| o.path_id == id).context("Sprite 纹理对象未找到")?;
     let tree = parsed
@@ -452,14 +572,35 @@ fn sprite_frame_with_render(parsed: &Parsed, node: usize, rd: &unity::Value) -> 
     let (x, y, w, h) = (number("x")?, number("y")?, number("width")?, number("height")?);
     ensure!(w > 0 && h > 0 && x + w <= tex.width as usize && y + h <= tex.height as usize, "Sprite 区域越界");
     let settings = rd.get("settingsRaw").and_then(unity::Value::as_i64).unwrap_or(0);
-    ensure!((settings >> 2) & 0xF == 0, "Sprite 图集区域被旋转（settingsRaw={settings}），暂不支持预览");
+    let rotation = (settings >> 2) & 0xF;
+    ensure!(rotation <= 4, "unknown Sprite packing rotation {rotation}");
     let mut pixels = vec![0; w * h * 4];
     for row in 0..h {
         let src_y = tex.height as usize - y - h + row;
         let begin = (src_y * tex.width as usize + x) * 4;
         pixels[row * w * 4..(row + 1) * w * 4].copy_from_slice(&rgba[begin..begin + w * 4]);
     }
-    Ok(Frame { width: w as u32, height: h as u32, channels: 4, pixels, delay_ms: 0 })
+    let frame = orient_sprite(Frame { width: w as u32, height: h as u32, channels: 4, pixels, delay_ms: 0 }, rotation)?;
+    let Some(rect) = original else { return Ok(frame) };
+    let width = rect.get("width").and_then(unity::Value::as_u64).context("Sprite original width missing")? as u32;
+    let height = rect.get("height").and_then(unity::Value::as_u64).context("Sprite original height missing")? as u32;
+    ensure!(width > 0 && height > 0 && width <= 8192 && height <= 8192, "Sprite original canvas out of bounds");
+    let offset = rd.get("textureRectOffset").context("Sprite trim offset missing")?;
+    let x = offset.get("x").and_then(unity::Value::as_i64).context("Sprite trim x missing")?;
+    let y = i64::from(height) - offset.get("y").and_then(unity::Value::as_i64).context("Sprite trim y missing")? - i64::from(frame.height);
+    let mut pixels = vec![0; width as usize * height as usize * 4];
+    for row in 0..frame.height as i64 {
+        for col in 0..frame.width as i64 {
+            let (dx, dy) = (x + col, y + row);
+            if dx < 0 || dy < 0 || dx >= width as i64 || dy >= height as i64 {
+                continue;
+            }
+            let a = (row as usize * frame.width as usize + col as usize) * 4;
+            let b = (dy as usize * width as usize + dx as usize) * 4;
+            pixels[b..b + 4].copy_from_slice(&frame.pixels[a..a + 4]);
+        }
+    }
+    Ok(Frame { width, height, pixels, ..frame })
 }
 
 fn describe(value: &unity::Value, prefix: &str, depth: usize, out: &mut Vec<String>) {
@@ -483,9 +624,9 @@ fn describe(value: &unity::Value, prefix: &str, depth: usize, out: &mut Vec<Stri
     }
 }
 
-impl Game for NvlUnityGame {
+impl Game for UnityGame {
     fn engine(&self) -> &'static dyn Engine {
-        &crate::engine::NvlUnityEngine
+        self.adapter.engine
     }
     fn root(&self) -> &Path {
         &self.root
@@ -493,10 +634,10 @@ impl Game for NvlUnityGame {
     fn children(&self, loc: &Loc, _settings: &EngineSettings) -> Result<Vec<Item>> {
         match loc {
             Loc::Path(path) if path.is_dir() => self.disk_items(path),
-            Loc::Path(path) if is_bundle(path) => self.node_items(path),
+            Loc::Path(path) if is_bundle(path, self.adapter.crypto) => self.node_items(path),
             Loc::Path(path) if is_serialized(path) => self.class_items(path, 0),
             Loc::Engine(entry) => {
-                let n = entry.as_any().downcast_ref::<NvlLoc>().context("NVLUnity 位置类型错误")?;
+                let n = entry.as_any().downcast_ref::<UnityLoc>().context("Unity 位置类型错误")?;
                 match n.place {
                     Place::Node(node) => self.class_items(&n.path, node),
                     Place::Class { node, id } => self.object_items(&n.path, node, id),
@@ -507,14 +648,14 @@ impl Game for NvlUnityGame {
         }
     }
     fn is_archive(&self, path: &Path) -> bool {
-        is_bundle(path) || is_serialized(path)
+        is_bundle(path, self.adapter.crypto) || is_serialized(path)
     }
     fn load(&self, loc: &Loc, _settings: &EngineSettings, task: &Task) -> Result<Content> {
         task.check()?;
         match loc {
             Loc::Path(path) if path.is_dir() => Ok(self.content(loc, Vec::new(), "Directory".into(), Vec::new(), Body::Info(Vec::new()))),
-            Loc::Path(path) if is_bundle(path) => {
-                let bundle = Bundle::open(path)?;
+            Loc::Path(path) if is_bundle(path, self.adapter.crypto) => {
+                let bundle = Bundle::open(path, self.adapter.crypto)?;
                 let lines = bundle.nodes.iter().map(|n| format!("{} · {} 字节", n.name, n.size)).collect();
                 Ok(self.content(
                     loc,
@@ -566,10 +707,10 @@ impl Game for NvlUnityGame {
                 Ok(self.content(loc, bytes, format!("{} bytes", size), Vec::new(), body))
             }
             Loc::Engine(entry) => {
-                let n = entry.as_any().downcast_ref::<NvlLoc>().context("NVLUnity 位置类型错误")?;
+                let n = entry.as_any().downcast_ref::<UnityLoc>().context("Unity 位置类型错误")?;
                 match n.place {
                     Place::Node(node) => {
-                        let bundle = Bundle::open(&n.path)?;
+                        let bundle = Bundle::open(&n.path, self.adapter.crypto)?;
                         let item = bundle.nodes.get(node).context("UnityFS 节点索引越界")?;
                         if item.name.ends_with(".resS") || item.name.ends_with(".resource") {
                             return Ok(self.content(
@@ -605,9 +746,56 @@ impl Game for NvlUnityGame {
         Vec::new()
     }
     fn gallery(&self, _settings: &EngineSettings, task: &Task) -> Result<Option<Arc<dyn vnab_core::engine::Gallery>>> {
-        Ok(Some(crate::gallery::create(self, task)?))
+        Ok(Some((self.adapter.gallery)(self, task)?))
     }
     fn rebuild(&self, _edit: &Edit, _text: &str, _settings: &EngineSettings, _task: &Task) -> Result<String> {
-        bail!("NVLUnity 资源当前只读")
+        bail!("Unity 资源当前只读")
+    }
+}
+
+pub fn text_asset_payload(raw: &[u8]) -> Result<Vec<u8>> {
+    let length = |at: usize| -> Result<usize> {
+        let n = i32::from_le_bytes(raw.get(at..at + 4).context("TextAsset length truncated")?.try_into()?);
+        ensure!(n >= 0, "negative TextAsset length");
+        Ok(n as usize)
+    };
+    let name = length(0)?;
+    let at = (4usize.checked_add(name).context("TextAsset name overflow")? + 3) & !3;
+    let count = length(at)?;
+    let start = at + 4;
+    Ok(raw.get(start..start.checked_add(count).context("TextAsset payload overflow")?).context("TextAsset payload truncated")?.to_vec())
+}
+
+fn orient_sprite(frame: Frame, rotation: i64) -> Result<Frame> {
+    if rotation == 0 {
+        return Ok(frame);
+    }
+    ensure!(rotation <= 4 && rotation > 0, "unsupported Sprite packing rotation");
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    let (ow, oh) = if rotation == 4 { (h, w) } else { (w, h) };
+    let mut pixels = vec![0; frame.pixels.len()];
+    for y in 0..oh {
+        for x in 0..ow {
+            let (sx, sy) = match rotation {
+                1 => (w - 1 - x, y),
+                2 => (x, h - 1 - y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (w - 1 - y, x),
+                _ => (x, y),
+            };
+            let from = (sy * w + sx) * 4;
+            let to = (y * ow + x) * 4;
+            pixels[to..to + 4].copy_from_slice(&frame.pixels[from..from + 4]);
+        }
+    }
+    Ok(Frame { width: ow as u32, height: oh as u32, pixels, ..frame })
+}
+#[cfg(test)]
+mod sprite_orientation_tests {
+    #[test]
+    fn restores_vertical_pack() {
+        let frame = vnab_core::browse::Frame { width: 1, height: 2, channels: 4, pixels: vec![1, 2, 3, 255, 4, 5, 6, 255], delay_ms: 0 };
+        let f = super::orient_sprite(frame, 2).unwrap();
+        assert_eq!(f.pixels, [4, 5, 6, 255, 1, 2, 3, 255]);
     }
 }

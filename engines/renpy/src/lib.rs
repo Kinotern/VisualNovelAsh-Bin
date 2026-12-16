@@ -5,11 +5,16 @@ mod avif;
 mod catalog;
 mod displayable;
 mod gallery;
+mod gallery_classify;
 mod gallery_composite;
+mod gallery_scene;
 mod game;
 mod pickle;
 #[cfg(test)]
 mod sample_tests;
+mod scene_script;
+mod scene_state;
+mod scene_transform;
 mod script;
 #[cfg(test)]
 mod tests;

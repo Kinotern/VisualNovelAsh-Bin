@@ -85,6 +85,8 @@ pub mod method {
     // 分层图（目标是 `LayeredOut::source` 的句柄）：按显隐合成、取一层的像素。
     pub const LAYERS_COMPOSE: u32 = 74;
     pub const LAYERS_LAYER: u32 = 75;
+    pub const SCENE_SAMPLE: u32 = 76;
+    pub const SCENE_TEXTURE: u32 = 77;
     /// 释放对端持有的对象句柄。
     pub const RELEASE: u32 = 80;
     // 插件 → 宿主回调。
@@ -237,6 +239,7 @@ pub enum BodyOut {
 /// [`crate::engine::GalleryMedia`] 的线上传输结构。
 #[derive(Serialize, Deserialize)]
 pub enum GalleryMediaOut {
+    Scene { size: [u32; 2], fps: u32, source: u64 },
     Layered(LayeredOut),
     Live2d { live2d: Live2dOut, motion: Option<String> },
     Animation { frames: Vec<FrameOut>, anim: Animation },
@@ -276,6 +279,7 @@ pub struct Sender<'a> {
 
 /// 消息中需由插件侧保活的资源对象。
 pub enum Kept {
+    Scene(Arc<dyn crate::scene::Source>),
     Opener(crate::browse::MovieOpener),
     Loader(crate::browse::AudioLoader),
     Layers(Arc<dyn crate::browse::LayerSource>),
@@ -344,6 +348,7 @@ impl Sender<'_> {
     /// 分层图：合成图进 blob，来源留成句柄。
     pub fn gallery_media(&mut self, m: crate::engine::GalleryMedia) -> GalleryMediaOut {
         match m {
+            crate::engine::GalleryMedia::Scene(s) => GalleryMediaOut::Scene { size: s.size, fps: s.fps, source: (self.keep)(Kept::Scene(s.source)) },
             crate::engine::GalleryMedia::Layered(l) => GalleryMediaOut::Layered(self.layered(l)),
             crate::engine::GalleryMedia::Live2d { live2d, motion } => GalleryMediaOut::Live2d {
                 live2d: Live2dOut {

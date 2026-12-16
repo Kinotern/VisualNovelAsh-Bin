@@ -94,12 +94,15 @@ Enigma Protector（x86 / x64）的静态脱壳、配置投影推导、32 位节�
 （新版本优先），找不到时报出怎么解决。另外 `src/taffy.rs` 两个浮点字面量写明了 `_f32`（rustc 将要拒绝原写法，语义不变）。删掉了没用到的 examples、tests。
 触摸：`PlatformInput::Touch`（Windows 的 `WM_POINTER*`，手指）、`App::set_input_filter`、`Window::dispatch_event_unfiltered`、`Window::scroll_axes_at`
 （`interactive.rs`、`app.rs`、`window.rs`、`elements/div.rs`、`elements/list.rs`、`platform/windows/events.rs`），手势在 `crates/vnab-gui/src/touch.rs`。
+依赖维护：将 `stacksafe` 从 0.1.4 升至 1.0.3，保留界面递归布局的栈保护；新版宏已移除 `proc-macro-error2`，消除其私有 `proc_macro` 重导出导致的未来 Rust 不兼容警告。未通过屏蔽 lint 隐藏问题。
 
 ## CRI HCA Rust 解码器
 
 crates/vnab-hca 的 HCA Rust 源码基于 [cridecoder 0.3.7](https://github.com/seiunx-dev/cridecoder)（MIT，许可证见 crates/vnab-hca/LICENSE），并修正了与 clHCA 对照发现的噪声、HFR 和 MS stereo 计算差异。源码来源、包校验值与改动清单见 crates/vnab-hca/SOURCE.md。该实现参考 [vgmstream clHCA](https://github.com/vgmstream/vgmstream/tree/r2168/src/coding/libs)；其 ISC 式许可保留于 crates/vnab-hca/LICENSE-CLHCA。HCA 不再编译 C 解码源码；FFmpeg DLL 仍用于其他媒体格式。
 
 ## vgmstream FSB Vorbis codebooks
+
+共享 Unity 库的 `crates/vnab-unity/src/setup_packets.rs` 复用这些码表；`extra_setup_packets.rs` 另包含同一固定提交中的 `0x20591E7A`、`0x6D39BF3E`、`0x961F2E55`。DDLC Plus 所需的额外 setup 也在此共享表中，完整ID及SHA256见 `crates/vnab-unity/data/extra_setup_packets.json`。共享库的许可副本位于 `crates/vnab-unity/data/LICENSE.vgmstream`。
 
 `engines/gx4/src/setup_packets.rs` 中的 15 份 FSB5 Vorbis setup packet
 从 [vgmstream](https://github.com/vgmstream/vgmstream) 固定提交

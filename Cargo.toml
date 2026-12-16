@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-hca", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "crates/vnab-psb", "crates/vnab-unity", "engines/nvlunity", "engines/bke", "engines/renpy", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/nexas", "engines/softpal", "engines/nekocon"]
+members = ["crates/vnab-scene", "crates/vnab", "crates/vnab-core", "crates/vnab-media", "crates/vnab-hca", "crates/vnab-media-dll", "crates/vnab-model", "crates/vnab-kit", "crates/vnab-cli", "crates/vnab-studio", "crates/vnab-gui", "crates/vnab-plugins", "crates/vnab-psb", "crates/vnab-unity", "engines/nvlunity", "engines/ddlcplus", "engines/catskiss", "crates/vnab-unity-browser", "engines/bke", "engines/renpy", "engines/params", "engines/cs", "engines/eagls", "engines/yuris", "engines/krkr", "engines/bgi", "engines/bishop", "engines/gx4", "engines/nexas", "engines/softpal", "engines/nekocon"]
 default-members = ["crates/vnab", "crates/vnab-plugins"]
 
 [workspace.package]
@@ -12,7 +12,9 @@ license = "MIT"
 # 依赖版本统一在这里声明，成员用 `dep.workspace = true`。
 [workspace.dependencies]
 vnab-core = { path = "crates/vnab-core" }
+vnab-scene = { path = "crates/vnab-scene" }
 vnab-unity = { path = "crates/vnab-unity" }
+vnab-unity-browser = { path = "crates/vnab-unity-browser" }
 vnab-media = { path = "crates/vnab-media" }
 vnab-hca = { path = "crates/vnab-hca" }
 vnab-model = { path = "crates/vnab-model" }

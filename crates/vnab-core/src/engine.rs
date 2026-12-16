@@ -269,6 +269,8 @@ pub trait Gallery: Send + Sync {
 
 /// 图库单个变体的富媒体预览载体（立绘 / CG 不局限于静态单图）。
 pub enum GalleryMedia {
+    /// Procedural scene sampled on demand, with bounded texture/frame caches.
+    Scene(crate::scene::Scene),
     /// 交互式分层图（对接图层面板）。
     Layered(crate::browse::Layered),
     /// 交互式 Live2D 模型（对接完整 Live2D 骨骼/参数/驱动面板，可选预选动作名）。

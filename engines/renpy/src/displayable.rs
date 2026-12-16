@@ -102,11 +102,17 @@ fn static_atl_expression(g: &Graph, atl: Id) -> Option<String> {
             return None;
         }
     }
-    for key in ["warper", "duration"] {
-        let value = g.field(statement, key)?;
-        if !is_none(g, value) {
-            return None;
-        }
+    if !is_none(g, g.field(statement, "warper")?) {
+        return None;
+    }
+    let duration = g.field(statement, "duration")?;
+    let zero = match g.values.get(duration) {
+        Some(Value::Int(0)) => true,
+        Some(Value::Float(n)) => *n == 0.0,
+        _ => g.source(duration).is_some_and(|s| matches!(s.trim(), "0" | "0.0" | "0." | "+0" | "+0.0")),
+    };
+    if !is_none(g, duration) && !zero {
+        return None;
     }
     // This class default is None and may be omitted from instance state.
     if g.field(statement, "warp_function").is_some_and(|value| !is_none(g, value)) {
@@ -405,6 +411,28 @@ mod tests {
         let expression = image_expression(&g, image).context("expected static ATL expression")?;
         assert_eq!(expression, "im.Composite((10, 10), (0, 0), 'sayori/a.png')");
         assert_eq!(image_expressions(&g), vec![("sayori 1".into(), expression)]);
+        Ok(())
+    }
+
+    #[test]
+    fn zero_duration_is_static_but_nonliteral_timing_is_not() -> Result<()> {
+        for (duration, accepted) in [
+            (Value::Int(0), true),
+            (Value::Float(0.0), true),
+            (Value::Str("0".into()), true),
+            (Value::Str("0.5".into()), false),
+            (Value::Str("duration".into()), false),
+        ] {
+            let (mut g, image) = static_atl_graph();
+            let atl = g.field(image, "atl").context("ATL")?;
+            let statement = g.seq(g.field(atl, "statements").context("statements")?)[0];
+            let key = add(&mut g, Value::Str("duration".into()));
+            let duration = add(&mut g, duration);
+            let state = g.state(statement).context("state")?;
+            let Value::Dict(fields) = &mut g.values[state] else { anyhow::bail!("state dictionary") };
+            fields.push((key, duration));
+            assert_eq!(image_expression(&g, image).is_some(), accepted);
+        }
         Ok(())
     }
 

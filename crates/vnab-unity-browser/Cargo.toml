@@ -1,0 +1,17 @@
+[package]
+name = "vnab-unity-browser"
+description = "Shared Unity asset browser with injected game adapters"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+vnab-core.workspace = true
+vnab-unity.workspace = true
+anyhow.workspace = true
+vnab-media.workspace = true
+png.workspace = true
+[lints]
+workspace = true

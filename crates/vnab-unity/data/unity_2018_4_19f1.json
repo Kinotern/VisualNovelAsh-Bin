@@ -1,0 +1,444 @@
+[
+  {
+    "class_id": 28,
+    "node": {
+      "type_name": "Texture2D",
+      "name": "Base",
+      "meta": 32768,
+      "children": [
+        {
+          "type_name": "string",
+          "name": "m_Name",
+          "meta": 557057,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 540673,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 524289,
+                  "children": []
+                },
+                {
+                  "type_name": "char",
+                  "name": "data",
+                  "meta": 524289,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "int",
+          "name": "m_ForcedFallbackFormat",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_DownscaleFallback",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_Width",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_Height",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_CompleteImageSize",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_TextureFormat",
+          "meta": 1,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_MipCount",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_IsReadable",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_StreamingMipmaps",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_StreamingMipmapsPriority",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_ImageCount",
+          "meta": 16,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_TextureDimension",
+          "meta": 1,
+          "children": []
+        },
+        {
+          "type_name": "GLTextureSettings",
+          "name": "m_TextureSettings",
+          "meta": 0,
+          "children": [
+            {
+              "type_name": "int",
+              "name": "m_FilterMode",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "int",
+              "name": "m_Aniso",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "float",
+              "name": "m_MipBias",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "int",
+              "name": "m_WrapU",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "int",
+              "name": "m_WrapV",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "int",
+              "name": "m_WrapW",
+              "meta": 0,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "int",
+          "name": "m_LightmapFormat",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_ColorSpace",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "TypelessData",
+          "name": "image data",
+          "meta": 16385,
+          "children": [
+            {
+              "type_name": "int",
+              "name": "size",
+              "meta": 1,
+              "children": []
+            },
+            {
+              "type_name": "UInt8",
+              "name": "data",
+              "meta": 1,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "StreamingInfo",
+          "name": "m_StreamData",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "unsigned int",
+              "name": "offset",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "unsigned int",
+              "name": "size",
+              "meta": 0,
+              "children": []
+            },
+            {
+              "type_name": "string",
+              "name": "path",
+              "meta": 32768,
+              "children": [
+                {
+                  "type_name": "Array",
+                  "name": "Array",
+                  "meta": 16385,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "size",
+                      "meta": 1,
+                      "children": []
+                    },
+                    {
+                      "type_name": "char",
+                      "name": "data",
+                      "meta": 1,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "class_id": 49,
+    "node": {
+      "type_name": "TextAsset",
+      "name": "Base",
+      "meta": 32768,
+      "children": [
+        {
+          "type_name": "string",
+          "name": "m_Name",
+          "meta": 557057,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 540673,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 524289,
+                  "children": []
+                },
+                {
+                  "type_name": "char",
+                  "name": "data",
+                  "meta": 524289,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "string",
+          "name": "m_Script",
+          "meta": 67141633,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 67125249,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 67108865,
+                  "children": []
+                },
+                {
+                  "type_name": "char",
+                  "name": "data",
+                  "meta": 67108865,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "class_id": 83,
+    "node": {
+      "type_name": "AudioClip",
+      "name": "Base",
+      "meta": 32768,
+      "children": [
+        {
+          "type_name": "string",
+          "name": "m_Name",
+          "meta": 557057,
+          "children": [
+            {
+              "type_name": "Array",
+              "name": "Array",
+              "meta": 540673,
+              "children": [
+                {
+                  "type_name": "int",
+                  "name": "size",
+                  "meta": 524289,
+                  "children": []
+                },
+                {
+                  "type_name": "char",
+                  "name": "data",
+                  "meta": 524289,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type_name": "int",
+          "name": "m_LoadType",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_Channels",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_Frequency",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_BitsPerSample",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "float",
+          "name": "m_Length",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_IsTrackerFormat",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_Ambisonic",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "int",
+          "name": "m_SubsoundIndex",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_PreloadAudioData",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_LoadInBackground",
+          "meta": 0,
+          "children": []
+        },
+        {
+          "type_name": "bool",
+          "name": "m_Legacy3D",
+          "meta": 16384,
+          "children": []
+        },
+        {
+          "type_name": "StreamedResource",
+          "name": "m_Resource",
+          "meta": 32768,
+          "children": [
+            {
+              "type_name": "string",
+              "name": "m_Source",
+              "meta": 32769,
+              "children": [
+                {
+                  "type_name": "Array",
+                  "name": "Array",
+                  "meta": 16385,
+                  "children": [
+                    {
+                      "type_name": "int",
+                      "name": "size",
+                      "meta": 1,
+                      "children": []
+                    },
+                    {
+                      "type_name": "char",
+                      "name": "data",
+                      "meta": 1,
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type_name": "UInt64",
+              "name": "m_Offset",
+              "meta": 1,
+              "children": []
+            },
+            {
+              "type_name": "UInt64",
+              "name": "m_Size",
+              "meta": 1,
+              "children": []
+            }
+          ]
+        },
+        {
+          "type_name": "int",
+          "name": "m_CompressionFormat",
+          "meta": 16384,
+          "children": []
+        }
+      ]
+    }
+  }
+]

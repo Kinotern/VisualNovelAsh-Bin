@@ -6,5 +6,6 @@ mod common_strings;
 pub mod fsb;
 pub mod lz4;
 mod setup_packets;
+mod extra_setup_packets;
 mod unity;
 pub use unity::*;

@@ -290,6 +290,23 @@ impl Walk<'_> {
                 (Ok(Some(a)), Ok(Some(b))) => {
                     use crate::engine::GalleryMedia as GM;
                     match (a, b) {
+                        (GM::Scene(x), GM::Scene(y)) => {
+                            same("scene metadata", &(x.size, x.fps), &(y.size, y.fps))?;
+                            for time in [0., 0.5, 2., 0.25] {
+                                let request = crate::scene::Request { time, seed: 1 };
+                                let a = x.source.sample(request, &task)?;
+                                let b = y.source.sample(request, &task)?;
+                                same("scene sample", &shown(&a), &shown(&b))?;
+                                for d in &a.draws {
+                                    for key in std::iter::once(&d.texture).chain(d.mask.iter().map(|m| &m.texture)) {
+                                        let tx = x.source.texture(key, &task)?;
+                                        let ty = y.source.texture(key, &task)?;
+                                        same("scene sampler", &shown(&tx.sampling), &shown(&ty.sampling))?;
+                                        same_frames(&[tx.frame], &[ty.frame])?;
+                                    }
+                                }
+                            }
+                        }
                         (GM::Layered(x), GM::Layered(y)) => same_layered(&x, &y)?,
                         (GM::Live2d { live2d: x, motion: mx }, GM::Live2d { live2d: y, motion: my }) => {
                             same(

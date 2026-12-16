@@ -67,6 +67,7 @@ pub struct Loaded {
 pub type Live2dPreview = (Result<Arc<crate::preview::live2d::Bundle>, String>, Option<String>);
 
 pub struct PreviewData {
+    pub scene: Option<vnab_core::scene::Scene>,
     pub images: Vec<Arc<RenderImage>>,
     pub size: (u32, u32),
     /// 各帧的时长（毫秒，引擎给的；0 是没给）。
@@ -521,6 +522,7 @@ pub fn preview(gallery: Arc<dyn Gallery>, item: String, variant: String, trim: b
                 let size = frames.first().map_or((0, 0), |f| (f.width, f.height));
                 let images = crate::preview::render_images(&frames, Some(&task))?;
                 Ok(Some(PreviewData {
+                    scene: None,
                     images,
                     size,
                     delays: vec![0],
@@ -538,9 +540,23 @@ pub fn preview(gallery: Arc<dyn Gallery>, item: String, variant: String, trim: b
         let result = (|| -> anyhow::Result<PreviewData> {
             task.check()?;
             match gallery.media(&item, &variant, &task)? {
+                Some(GalleryMedia::Scene(scene)) => {
+                    return Ok(PreviewData {
+                        size: (scene.size[0], scene.size[1]),
+                        scene: Some(scene),
+                        images: vec![],
+                        delays: vec![],
+                        frames: vec![],
+                        layered: None,
+                        animation: None,
+                        live2d: None,
+                        video: None,
+                    });
+                }
                 Some(GalleryMedia::Live2d { live2d, motion }) => {
                     let bundle = crate::preview::live2d::decode_bundle(&live2d, &task).map(Arc::new).map_err(|e| err_text(&e));
                     return Ok(PreviewData {
+                        scene: None,
                         images: Vec::new(),
                         size: (0, 0),
                         delays: Vec::new(),
@@ -553,6 +569,7 @@ pub fn preview(gallery: Arc<dyn Gallery>, item: String, variant: String, trim: b
                 }
                 Some(GalleryMedia::Video(src)) => {
                     return Ok(PreviewData {
+                        scene: None,
                         images: Vec::new(),
                         size: (0, 0),
                         delays: Vec::new(),
@@ -569,6 +586,7 @@ pub fn preview(gallery: Arc<dyn Gallery>, item: String, variant: String, trim: b
                     let images = crate::preview::render_images(&frames, Some(&task))?;
                     let delays = frames.iter().map(|f| f.delay_ms).collect();
                     return Ok(PreviewData {
+                        scene: None,
                         images,
                         size,
                         delays,
@@ -585,6 +603,7 @@ pub fn preview(gallery: Arc<dyn Gallery>, item: String, variant: String, trim: b
                     let size = (l.width, l.height);
                     let images = crate::preview::render_images(&frames, Some(&task))?;
                     return Ok(PreviewData {
+                        scene: None,
                         images,
                         size,
                         delays: vec![0],
@@ -603,6 +622,7 @@ pub fn preview(gallery: Arc<dyn Gallery>, item: String, variant: String, trim: b
             let images = crate::preview::render_images(&frames, Some(&task))?;
             let delays = frames.iter().map(|f| f.delay_ms).collect();
             Ok(PreviewData {
+                scene: None,
                 images,
                 size,
                 delays,
@@ -907,6 +927,27 @@ pub fn export_layered_current(
             Ok(format!("{}×{} → {}", f.width, f.height, path.display()))
         })();
         let _ = tx.send(Msg::Exported(result.unwrap_or_else(|e| trf!("导出失败：{}", "Export failed: {}", err_text(&e)))));
+    });
+}
+
+/// Export the displayed GPU result, including its exact time and random state.
+pub fn export_scene_current(frame: Arc<Frame>, trim: bool, background: Option<Frame>, path: PathBuf, tx: Sender<Msg>) {
+    std::thread::spawn(move || {
+        let result = (|| -> anyhow::Result<String> {
+            let f = if let Some(bg) = background {
+                logic::composite_over(&frame, &bg)?
+            } else if trim {
+                logic::trim_frames(vec![(*frame).clone()])?.pop().ok_or_else(|| anyhow::anyhow!("empty frame"))?
+            } else {
+                (*frame).clone()
+            };
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?
+            }
+            crate::preview::write_png(&f, &path)?;
+            Ok(format!("{}×{} → {}", f.width, f.height, path.display()))
+        })();
+        let _ = tx.send(Msg::Exported(result.unwrap_or_else(|e| trf!("导出失败：{e:#}", "Export failed: {e:#}"))));
     });
 }
 

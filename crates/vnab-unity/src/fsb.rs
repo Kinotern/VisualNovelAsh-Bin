@@ -202,7 +202,7 @@ pub fn vorbis_sample(bytes: &[u8]) -> Result<VorbisSample<'_>> {
 }
 
 fn setup_packet(id: u32) -> Option<&'static [u8]> {
-    crate::setup_packets::packet(id)
+    crate::setup_packets::packet(id).or_else(|| crate::extra_setup_packets::packet(id))
 }
 
 fn ogg_crc(bytes: &[u8]) -> u32 {
@@ -306,5 +306,86 @@ mod tests {
         let mut bad = build(0);
         bad.truncate(HEADER_LEN + 4);
         assert!(parse(&bad).is_err());
+    }
+}
+
+/// Extract one Unity AudioClip as Ogg/Vorbis or a PCM16 WAVE, without treating PCM bytes as Vorbis packets.
+pub fn to_audio(bytes: &[u8]) -> Result<Vec<u8>> {
+    let h = parse(bytes)?;
+    if h.mode & 0xff != 2 {
+        return to_ogg(bytes);
+    }
+    anyhow::ensure!(h.num_samples == 1 && h.sample_header_size >= 8, "FSB5 PCM16 requires one complete subsound");
+    let mode = u64_at(bytes, HEADER_LEN)?;
+    let mut channels = match (mode >> 5) & 3 {
+        0 => 1u16,
+        1 => 2,
+        2 => 6,
+        _ => 8,
+    };
+    let rates = [4000u32, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000];
+    let mut rate = *rates.get(((mode >> 1) & 15) as usize).ok_or_else(|| anyhow::anyhow!("invalid FSB5 rate"))?;
+    let end = HEADER_LEN + h.sample_header_size as usize;
+    let mut at = HEADER_LEN + 8;
+    if mode & 1 != 0 {
+        loop {
+            anyhow::ensure!(at + 4 <= end, "FSB5 PCM extension truncated");
+            let flag = u32_at(bytes, at)?;
+            let len = ((flag >> 1) & 0xffffff) as usize;
+            let next = at.checked_add(4 + len).ok_or_else(|| anyhow::anyhow!("FSB5 extension overflow"))?;
+            anyhow::ensure!(next <= end, "FSB5 PCM extension out of bounds");
+            let payload = &bytes[at + 4..next];
+            match flag >> 25 {
+                1 if len == 1 => channels = payload[0] as u16,
+                2 if len == 4 => rate = u32::from_le_bytes(payload.try_into()?),
+                _ => {}
+            }
+            at = next;
+            if flag & 1 == 0 {
+                break;
+            }
+        }
+    }
+    anyhow::ensure!(channels > 0 && channels <= 8 && rate > 0 && rate <= 384000, "invalid FSB5 PCM format");
+    let frames = (mode >> 34) as usize;
+    let length = frames.checked_mul(channels as usize * 2).ok_or_else(|| anyhow::anyhow!("FSB5 PCM length overflow"))?;
+    let offset = (((mode >> 7) & 0x7ffffff) as usize) * 32;
+    anyhow::ensure!(offset.checked_add(length).is_some_and(|n| n <= h.data_size as usize), "FSB5 PCM samples truncated");
+    let data = &bytes[h.data_start() + offset..h.data_start() + offset + length];
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&(36 + length as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * channels as u32 * 2).to_le_bytes());
+    out.extend_from_slice(&(channels * 2).to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(length as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod pcm_tests {
+    #[test]
+    fn pcm16_wave_keeps_samples_and_rejects_short_data() {
+        let mut b = vec![0u8; super::HEADER_LEN];
+        b[..4].copy_from_slice(b"FSB5");
+        b[4..8].copy_from_slice(&1u32.to_le_bytes());
+        b[8..12].copy_from_slice(&1u32.to_le_bytes());
+        b[12..16].copy_from_slice(&8u32.to_le_bytes());
+        b[20..24].copy_from_slice(&4u32.to_le_bytes());
+        b[24..28].copy_from_slice(&2u32.to_le_bytes());
+        b.extend_from_slice(&((2u64 << 34) | (9 << 1)).to_le_bytes());
+        b.extend_from_slice(&[0, 128, 255, 127]);
+        let wav = super::to_audio(&b).unwrap();
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[44..], &[0, 128, 255, 127]);
+        assert_eq!(&wav[24..28], &48000u32.to_le_bytes());
+        b.pop();
+        assert!(super::to_audio(&b).is_err());
     }
 }

@@ -13,6 +13,7 @@ pub struct Layer {
     pub asset: Option<usize>,
     pub x: i32,
     pub y: i32,
+    pub alpha: f32,
 }
 pub struct Composition {
     pub group: String,
@@ -20,7 +21,6 @@ pub struct Composition {
     pub source: String,
     pub canvas: (u32, u32),
     pub layers: Vec<Layer>,
-    pub shelf: Shelf,
     pub ordinal: usize,
     pub problem: Option<String>,
 }
@@ -33,10 +33,10 @@ impl Composition {
             Shelf::Other => "other",
         };
         let group = format!("image-definition/{category}/{family}");
-        let layers: Vec<_> = recipe.parts.into_iter().map(|p| Layer { asset: c.resolve(&p.path), name: p.path, x: p.x, y: p.y }).collect();
+        let layers: Vec<_> = recipe.parts.into_iter().map(|p| Layer { asset: c.resolve(&p.path), name: p.path, x: p.x, y: p.y, alpha: 1.0 }).collect();
         let missing = layers.iter().filter(|l| l.asset.is_none()).map(|l| l.name.as_str()).collect::<Vec<_>>();
         let problem = (!missing.is_empty()).then(|| format!("{}: {}", tr!("缺少图像", "Missing images"), missing.join(", ")));
-        Self { group, name, source, canvas: recipe.canvas, layers, shelf, ordinal, problem }
+        Self { group, name, source, canvas: recipe.canvas, layers, ordinal, problem }
     }
     pub fn frame(&self, c: &Catalog, task: &Task) -> Result<Frame> {
         task.check()?;
@@ -47,7 +47,13 @@ impl Composition {
         for layer in &self.layers {
             task.check()?;
             let f = c.assets[layer.asset.context("missing RenPy image")?].frame(task)?;
-            let p = image::RgbaImage::from_raw(f.width, f.height, f.to_rgba()?).context("invalid RenPy layer pixels")?;
+            let mut p = image::RgbaImage::from_raw(f.width, f.height, f.to_rgba()?).context("invalid RenPy layer pixels")?;
+            if layer.alpha != 1.0 {
+                ensure!(layer.alpha.is_finite() && (0.0..=1.0).contains(&layer.alpha), "invalid RenPy opacity");
+                for pixel in p.pixels_mut() {
+                    pixel.0[3] = (f32::from(pixel.0[3]) * layer.alpha).round() as u8;
+                }
+            }
             overlay(&mut canvas, &p, layer.x, layer.y, task)?;
         }
         task.check()?;
@@ -56,7 +62,12 @@ impl Composition {
     pub fn info(&self, c: &Catalog) -> GalleryInfo {
         GalleryInfo {
             group: self.group.clone(),
-            kind: tr!("Ren’Py 静态图像定义", "Ren’Py static image definition").into(),
+            kind: if self.group.starts_with("scene-cg/") {
+                tr!("Ren’Py CG 合成", "Ren’Py CG assembly")
+            } else {
+                tr!("Ren’Py 静态图像定义", "Ren’Py static image definition")
+            }
+            .into(),
             canvas: self.canvas,
             frames: 1,
             layers: self

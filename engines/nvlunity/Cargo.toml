@@ -1,21 +1,20 @@
 [package]
 name = "vnab-nvlunity"
-description = "Tiny Snow NVLUnity asset viewer"
+description = "nvlunity dedicated game adapter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 vnab-core.workspace = true
 vnab-unity.workspace = true
-vnab-media.workspace = true
 anyhow.workspace = true
+vnab-unity-browser.workspace = true
+serde_json.workspace = true
 png.workspace = true
-
 [lints]
 workspace = true

@@ -24,6 +24,8 @@
 | **GX4 / NeXAS** | `vnab_gx4.dll` | `.pac`（含 QuickLZ 与 Update 覆盖）；UnityFS 贴图、FSB5 Vorbis 语音、VideoClip；SPM 图集 |
 | **NekoConne / Unity** | `vnab_nekocon.dll` | 原名资源清单与按需 XOR；UnityFS v8 主包/AssetBundle 对象浏览；DX10 BC7 DDS、Texture2D、SpriteAtlas 裁切、TextAsset 预览 |
 | **NVLUnity / Tiny Snow、Epiphyllum in Love、Dream Ending** | vnab_nvlunity.dll | .nvldata 头修复与异或；UnityFS v6 双层浏览；Texture2D/Sprite、TextAsset、FSB5 AudioClip 与外层 MP4；Sprite 立绘/CG/其他图库 |
+| **DDLC Plus / Unity** | `vnab_ddlcplus.dll` | Windows `.cy` XOR、UnityFS、跨文件 SpriteAtlas、Blocks 脚本声明、角色组合与剧情 CG、原始素材与 PNG 提取 |
+| **Cat’sKiss / Unity** | `vnab_catskiss.dll` | UnityFS LZMA/LZ4、assets/level、Texture2D/Sprite、AudioClip、TextAsset 与原始图库 |
 | **Amuse Craft / Softpal** | `vnab_softpal.dll` | `PAC ` 封包；GE-PGD 图片与 PGD3 差分；MIX/ANI/文本及索引 DAT 查看编辑和 PAC 回封；OGG、BMP、TGA、MPG、CSV |
 
 KAGEX E-mote 支持按 `.mstand` 的单套服装加载跨文件模型，并以 `.face/.pose/.motion` 数值预设切换表情和姿势。CG 鉴赏脚本提供角色素材与单选动作；缺少依赖或尚未核实完整布局时保留诊断，不将互斥差分全部叠加。
@@ -32,7 +34,13 @@ KAGEX E-mote 支持按 `.mstand` 的单套服装加载跨文件模型，并以 `
 
 具备明确本地绘图入口的未关联模型可显示“部件预览”，原始结构仍可阅读；纯时间线控制文件不当作图片合成。
 
-Ren’Py 游戏选择含 `game` 和 `renpy` 的游戏目录；附加游戏单独打开其目录。RPY 保留原文，RPYC 提供静态阅读；复杂 Python / ATL 显示结构，不执行游戏逻辑。图库保留未确定用途的素材，AVIF 使用 Rust 软件解码。
+Ren’Py 游戏选择含 `game` 和 `renpy` 的游戏目录；附加游戏单独打开其目录。RPY 保留原文，RPYC 提供静态阅读；复杂 Python / ATL 显示结构，不执行游戏逻辑。图库保留未确定用途的素材，AVIF 使用 Rust 软件解码。DDLC 的“CG → 剧情组合”按脚本组合背景、底图和表情，“其他 → CG 原始素材”保留原始切片；场景背景位于“其他 → 背景”，也可从背景列表选择。CG 组合展示原始画幅，不播放镜头动画。
+
+DDLC Plus 由独立的 `ddlcplus` 插件识别，Cat’sKiss 由 `catskiss` 插件识别，NVLUnity 插件仅负责 Tiny Snow 等 NVL 游戏。公共浏览实现位于 `crates/vnab-unity-browser`，专用解密和组合规则分别位于各自的 `engines` 目录。详见[适配器分离记录](开发文档/2026_12_16_Unity适配器分离.md)。
+
+DDLC Plus 使用 Unity 2019.4 资源链路，支持 Windows `.cy`（XOR 0x28）浏览、跨文件 SpriteAtlas、纹理/Sprite 图库、PNG 提取与音频/文本载荷；与原版 Ren’Py DDLC 分开适配。详见[开发日志](开发文档/2026_12_16_DDLC_Plus_Unity资源适配.md)。
+
+Cat’sKiss 貓研社可直接打开游戏根目录：支持 UnityFS LZMA/LZ4 资源束、普通 assets 与 levelN、纹理和 Sprite 图库及 PNG 提取、AudioClip PCM16/Vorbis 和 TextAsset。详见[适配与验证记录](开发文档/2026_12_16_CatsKiss_Unity资源适配.md)。
 
 上述 NVLUnity 游戏用“打开文件夹”选择游戏根目录；.nvldata 按 UnityFS 节点、类型和对象展开，Dream Ending 的 patch.nvldata 也进入图库。大纹理流按需读取；实际音频编码能否播放取决于媒体解码器。普通 .assets、.resS、.resource 与 StreamingAssets 视频也可浏览。详情见 [适配报告](开发文档/2026_12_12_Tiny_Snow_NVLUnity_适配开发报告.md)。
 

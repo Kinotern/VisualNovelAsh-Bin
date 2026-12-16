@@ -36,6 +36,7 @@ pub mod plugin;
 pub mod port;
 pub mod run_log;
 pub mod search;
+pub mod scene;
 pub mod task;
 pub mod text;
 pub mod tree;

@@ -1,9 +1,7 @@
-//! NVLUnity asset browser for Tiny Snow, Epiphyllum in Love, and Dream Ending.
+//! NVLUnity adapter.
 #[macro_use]
 extern crate vnab_core;
-
-mod bundle;
+mod classify;
+mod crypto;
 mod engine;
-mod gallery;
-mod game;
 mod script;

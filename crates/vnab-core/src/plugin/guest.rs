@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, bail, ensure};
 
 use super::abi::{ABI, Api, Blob, Call, In, Out, Remote, Reply, To, free, serve};
 use super::wire::{AudioOut, ContentOut, EngineInfo, Field, FrameOut, ItemOut, Kept, LocOut, LocRef, Opened, Sender, SupportTable, method};
@@ -26,6 +26,7 @@ static ENGINE: OnceLock<(&'static dyn Engine, &'static str)> = OnceLock::new();
 /// 宿主通过句柄引用的插件侧对象表项。
 #[derive(Clone)]
 enum Object {
+    Scene(Arc<dyn crate::scene::Source>),
     Game(Arc<dyn Game>),
     Gallery(Arc<dyn Gallery>),
     Loc(Arc<dyn EngineLoc>),
@@ -68,6 +69,7 @@ fn gallery(id: u64) -> Result<Arc<dyn Gallery>> {
 
 fn keep_movie(k: Kept) -> u64 {
     keep(match k {
+        Kept::Scene(s) => Object::Scene(s),
         Kept::Opener(o) => Object::Opener(o),
         Kept::Loader(l) => Object::Loader(l),
         Kept::Layers(l) => Object::Layers(l),
@@ -412,6 +414,27 @@ fn run(engine: &'static dyn Engine, version: &str, i: &In<'_>, task: &Task) -> R
         method::LAYERS_COMPOSE => match object(i.target)? {
             Object::Layers(l) => one_frame(Some(l.compose(&i.args::<Vec<bool>>()?)?)),
             _ => bail!("not a layered picture handle"),
+        },
+        method::SCENE_SAMPLE => match object(i.target)? {
+            Object::Scene(s) => {
+                let request: crate::scene::Request = i.args()?;
+                request.check()?;
+                let sample = s.sample(request, task)?;
+                sample.check()?;
+                Out::of(&sample)
+            }
+            _ => bail!("not a procedural scene handle"),
+        },
+        method::SCENE_TEXTURE => match object(i.target)? {
+            Object::Scene(s) => {
+                let key: String = i.args()?;
+                ensure!(key.len() <= 4096, "invalid scene texture key");
+                let texture = s.texture(&key, task)?;
+                let mut sender = sender();
+                let frame = sender.frame(texture.frame);
+                Out::with(&(frame, texture.sampling), sender.blobs)
+            }
+            _ => bail!("not a procedural scene handle"),
         },
         method::LAYERS_LAYER => match object(i.target)? {
             Object::Layers(l) => one_frame(Some(l.layer(i.args::<usize>()?)?)),
