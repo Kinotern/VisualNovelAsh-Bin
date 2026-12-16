@@ -32,21 +32,47 @@ enum Shape {
     /// 一个成员。
     Member(usize, usize),
     /// KAG 身体图和同目录的脸部差分 PNG。
-    FaceComposite { body: (usize, usize), face: (usize, usize) },
+    FaceComposite {
+        body: (usize, usize),
+        face: (usize, usize),
+    },
     /// 立绘：PIMG 成员、服装、差分、表情。
-    Stand { at: (usize, usize), sinfo: Arc<Sinfo>, dress: String, diff: String, face: String },
+    Stand {
+        at: (usize, usize),
+        sinfo: Arc<Sinfo>,
+        dress: String,
+        diff: String,
+        face: String,
+    },
     /// 动态模型：成员、动作（没有的是默认姿势）。
-    Model { at: (usize, usize), motion: Option<String> },
+    Model {
+        at: (usize, usize),
+        motion: Option<String>,
+    },
     /// E-mote、动作：成员、放什么（没有的是第一项）。
-    Emote { at: (usize, usize), play: Option<emote::Play> },
+    Emote {
+        at: (usize, usize),
+        play: Option<emote::Play>,
+    },
+    /// 按单套服装声明的多个 PSB 与一个表情/姿势状态。
+    MotionSet(crate::motion_preview::State),
+    Scene(Box<crate::motion_scene::Scene>),
     /// AlphaMovie 透明通道序列帧影片（`.amv`）。
     Amv(usize, usize),
     /// 流式视频 CG / 影片（`.mpg`/`.mp4`/`.webm`/`.wmv`/`.avi`/`.mkv`/`.mov`/`.ogv` 等）。
     Video(usize, usize),
     /// KAG `.asd` 序列帧动画（附带 `.asd` 成员索引与伴生精灵图索引）。
-    Asd { asd: (usize, usize), image: (usize, usize) },
+    Asd {
+        asd: (usize, usize),
+        image: (usize, usize),
+    },
     /// 分层 CG 变体（如 `k01.pimg` 的多张全画幅互斥差分或 `cglist.csv` 组合）：启用 `visible` 并隐藏 `exclusive` 中的其余互斥层。
-    PimgVariant { at: (usize, usize), visible: Vec<String>, exclusive: Vec<String>, overlays: Vec<PimgOverlay> },
+    PimgVariant {
+        at: (usize, usize),
+        visible: Vec<String>,
+        exclusive: Vec<String>,
+        overlays: Vec<PimgOverlay>,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -103,6 +129,8 @@ enum Kind {
     Back,
     /// E-mote、Live2D 的模型（类名）；true 是事件 CG 的动画（见 [`motion_alts`]）。
     Model(String, bool),
+    /// 有人物定义的存储中，未被任何服装/事件引用的原始模型部件。
+    ModelOther(String),
     /// 事件动画 / 视频 CG（`.amv`、CG 影片、事件 `.asd`）。
     MovieCg,
     /// 其他影片 / 过场动画。
@@ -144,7 +172,7 @@ impl Kind {
             Kind::Event => "CG".to_owned(),
             Kind::Face => tr!("头像", "Faces").to_owned(),
             Kind::Back => tr!("背景", "Backgrounds").to_owned(),
-            Kind::Model(n, _) => n.clone(),
+            Kind::Model(n, _) | Kind::ModelOther(n) => n.clone(),
             Kind::MovieCg => tr!("动画 CG", "Animated CG").to_owned(),
             Kind::MovieOther => tr!("影片", "Videos").to_owned(),
             Kind::Other => tr!("其他", "Other").to_owned(),
@@ -599,7 +627,7 @@ fn other_dir(game: &Game, a: usize, name: &str) -> String {
 /// 一个类别里的图：（类别里的子目录, 名字, 成员）。
 type Listed = (String, String, (usize, usize));
 
-const GALLERY_CACHE_MAGIC: &[u8] = b"VGAL0009";
+const GALLERY_CACHE_MAGIC: &[u8] = b"VGAL0013";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum CachedShape {
@@ -608,6 +636,8 @@ enum CachedShape {
     Stand { at: (usize, usize), sinfo_idx: usize, dress: String, diff: String, face: String },
     Model { at: (usize, usize), motion: Option<String> },
     Emote { at: (usize, usize), play: Option<emote::Play> },
+    MotionSet(crate::motion_preview::State),
+    Scene { source: usize, canvas: [u32; 2], raw_pixels: bool, selection: Option<(usize, String)> },
     Amv(usize, usize),
     Video(usize, usize),
     Asd { asd: (usize, usize), image: (usize, usize) },
@@ -636,6 +666,7 @@ struct CachedGroup {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ViewerCache {
+    scenes: Vec<crate::motion_catalog::CgScene>,
     sinfos: Vec<Sinfo>,
     groups: Vec<CachedGroup>,
 }
@@ -652,6 +683,8 @@ impl ViewerCache {
                 idx
             })
         };
+        let mut scenes = Vec::new();
+        let mut scene_ptrs = HashMap::new();
         let groups = groups
             .iter()
             .map(|g| CachedGroup {
@@ -676,6 +709,16 @@ impl ViewerCache {
                                     }
                                     Shape::Model { at, motion } => CachedShape::Model { at: *at, motion: motion.clone() },
                                     Shape::Emote { at, play } => CachedShape::Emote { at: *at, play: play.clone() },
+                                    Shape::MotionSet(state) => CachedShape::MotionSet(state.clone()),
+                                    Shape::Scene(scene) => {
+                                        let ptr = Arc::as_ptr(&scene.source) as usize;
+                                        let source = *scene_ptrs.entry(ptr).or_insert_with(|| {
+                                            let n = scenes.len();
+                                            scenes.push((*scene.source).clone());
+                                            n
+                                        });
+                                        CachedShape::Scene { source, canvas: scene.canvas, raw_pixels: scene.raw_pixels, selection: scene.selection.clone() }
+                                    }
                                     Shape::Amv(a, i) => CachedShape::Amv(*a, *i),
                                     Shape::Video(a, i) => CachedShape::Video(*a, *i),
                                     Shape::Asd { asd, image } => CachedShape::Asd { asd: *asd, image: *image },
@@ -689,10 +732,11 @@ impl ViewerCache {
                     .collect(),
             })
             .collect();
-        Self { sinfos, groups }
+        Self { scenes, sinfos, groups }
     }
 
     fn into_groups(self) -> Option<Vec<Group>> {
+        let scenes: Vec<_> = self.scenes.into_iter().map(Arc::new).collect();
         let sinfos: Vec<Arc<Sinfo>> = self.sinfos.into_iter().map(Arc::new).collect();
         let mut out = Vec::with_capacity(self.groups.len());
         for g in self.groups {
@@ -709,6 +753,10 @@ impl ViewerCache {
                         }
                         CachedShape::Model { at, motion } => Shape::Model { at, motion },
                         CachedShape::Emote { at, play } => Shape::Emote { at, play },
+                        CachedShape::MotionSet(state) => Shape::MotionSet(state),
+                        CachedShape::Scene { source, canvas, raw_pixels, selection } => {
+                            Shape::Scene(Box::new(crate::motion_scene::Scene { source: scenes.get(source)?.clone(), canvas, raw_pixels, selection }))
+                        }
                         CachedShape::Amv(a, i) => Shape::Amv(a, i),
                         CachedShape::Video(a, i) => Shape::Video(a, i),
                         CachedShape::Asd { asd, image } => Shape::Asd { asd, image },
@@ -740,7 +788,7 @@ impl ViewerCache {
 }
 
 fn gallery_cache_key(game: &Game) -> String {
-    let mut stamp = vnab_core::cache::Stamp::new("krkr-gallery", 4);
+    let mut stamp = vnab_core::cache::Stamp::new("krkr-gallery", 11);
     stamp.path(&game.root);
     stamp.str(vnab_core::i18n::lang_code());
     stamp.str(game.encoding.map_or("none", vnab_core::encoding::Codepage::name));
@@ -750,6 +798,7 @@ fn gallery_cache_key(game: &Game) -> String {
     for a in &game.archives {
         stamp.file(&a.path);
         stamp.u64(a.entries.len() as u64);
+        stamp.str(&a.scheme.as_ref().map_or_else(String::new, |s| s.detail()));
     }
     stamp.u64(game.mounts.len() as u64);
     stamp.bool(game.override_rules.append_replace_enabled);
@@ -839,6 +888,11 @@ impl Viewer {
         let alts = motion_alts(game)?;
         let mut kinds: BTreeMap<Kind, Vec<Listed>> = BTreeMap::new();
         let members: Vec<(&str, (usize, usize))> = game.members().into_iter().collect();
+        let catalog = game.motion_catalog(task)?;
+        let (defined_groups, defined_members) = motion_groups(&catalog, crate::motion_scene::layout::canvas(game).ok());
+        let defined_archives: HashSet<_> = defined_members.iter().map(|&(a, _)| a).collect();
+        let event_images: HashSet<_> =
+            catalog.entries.iter().filter_map(|e| e.scene.as_ref()).flat_map(|s| s.images.iter().map(|m| (m.archive, m.index))).collect();
         let zh = vnab_core::i18n::zh();
         // 1. 并行识别图层表（.pbd / .txt）并一次性提取其引用的图层部件名，避免重复读盘解码。
         type TableProbe = ((usize, usize), Vec<String>);
@@ -861,7 +915,8 @@ impl Viewer {
             .iter()
             .filter_map(|&(path, at @ (a, i))| {
                 let e = game.archives.get(a)?.entries.get(i)?;
-                if !tables.contains(&at)
+                if !defined_members.contains(&at)
+                    && !tables.contains(&at)
                     && matches!(ext_of(&e.name).as_str(), "psb" | "mtn")
                     && e.size >= MOTION_BYTES
                     && !pieces.contains(&leaf(path).to_lowercase())
@@ -918,6 +973,9 @@ impl Viewer {
             }
         };
         for &(path, at @ (a, i)) in &members {
+            if defined_members.contains(&at) {
+                continue;
+            }
             let Some(e) = game.archives.get(a).and_then(|x| x.entries.get(i)) else { continue };
             let ext = ext_of(&e.name);
             let table = tables.contains(&at);
@@ -936,7 +994,13 @@ impl Viewer {
             let cg = || alts.contains_key(&name) || cg_index.is_cg_stem(&name);
             if matches!(ext.as_str(), "psb" | "mtn") {
                 if motion_hits.contains(&at) {
-                    push_listed(Kind::Model(EMOTE.to_owned(), cg()), String::new(), leaf(&e.name).to_owned(), at, &ext, name);
+                    let unclaimed = defined_archives.contains(&a) && !cg();
+                    let kind = if unclaimed {
+                        Kind::ModelOther(tr!("未关联模型部件", "Unassigned model parts").into())
+                    } else {
+                        Kind::Model(EMOTE.to_owned(), cg())
+                    };
+                    push_listed(kind, String::new(), leaf(&e.name).to_owned(), at, &ext, name);
                 }
                 continue;
             }
@@ -952,7 +1016,9 @@ impl Viewer {
                 let got = top_of(oa, orig);
                 (got.0 != Kind::Other).then_some(got)
             };
-            let (kind, dir) = if (ext == "pimg" || table) && index.has_stand_entry(&name) {
+            let (kind, dir) = if event_images.contains(&at) {
+                (Kind::Event, String::new())
+            } else if (ext == "pimg" || table) && index.has_stand_entry(&name) {
                 (Kind::Stand, String::new())
             } else if raw.0 != Kind::Other {
                 raw
@@ -974,7 +1040,7 @@ impl Viewer {
             push_listed(kind, dir, leaf(&e.name).to_owned(), at, &ext, dedup);
         }
         task.check()?;
-        let mut groups = Vec::new();
+        let mut groups = defined_groups;
         for (kind, list) in kinds {
             task.check()?;
             let title = kind.title();
@@ -1047,7 +1113,9 @@ impl Viewer {
 
     fn plan(&self, p: &Picture) -> Result<Plan> {
         match &p.shape {
-            Shape::Model { .. } | Shape::Emote { .. } | Shape::Amv(..) | Shape::Video(..) | Shape::Asd { .. } => anyhow::bail!("{}", p.name),
+            Shape::Model { .. } | Shape::Emote { .. } | Shape::MotionSet(_) | Shape::Scene(_) | Shape::Amv(..) | Shape::Video(..) | Shape::Asd { .. } => {
+                anyhow::bail!("{}", p.name)
+            }
             Shape::Member(a, i) => compose::plan(&self.game, &self.cache, *a, *i)?.with_context(|| trf!("{} 不是图", "{} is not a picture", p.name)),
             Shape::FaceComposite { body, face } => compose::face_plan(&self.game, *body, *face),
             Shape::Stand { at, sinfo, dress, diff, face } => {
@@ -1084,9 +1152,7 @@ impl Viewer {
     }
 
     fn motion_file(&self, at: (usize, usize)) -> Result<Arc<emote::Package>> {
-        let arc = self.game.archive(at.0)?;
-        let tag = self.game.picture_tag(at.0, at.1);
-        emote::cached(&format!("{}|{}|{:?}|{tag:?}", arc.path.display(), at.1, self.game.psb_key), || self.cache.psb(&self.game, at.0, at.1))
+        crate::motion_preview::member_package(&self.game, &self.cache, at, &Task::silent())
     }
 
     /// 动态模型的各个动作（打开了才知道，记下来）。
@@ -1119,6 +1185,16 @@ impl Viewer {
     /// 全部帧。
     fn frames(&self, p: &Picture, task: &Task) -> Result<Vec<Frame>> {
         match &p.shape {
+            Shape::Scene(scene) => {
+                let (list, delay) = scene.render(&self.game, &self.cache, MOTION_SIDE, true, task)?;
+                Ok(list.into_iter().map(|i| Frame { delay_ms: delay, ..frame(i) }).collect())
+            }
+            Shape::MotionSet(state) if state.has_timeline() => {
+                let package = state.package(&self.game, &self.cache, task)?;
+                let play = state.play(&package)?;
+                let (list, delay) = package.frames_with_values(&play, &state.values, MOTION_SIDE, task)?;
+                Ok(list.into_iter().map(|i| Frame { delay_ms: delay, ..frame(i) }).collect())
+            }
             Shape::Model { at, motion: Some(m) } => {
                 let (list, delay) = live2d::frames(&*self.package(*at)?, m, MOTION_SIDE, task)?;
                 Ok(list.into_iter().map(|i| Frame { delay_ms: delay, ..frame(i) }).collect())
@@ -1156,6 +1232,12 @@ impl Viewer {
 
     fn frame(&self, p: &Picture) -> Result<Frame> {
         match &p.shape {
+            Shape::Scene(scene) => Ok(frame(scene.still(&self.game, &self.cache, MOTION_SIDE, &Task::silent())?)),
+            Shape::MotionSet(state) => {
+                let package = state.package(&self.game, &self.cache, &Task::silent())?;
+                let play = state.play(&package)?;
+                Ok(frame(package.still_with_values(&play, &state.values, u32::MAX, &Task::silent())?))
+            }
             Shape::Emote { at, play } => {
                 let file = self.motion_file(*at)?;
                 let first = || file.model.plays().into_iter().next().map(|x| x.1);
@@ -1193,6 +1275,103 @@ fn frame(i: Image) -> Frame {
 
 /// 立绘用掉的成员。
 type Used = HashSet<(usize, usize)>;
+
+fn motion_groups(catalog: &crate::motion_catalog::Catalog, canvas: Option<[u32; 2]>) -> (Vec<Group>, Used) {
+    let mut groups = BTreeMap::<(u8, String), (Shelf, Vec<Item>)>::new();
+    let mut used = HashSet::new();
+    for entry in &catalog.entries {
+        let files: Vec<_> = entry.files.iter().map(|file| (file.archive, file.index)).collect();
+        used.extend(files.iter().copied());
+        let mut pictures = Vec::new();
+        if entry.scene.is_none() {
+            let base = crate::motion_preview::State {
+                files,
+                values: entry.values.clone(),
+                timeline: entry.timeline.clone(),
+                initial_timeline: None,
+                problem: (!entry.problem.is_empty()).then(|| entry.problem.join("；")),
+            };
+            pictures.push(Picture { name: tr!("默认", "Default").into(), shape: Shape::MotionSet(base.clone()) });
+            for variant in &entry.variants {
+                let mut state = base.clone();
+                state.values.extend(variant.values.clone());
+                if !variant.files.is_empty() {
+                    state.files = variant.files.iter().map(|file| (file.archive, file.index)).collect();
+                    used.extend(state.files.iter().copied());
+                }
+                if variant.timeline.is_some() {
+                    state.timeline = variant.timeline.clone();
+                }
+                if !variant.problem.is_empty() {
+                    state.problem = Some(variant.problem.join("；"));
+                }
+                pictures.push(Picture { name: variant.label.clone(), shape: Shape::MotionSet(state) });
+            }
+        } else {
+            // 场景的各演员保留为该场景下的独立素材状态；没有已核实布局时不伪造完整 CG。
+            let scene = entry.scene.as_ref().unwrap();
+            if let Some(canvas) = canvas {
+                let full = crate::motion_scene::Scene { source: Arc::new(scene.clone()), canvas, raw_pixels: false, selection: None };
+                pictures.push(Picture { name: tr!("完整场景", "Full scene").into(), shape: Shape::Scene(Box::new(full.clone())) });
+                let mut raw = full.clone();
+                raw.raw_pixels = true;
+                pictures.push(Picture { name: tr!("完整场景 · 原始像素", "Full scene · raw pixels").into(), shape: Shape::Scene(Box::new(raw)) });
+                for (i, actor) in scene.actors.iter().enumerate() {
+                    for timeline in &actor.timelines {
+                        let mut chosen = full.clone();
+                        chosen.selection = Some((i, timeline.clone()));
+                        pictures.push(Picture {
+                            name: format!("{} · {} · {timeline}", tr!("完整场景", "Full scene"), actor.person),
+                            shape: Shape::Scene(Box::new(chosen)),
+                        });
+                        let mut raw = full.clone();
+                        raw.raw_pixels = true;
+                        raw.selection = Some((i, timeline.clone()));
+                        pictures.push(Picture {
+                            name: format!("{} · {} · {timeline}", tr!("原始像素", "Raw pixels"), actor.person),
+                            shape: Shape::Scene(Box::new(raw)),
+                        });
+                    }
+                }
+            }
+            for actor in &scene.actors {
+                let files: Vec<_> = actor.files.iter().map(|file| (file.archive, file.index)).collect();
+                used.extend(files.iter().copied());
+                let state = crate::motion_preview::State {
+                    files,
+                    values: actor.values.clone(),
+                    timeline: None,
+                    initial_timeline: actor.timeline.clone(),
+                    problem: (!actor.problem.is_empty()).then(|| actor.problem.join("；")),
+                };
+                pictures
+                    .push(Picture { name: format!("{} · {}", tr!("角色素材", "Character asset"), actor.person), shape: Shape::MotionSet(state.clone()) });
+                for timeline in &actor.timelines {
+                    let mut variant = state.clone();
+                    variant.timeline = Some(timeline.clone());
+                    pictures.push(Picture { name: format!("{} · {timeline}", actor.person), shape: Shape::MotionSet(variant) });
+                }
+            }
+        }
+        if !pictures.is_empty() {
+            groups
+                .entry((entry.shelf as u8, entry.group.clone()))
+                .or_insert_with(|| (entry.shelf, Vec::new()))
+                .1
+                .push(Item { title: entry.title.clone(), pictures });
+        }
+    }
+    let groups = groups
+        .into_iter()
+        .map(|((_, title), (shelf, items))| Group {
+            kind: if shelf == Shelf::Cg { tr!("E-mote CG", "E-mote CG").into() } else { "E-mote".into() },
+            title,
+            items,
+            shelf,
+        })
+        .collect();
+    (groups, used)
+}
 
 /// 有立绘定义的 PIMG、图层表：一个人一组，一个文件的一套服装、差分一项，变体是表情。返回分组和用掉的成员。
 /// 人名只有 `charlist` 写了的；没写的按列着它的 `.stand` 分组（只供浏览）。
@@ -1720,6 +1899,7 @@ impl Gallery for Viewer {
             .map(|(g, group)| {
                 let count = |it: &Item| match it.pictures.as_slice() {
                     [Picture { shape: Shape::Model { at, .. } | Shape::Emote { at, .. }, .. }] => opened.get(at).map(|m| 1 + m.len()),
+                    list if list.iter().any(|p| matches!(&p.shape, Shape::MotionSet(state) if state.has_timeline())) => None,
                     list => Some(list.len()),
                 };
                 let items = group.items.iter().enumerate().map(|(i, it)| GalleryItem::new(format!("{g}/{i}"), it.title.clone(), count(it))).collect();
@@ -1731,11 +1911,11 @@ impl Gallery for Viewer {
     /// 图库照封包与 `pic\new` 建：各封包的路径、大小、修改时间、`--orig` 开关与 `pic\new` 下全部文件，加上插件的版本。
     fn stamp(&self) -> Option<String> {
         let orig = vnab_core::workplace::originals_only();
-        let mut s = format!("krkr {} orig={}", env!("CARGO_PKG_VERSION"), u8::from(orig));
+        let mut s = format!("krkr-gallery-v11 {} orig={}", env!("CARGO_PKG_VERSION"), u8::from(orig));
         for a in &self.game.archives {
             let m = std::fs::metadata(&a.path).ok()?;
             let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-            s.push_str(&format!("\n{}\t{}\t{t}", a.path.display(), m.len()));
+            s.push_str(&format!("\n{}\t{}\t{t}\tfilter={}", a.path.display(), m.len(), a.scheme.as_ref().map_or_else(String::new, |s| s.detail())));
         }
         if !orig {
             let root = vnab_core::workplace::PIC_NEW.under(&self.game.work);
@@ -1779,6 +1959,20 @@ impl Gallery for Viewer {
         task.check()?;
         let p = self.picture(item, variant)?.2;
         match &p.shape {
+            Shape::Scene(scene) => {
+                let (list, delay) = scene.render(&self.game, &self.cache, MOTION_SIDE, true, task)?;
+                let frames: Vec<_> = list.into_iter().map(|i| Frame { delay_ms: delay, ..frame(i) }).collect();
+                let steps = (0..frames.len()).map(|index| AnimStep { frame: Some(index), ticks: delay.max(1) }).collect();
+                Ok(Some(GalleryMedia::Animation { frames, anim: Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }))
+            }
+            Shape::MotionSet(state) if state.has_timeline() => {
+                let package = state.package(&self.game, &self.cache, task)?;
+                let play = state.play(&package)?;
+                let (list, delay) = package.preview_frames_with_values(&play, &state.values, MOTION_SIDE, task)?;
+                let frames: Vec<_> = list.into_iter().map(|image| Frame { delay_ms: delay, ..frame(image) }).collect();
+                let steps = (0..frames.len()).map(|index| AnimStep { frame: Some(index), ticks: delay.max(1) }).collect();
+                Ok(Some(GalleryMedia::Animation { frames, anim: Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }))
+            }
             Shape::Model { at, motion } => {
                 let pkg = self.package(*at)?;
                 let live2d =
@@ -1823,6 +2017,12 @@ impl Gallery for Viewer {
     fn thumb(&self, item: &str, variant: &str, max_px: u32) -> Result<Option<Frame>> {
         let p = self.picture(item, variant)?.2;
         match &p.shape {
+            Shape::Scene(scene) => Ok(Some(frame(scene.still(&self.game, &self.cache, max_px, &Task::silent())?))),
+            Shape::MotionSet(state) => {
+                let package = state.package(&self.game, &self.cache, &Task::silent())?;
+                let play = state.play(&package)?;
+                Ok(Some(frame(package.still_with_values(&play, &state.values, max_px, &Task::silent())?)))
+            }
             Shape::Model { at, motion } => {
                 let m = motion.as_deref().map(|x| (x, 0.0));
                 Ok(Some(frame(live2d::still(&*self.package(*at)?, m, max_px.max(64))?)))
@@ -1849,7 +2049,23 @@ impl Gallery for Viewer {
 
     fn variants(&self, item: &str) -> Vec<(String, String)> {
         let list = self.item(item).map(|(_, i)| self.pictures(i)).unwrap_or_default();
-        list.iter().enumerate().map(|(i, p)| (i.to_string(), p.name.clone())).collect()
+        list.iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                if let Shape::Scene(scene) = &p.shape {
+                    return scene.valid_selection(&self.game, &self.cache);
+                }
+                if let Shape::MotionSet(state) = &p.shape
+                    && let Some(timeline) = state.timeline.as_deref()
+                    && state.problem.is_none()
+                    && let Ok(package) = state.package(&self.game, &self.cache, &Task::silent())
+                {
+                    return crate::motion_preview::play(&package, Some(timeline)).is_ok();
+                }
+                true
+            })
+            .map(|(i, p)| (i.to_string(), p.name.clone()))
+            .collect()
     }
 
     fn render(&self, item: &str, variant: &str, task: &Task) -> Result<Vec<Frame>> {
@@ -1872,11 +2088,53 @@ impl Gallery for Viewer {
 
     fn info(&self, item: &str, variant: &str) -> Option<GalleryInfo> {
         let (g, i, p) = self.picture(item, variant).ok()?;
+        if let Shape::Scene(scene) = &p.shape {
+            let mut layers = Vec::new();
+            for actor in &scene.source.actors {
+                for f in &actor.files {
+                    layers.push(GalleryLayer { name: f.path.clone(), source: self.game.archive(f.archive).ok()?.name(), ..Default::default() });
+                }
+            }
+            for image in scene.source.view.images.values() {
+                layers.push(GalleryLayer {
+                    name: image.source.path.clone(),
+                    source: self.game.archive(image.source.archive).ok()?.name(),
+                    ..Default::default()
+                });
+            }
+            return Some(GalleryInfo {
+                group: format!("{} · {}", Self::group_title(g), i.title),
+                kind: tr!("完整 CG 场景", "Full CG scene").into(),
+                canvas: (scene.canvas[0], scene.canvas[1]),
+                layers,
+                problem: (!scene.source.view.problems.is_empty()).then(|| scene.source.view.problems.join("; ")),
+                ..Default::default()
+            });
+        }
+        if let Shape::MotionSet(state) = &p.shape {
+            let layers = state
+                .files
+                .iter()
+                .filter_map(|&(a, index)| {
+                    let archive = self.game.archive(a).ok()?;
+                    Some(GalleryLayer { name: archive.entry(index).ok()?.name.clone(), source: archive.name(), ..Default::default() })
+                })
+                .collect();
+            return Some(GalleryInfo {
+                group: format!("{} · {}", Self::group_title(g), i.title),
+                kind: "E-mote".into(),
+                frames: 1,
+                layers,
+                problem: state.problem.clone(),
+                ..Default::default()
+            });
+        }
         if let Shape::Emote { at, play } = &p.shape {
             let file = self.motion_file(*at).ok()?;
             let frames = play.as_ref().map_or(1, |p| file.preview_sampling(p).1);
             let group = format!("{} · {}", Self::group_title(g), i.title);
-            return Some(GalleryInfo { group, kind: "E-mote".to_owned(), frames, ..Default::default() });
+            let kind = if emote::part::is_preview(&file.psb) { tr!("模型部件", "Model part") } else { "E-mote" };
+            return Some(GalleryInfo { group, kind: kind.to_owned(), frames, ..Default::default() });
         }
         if let Shape::Model { at, motion } = &p.shape {
             let package = self.package(*at).ok()?;
@@ -2030,6 +2288,103 @@ impl Gallery for Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_scene_cache_preserves_shared_layout_and_exclusive_choices() {
+        use crate::motion_catalog::{Actor, CgScene};
+        let mut source = CgScene {
+            actors: vec![
+                Actor { person: "first".into(), timeline: Some("initial".into()), timelines: vec!["smile".into(), "surprise".into()], ..Actor::default() },
+                Actor { person: "second".into(), timeline: Some("idle".into()), ..Actor::default() },
+            ],
+            ..CgScene::default()
+        };
+        source.view.camera.x = 120.0;
+        let base = crate::motion_scene::Scene { source: Arc::new(source), canvas: [1280, 720], raw_pixels: false, selection: None };
+        let mut smile = base.clone();
+        smile.selection = Some((0, "smile".into()));
+        let mut surprise = base.clone();
+        surprise.selection = Some((0, "surprise".into()));
+        surprise.raw_pixels = true;
+        let groups = vec![Group {
+            kind: "CG".into(),
+            title: "scene".into(),
+            shelf: Shelf::Cg,
+            items: vec![Item {
+                title: "cg1".into(),
+                pictures: [base, smile, surprise]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, scene)| Picture { name: i.to_string(), shape: Shape::Scene(Box::new(scene)) })
+                    .collect(),
+            }],
+        }];
+        let cached = ViewerCache::from_groups(&groups);
+        assert_eq!(cached.scenes.len(), 1);
+        let groups = ViewerCache::from_bytes(&cached.to_bytes().unwrap()).unwrap().into_groups().unwrap();
+        let scenes: Vec<_> = groups[0].items[0]
+            .pictures
+            .iter()
+            .map(|p| {
+                let Shape::Scene(scene) = &p.shape else { panic!("lost full-scene cache entry") };
+                scene
+            })
+            .collect();
+        assert!(scenes[0].selection.is_none() && !scenes[0].raw_pixels);
+        assert_eq!(scenes[1].selection, Some((0, "smile".into())));
+        assert_eq!(scenes[2].selection, Some((0, "surprise".into())));
+        assert!(scenes[2].raw_pixels);
+        for scene in &scenes {
+            assert!(Arc::ptr_eq(&scenes[0].source, &scene.source));
+            assert_eq!(scene.canvas, [1280, 720]);
+            assert_eq!(scene.source.view.camera.x, 120.0);
+            assert_eq!(scene.source.actors[0].timeline.as_deref(), Some("initial"));
+            assert_eq!(scene.source.actors[1].timeline.as_deref(), Some("idle"));
+        }
+    }
+
+    #[test]
+    fn declared_motion_variants_replace_presets_without_stacking() {
+        use crate::motion_catalog::{Catalog, Entry, MemberRef, Source, Variant};
+        let files = vec![MemberRef { archive: 0, index: 1, path: "head.psb".into() }, MemberRef { archive: 0, index: 2, path: "uniform.psb".into() }];
+        let catalog = Catalog {
+            entries: vec![Entry {
+                title: "uniform".into(),
+                group: "actor".into(),
+                person: Some("actor".into()),
+                dress: Some("uniform".into()),
+                pose: None,
+                files,
+                values: BTreeMap::from([("hat".into(), 1.0)]),
+                variants: vec![
+                    Variant { label: "smile".into(), values: BTreeMap::from([("mouth".into(), 10.0)]), ..Variant::default() },
+                    Variant { label: "surprise".into(), values: BTreeMap::from([("eye".into(), 20.0)]), ..Variant::default() },
+                ],
+                shelf: Shelf::Sprite,
+                problem: Vec::new(),
+                scene: None,
+                timeline: None,
+                source: Source { definition: None, line: None },
+            }],
+            problems: Vec::new(),
+        };
+        let (groups, used) = motion_groups(&catalog, None);
+        let pictures = &groups[0].items[0].pictures;
+        assert_eq!(pictures.len(), 3);
+        assert_eq!(used.len(), 2);
+        let states: Vec<_> = pictures
+            .iter()
+            .map(|p| {
+                let Shape::MotionSet(state) = &p.shape else { panic!() };
+                state
+            })
+            .collect();
+        assert_eq!(states[0].values.len(), 1);
+        assert_eq!(states[1].values.get("mouth"), Some(&10.0));
+        assert!(!states[2].values.contains_key("mouth"));
+        assert_eq!(states[2].values.get("eye"), Some(&20.0));
+        assert!(states.iter().all(|s| s.files == [(0, 1), (0, 2)] && s.values.get("hat") == Some(&1.0)));
+    }
     use crate::game::tests::make;
 
     #[test]

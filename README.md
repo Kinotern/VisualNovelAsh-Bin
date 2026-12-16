@@ -18,13 +18,19 @@
 | **BKEngine / Season of 12 Colors** | `vnab_bke.dll` | `.bkarc` v2.1 哈希封包；静态名称恢复、PNG/JPEG/BMP、MP3/Ogg/WAVE、字体、UTF-16/UTF-8 文本；按语言分开的 CG 鉴赏与素材图库；`.bkbin` 正文、对白、宏与类型参数阅读；完整表情差分、脚本定义组合与素材分类 |
 | **Ren’Py / FreshWomen Season 2、DDLC** | `vnab_renpy.dll` | RPA 2/3、RPY 原文、RPYC 静态 AST 阅读（含 Python 2）、静态 Composite 表情合成、CHR 魔数与 Base64 预览、PNG/JPEG/WebP/AVIF、Opus/Vorbis、WebM 流式播放；剧情引用与全部图像素材图库 |
 | **EAGLS** | `vnab_eagls.dll` | `.idx` / `.pak`；`.gr` / `.bmp`；`.dat` 脚本与存档状态块；脚本联动配乐视频 |
-| **KiriKiri 2 / Z** | `vnab_krkr.dll` | `.xp3`（含 Hxv4、NEKOPARA Vol. 1 过滤器与哈希名还原）；`.tlg`（含 TLGmux 分块立绘与 TLGqoi 单图）/ `.pimg` / `.pbd` / `.dref` / `.ktx` / `.l2d`；`.ks` / `.tjs` / `.scn` / `.psb` / `.stand` / `.sinfo` |
+| **KiriKiri 2 / Z** | `vnab_krkr.dll` | `.xp3`（含 Hxv4、编译型 Cxdec FS / PureStation、NEKOPARA 过滤器与 hnfn/eliF/neko 名字还原）；`.tlg`（含 TLGmux 分块立绘与 TLGqoi 单图）/ `.pimg` / `.pbd` / `.dref` / `.ktx` / `.l2d`；`.ks` / `.tjs` / `.scn` / `.psb` / `.stand` / `.sinfo` |
 | **Atelier Kaguya params** | `vnab_params.dll` | `.arc`（LINK）；`.ap` / `.ap0` / `.ap2` / `.ap3` / `.anm` / `.plt`；`.scr`（Ver5–5.3）、`message.dat`、`params.dat` |
 | **YU-RIS** | `vnab_yuris.dll` | `.ypf`；`.ycg`；`.ybn`（支持源码路径层级还原与 `YS_BIN/#148` 密钥派生）；`.ymv` |
 | **GX4 / NeXAS** | `vnab_gx4.dll` | `.pac`（含 QuickLZ 与 Update 覆盖）；UnityFS 贴图、FSB5 Vorbis 语音、VideoClip；SPM 图集 |
 | **NekoConne / Unity** | `vnab_nekocon.dll` | 原名资源清单与按需 XOR；UnityFS v8 主包/AssetBundle 对象浏览；DX10 BC7 DDS、Texture2D、SpriteAtlas 裁切、TextAsset 预览 |
 | **NVLUnity / Tiny Snow、Epiphyllum in Love、Dream Ending** | vnab_nvlunity.dll | .nvldata 头修复与异或；UnityFS v6 双层浏览；Texture2D/Sprite、TextAsset、FSB5 AudioClip 与外层 MP4；Sprite 立绘/CG/其他图库 |
 | **Amuse Craft / Softpal** | `vnab_softpal.dll` | `PAC ` 封包；GE-PGD 图片与 PGD3 差分；MIX/ANI/文本及索引 DAT 查看编辑和 PAC 回封；OGG、BMP、TGA、MPG、CSV |
+
+KAGEX E-mote 支持按 `.mstand` 的单套服装加载跨文件模型，并以 `.face/.pose/.motion` 数值预设切换表情和姿势。CG 鉴赏脚本提供角色素材与单选动作；缺少依赖或尚未核实完整布局时保留诊断，不将互斥差分全部叠加。
+
+支持 KAGEX 编号追加鉴赏表与立绘定义，补丁替换模型按有效存储读取。PureStation 支持按鉴赏脚本合成背景、人物及相机布局，单独切换演员动作；查看[完整 CG 场景记录](开发文档/2026_12_15_PureStation_完整CG场景与补丁覆盖.md)与[补丁资源检查记录](开发文档/2026_12_15_PureStation_补丁资源覆盖与图库复查.md)。
+
+具备明确本地绘图入口的未关联模型可显示“部件预览”，原始结构仍可阅读；纯时间线控制文件不当作图片合成。
 
 Ren’Py 游戏选择含 `game` 和 `renpy` 的游戏目录；附加游戏单独打开其目录。RPY 保留原文，RPYC 提供静态阅读；复杂 Python / ATL 显示结构，不执行游戏逻辑。图库保留未确定用途的素材，AVIF 使用 Rust 软件解码。
 

@@ -6,8 +6,10 @@
 //!
 //! 求值在 [`eval`]，变量随时间的变化（时间线、眨眼、摇摆）在 [`control`]；两处都照 `emoteplayer.dll` 的静态分析。
 
+pub mod bundle;
 pub mod control;
 pub mod eval;
+pub mod part;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -272,6 +274,8 @@ struct Atlas {
 enum AtlasFormat {
     Rgba8,
     Dxt5,
+    L8,
+    A8L8,
 }
 
 /// 打开的模型。
@@ -307,6 +311,8 @@ impl Model {
                     let format = match string(tex, "type")?.as_str() {
                         "RGBA8" => AtlasFormat::Rgba8,
                         "DXT5" => AtlasFormat::Dxt5,
+                        "L8" => AtlasFormat::L8,
+                        "A8L8" => AtlasFormat::A8L8,
                         other => bail!("{}", trf!("图 {name} 的图集格式 {other} 暂不支持", "image {name} has unsupported atlas format {other}")),
                     };
                     let coord = |src: &Value, field: &str| -> Result<usize> {
@@ -446,6 +452,7 @@ impl Icon {
                     out
                 }
                 AtlasFormat::Dxt5 => decode_dxt5_icon(b, a, width as usize, height as usize).with_context(|| self.name.clone())?,
+                AtlasFormat::L8 | AtlasFormat::A8L8 => decode_luminance_icon(b, a, width as usize, height as usize).with_context(|| self.name.clone())?,
             }
         } else {
             match self.compress.as_str() {
@@ -484,7 +491,7 @@ impl Icon {
             ensure!(
                 a.format == AtlasFormat::Rgba8,
                 "{}",
-                trf!("图 {} 所在的 DXT5 图集暂不支持编辑写回", "image {} is in a DXT5 atlas that cannot be edited", self.name)
+                trf!("图 {} 所在的压缩或灰度图集暂不支持编辑写回", "image {} is in a compressed or luminance atlas that cannot be edited", self.name)
             );
             let slot = match &self.pixel {
                 Value::Res(n) => p.resources.get_mut(*n as usize),
@@ -517,6 +524,25 @@ impl Icon {
         *slot.with_context(|| trf!("动作文件缺少贴图资源 {}", "motion file missing icon resource {}", self.name))? = encoded;
         Ok(true)
     }
+}
+
+/// Windows L8 是灰度，A8L8 每像素按亮度、Alpha 两字节排列。
+fn decode_luminance_icon(data: &[u8], atlas: Atlas, width: usize, height: usize) -> Result<Vec<u8>> {
+    let stride = if atlas.format == AtlasFormat::A8L8 { 2 } else { 1 };
+    ensure!(
+        atlas.left + width <= atlas.width && atlas.top + height <= atlas.height && data.len() >= atlas.width * atlas.height * stride,
+        "{}",
+        tr!("灰度图集数据不完整或图标越界", "truncated luminance atlas or icon outside its bounds")
+    );
+    let mut out = Vec::with_capacity(width * height * 4);
+    for y in atlas.top..atlas.top + height {
+        for x in atlas.left..atlas.left + width {
+            let at = (y * atlas.width + x) * stride;
+            let light = data[at];
+            out.extend_from_slice(&[light, light, light, if stride == 2 { data[at + 1] } else { 255 }]);
+        }
+    }
+    Ok(out)
 }
 
 /// 只解码与图标相交的 BC3/DXT5 4×4 块，避免为每个图标展开整张图集。
@@ -917,8 +943,15 @@ impl View {
     }
 
     fn place(&self, draws: &mut [Draw]) {
-        for p in draws.iter_mut().flat_map(|d| &mut d.points) {
-            *p = [((f64::from(p[0]) - self.left) * self.scale) as f32, ((f64::from(p[1]) - self.top) * self.scale) as f32];
+        // emotedriver默认将场景缩到100列；取整让网格与并行光栅分段对齐。
+        let cell = (self.width * self.scale / 100.0).round().max(1.0) as f32;
+        for draw in draws {
+            if draw.mosaic > 0.0 {
+                draw.mosaic = cell;
+            }
+            for p in &mut draw.points {
+                *p = [((f64::from(p[0]) - self.left) * self.scale) as f32, ((f64::from(p[1]) - self.top) * self.scale) as f32];
+            }
         }
     }
 }
@@ -930,7 +963,7 @@ fn skip(scale: f64) -> usize {
 
 impl Package {
     /// 各帧的绘制：每 `step` 个引擎帧一张，共 `count` 张。
-    fn draws_with_values(&self, play: &Play, step: usize, count: usize, values: &eval::Variables, task: &Task) -> Result<Vec<Vec<Draw>>> {
+    pub(crate) fn draws_with_values(&self, play: &Play, step: usize, count: usize, values: &eval::Variables, task: &Task) -> Result<Vec<Vec<Draw>>> {
         let (chara, name) = self.model.root(play)?;
         let mut sim = control::Simulation::new(&self.model, play);
         sim.override_values(values);
@@ -966,8 +999,12 @@ impl Package {
 
     /// 各帧和每帧多少毫秒。长的少取些帧、缩小一些，免得占太多内存。
     pub fn frames(&self, play: &Play, max: u32, task: &Task) -> Result<(Vec<Image>, u32)> {
+        self.frames_with_values(play, &eval::Variables::new(), max, task)
+    }
+
+    pub fn frames_with_values(&self, play: &Play, values: &BTreeMap<String, f64>, max: u32, task: &Task) -> Result<(Vec<Image>, u32)> {
         let (step, count) = self.sampling(play);
-        self.frames_at(play, &eval::Variables::new(), max, step, count, task)
+        self.frames_at(play, values, max, step, count, task)
     }
 
     /// 交互预览：保持动作总时长，减少长时间线的光栅化帧数。
@@ -1078,6 +1115,27 @@ pub fn inspect(m: &Model) -> vnab_core::inspect::InspectReport {
 
     let mut rep = InspectReport::default();
 
+    let mut invalid_coordinates = Vec::new();
+    for (chara, motions) in &m.objects {
+        for (name, motion) in motions {
+            for layer in &motion.layers {
+                for frame in &layer.frames {
+                    if frame.coord.iter().any(|v| !v.is_finite()) {
+                        invalid_coordinates.push(format!("{chara}/{name}/{}@{}", layer.label, frame.time));
+                    }
+                }
+            }
+        }
+    }
+    if !invalid_coordinates.is_empty() {
+        let n = invalid_coordinates.len();
+        rep.warnings.push(trf!("{n} 帧含 NaN/无限坐标，对应图层不参与绘制", "{n} frames contain NaN/infinite coordinates; affected layers are not drawn"));
+        let mut section = MetaSection::new("invalid_coordinates", tr!("无效图层坐标", "Invalid layer coordinates"));
+        for location in invalid_coordinates {
+            section.push_warn(location, "NaN / Infinity", None);
+        }
+        rep.push_section(section);
+    }
     let total_motions = m.objects.values().map(BTreeMap::len).sum::<usize>();
     let total_layers: usize = m.objects.values().flat_map(BTreeMap::values).map(|mo| mo.layers.len()).sum();
     let mut hdr = MetaSection::new("emote_header", "E-mote / Motion");
@@ -1193,6 +1251,17 @@ pub fn inspect(m: &Model) -> vnab_core::inspect::InspectReport {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn luminance_atlas_preserves_crop_and_alpha() {
+        let mut atlas = Atlas { width: 3, height: 2, left: 1, top: 1, format: AtlasFormat::L8 };
+        assert_eq!(decode_luminance_icon(&[1, 2, 3, 4, 5, 6], atlas, 2, 1).unwrap(), [5, 5, 5, 255, 6, 6, 6, 255]);
+        atlas.format = AtlasFormat::A8L8;
+        let data = [1, 11, 2, 22, 3, 33, 4, 44, 5, 55, 6, 66];
+        assert_eq!(decode_luminance_icon(&data, atlas, 2, 1).unwrap(), [5, 5, 5, 55, 6, 6, 6, 66]);
+        assert!(decode_luminance_icon(&data[..11], atlas, 2, 1).is_err());
+        assert!(decode_luminance_icon(&data, atlas, 3, 1).is_err());
+    }
 
     pub fn d(l: &[(&str, Value)]) -> Value {
         Value::Dict(l.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
@@ -1395,20 +1464,23 @@ pub mod tests {
         // 不支持的图层种类、缺必须的键。
         assert!(edit(&[&call[..], &[key("type")]].concat(), Value::int(9)).is_err());
         assert!(edit(&[&call[..], &[key("label")]].concat(), Value::Null).is_err());
-        // 不支持的混合方式：画的时候报错。
-        let mut p = sample();
+        // 模式6已核实为马赛克；7仍不支持，不能默默当普通图层。
         let part = [key("object"), key("part"), key("motion"), key("m"), key("layer"), Step::At(0), key("frameList"), Step::At(0), key("content")];
-        if let Some(Value::Dict(d)) = p.root.pick_mut(&part) {
-            d.push(("bm".into(), Value::int(6)));
-            for (k, v) in d.iter_mut() {
-                if k == "mask" {
-                    *v = Value::int(3 | 0x20000);
+        for mode in [6, 7] {
+            let mut p = sample();
+            if let Some(Value::Dict(d)) = p.root.pick_mut(&part) {
+                d.push(("bm".into(), Value::int(mode)));
+                for (k, v) in d.iter_mut() {
+                    if k == "mask" {
+                        *v = Value::int(3 | 0x20000);
+                    }
                 }
             }
+            let p = Arc::new(p);
+            let pack = Package { model: Model::open(&p).unwrap(), psb: p };
+            let image = pack.still(&Play::Motion("all".into(), "top".into()), 100, &Task::silent());
+            assert_eq!(image.is_ok(), mode == 6, "blend {mode}: {image:?}");
         }
-        let p = Arc::new(p);
-        let pack = Package { model: Model::open(&p).unwrap(), psb: p };
-        assert!(pack.still(&Play::Motion("all".into(), "top".into()), 100, &Task::silent()).is_err());
     }
 
     #[test]
@@ -1576,7 +1648,9 @@ pub mod tests {
     #[test]
     fn atlas_icons_crop_and_write_only_their_rectangle() {
         let mut psb = sample();
-        let raw = run_length(&psb.resources[0], 4 * 4 * 4).unwrap();
+        let mut raw = run_length(&psb.resources[0], 4 * 4 * 4).unwrap();
+        // 单独构造半透明像素，不依赖通用 sample() 的 Alpha 默认值。
+        raw[3] = 128;
         let mut atlas = vec![0x35; 8 * 8 * 4];
         for y in 0..4 {
             atlas[((y + 1) * 8 + 2) * 4..((y + 1) * 8 + 6) * 4].copy_from_slice(&raw[y * 16..(y + 1) * 16]);

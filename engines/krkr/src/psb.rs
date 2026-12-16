@@ -437,8 +437,13 @@ fn array_body(r: &mut Reader<'_>, tag: u8) -> Result<Vec<u64>> {
     ensure!((0x0D..=0x14).contains(&tag), "{}", trf!("PSB 数组的标签 0x{tag:02X} 不对", "bad PSB array tag 0x{tag:02X}"));
     let n = usize::try_from(uint(r, usize::from(tag - 0x0C))?)?;
     let w = r.u8()?;
-    ensure!((0x0D..=0x14).contains(&w), "{}", trf!("PSB 数组的项宽 0x{w:02X} 不对", "bad PSB array item width 0x{w:02X}"));
+    ensure!((0x0C..=0x14).contains(&w), "{}", trf!("PSB 数组的项宽 0x{w:02X} 不对", "bad PSB array item width 0x{w:02X}"));
     let w = usize::from(w - 0x0C);
+    if w == 0 {
+        // 0宽度不消耗载荷字节，不能用剩余字节数约束分配。
+        ensure!(n <= 1 << 20, "PSB zero-width array exceeds allocation limit");
+        return Ok(vec![0; n]);
+    }
     let body = r.take(n.checked_mul(w).context(tr!("PSB 数组太大", "PSB array too large"))?)?;
     Ok(body.chunks_exact(w).map(|c| c.iter().rev().fold(0u64, |a, &x| a << 8 | u64::from(x))).collect())
 }
@@ -1186,6 +1191,48 @@ fn decrypt_header(head: &[u8], version: u16, flags: u16, total_len: usize, key: 
     Ok((h, crypt, raw))
 }
 
+/// 从带校验和的加密头恢复候选正文密钥；不猜 v2 正文，也不修改输入。
+/// 调用方仍需用候选密钥完整解析目标文件，不能只凭本样本的头认定其他文件可解。
+pub fn header_key(bytes: &[u8]) -> Result<Option<u32>> {
+    const PROBE_LIMIT: u64 = 32 << 20;
+    fn bounded(reader: impl std::io::Read) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        reader.take(PROBE_LIMIT + 1).read_to_end(&mut out)?;
+        ensure!(out.len() as u64 <= PROBE_LIMIT, "PSB header probe exceeds 32 MiB");
+        Ok(out)
+    }
+    let raw: std::borrow::Cow<'_, [u8]> = match bytes.get(..4) {
+        Some(b"\x04\x22\x4D\x18") => bounded(lz4_flex::frame::FrameDecoder::new(bytes))?.into(),
+        Some(b"mdf\0" | b"PSZ\0") => {
+            let psz = bytes.starts_with(b"PSZ\0");
+            let size = u32_at(bytes, if psz { 8 } else { 4 }).context("truncated PSB shell")?;
+            ensure!(u64::from(size) <= PROBE_LIMIT, "PSB header probe exceeds 32 MiB");
+            let compressed = if psz {
+                let stored = u32_at(bytes, 4).context("truncated PSZ shell")? as usize;
+                bytes.get(16..16usize.checked_add(stored).context("PSZ size overflow")?).context("truncated PSZ stream")?
+            } else {
+                bytes.get(8..).context("truncated MDF stream")?
+            };
+            let raw = bounded(flate2::read::ZlibDecoder::new(compressed))?;
+            ensure!(raw.len() == size as usize, "PSB shell size mismatch");
+            raw.into()
+        }
+        _ => {
+            ensure!(bytes.len() as u64 <= PROBE_LIMIT, "PSB header probe exceeds 32 MiB");
+            unwrap_shell(bytes)?.1
+        }
+    };
+    ensure!(raw.starts_with(MAGIC), "not a PSB header");
+    let version = u16::from_le_bytes(raw.get(4..6).context("truncated PSB version")?.try_into()?);
+    let flags = u16::from_le_bytes(raw.get(6..8).context("truncated PSB flags")?.try_into()?);
+    ensure!((1..=4).contains(&version), "unsupported PSB version");
+    if version < 3 || flags & 1 == 0 {
+        return Ok(None);
+    }
+    let (_, crypt, _) = decrypt_header(&raw, version, flags, raw.len(), None)?;
+    Ok(crypt.map(|c| c.key))
+}
+
 /// 核对并在需要时原地解密结构区 `[body_start..body_end)`（只需缓冲区覆盖至 `body_end`）。
 fn decrypt_body(b: &mut [u8], version: u16, h: &Header, crypt: &mut Option<Crypt>, raw: &[u8], key: Option<u32>) -> Result<()> {
     let (start, end) = (h.body_start(version), h.body_end(version));
@@ -1259,8 +1306,12 @@ fn array_prefix(b: &[u8], at: usize, total_len: usize, is_prefix: bool) -> Resul
     let mut r = reader(b, at + 1)?;
     let n = usize::try_from(uint(&mut r, n_width)?)?;
     let w = r.u8()?;
-    ensure!((0x0D..=0x14).contains(&w), "{}", trf!("PSB 数组的项宽 0x{w:02X} 不对", "bad PSB array item width 0x{w:02X}"));
+    ensure!((0x0C..=0x14).contains(&w), "{}", trf!("PSB 数组的项宽 0x{w:02X} 不对", "bad PSB array item width 0x{w:02X}"));
     let w = usize::from(w - 0x0C);
+    if w == 0 {
+        ensure!(n <= 1 << 20, "PSB zero-width array exceeds allocation limit");
+        return Ok(Some((vec![0; n], body_start)));
+    }
     let byte_len = n.checked_mul(w).context(tr!("PSB 数组太大", "PSB array too large"))?;
     let end = body_start.checked_add(byte_len).context(tr!("PSB 数组太大", "PSB array too large"))?;
     if end > total_len {
@@ -1391,6 +1442,17 @@ pub(crate) fn strings_only_from_reader<R: std::io::Read>(mut r: R, entry_size: u
     read_up_to(&mut r, &mut probe, 16)?;
     let magic: [u8; 4] = probe.get(..4).and_then(|s| s.try_into().ok()).context(tr!("不是 PSB", "not a PSB file"))?;
     match &magic {
+        b"\x04\x22\x4D\x18" => {
+            // 标准 LZ4 frame 允许不声明展开长度；此时有界读完后才能按真实总长核对 PSB 偏移。
+            // 不解析值树或复制资源块。MDF/PSZ 的已知长度快速路径仍只读结构区。
+            const LIMIT: u64 = 512 << 20;
+            let source = std::io::Cursor::new(probe).chain(r);
+            let mut raw = Vec::new();
+            lz4_flex::frame::FrameDecoder::new(source).take(LIMIT + 1).read_to_end(&mut raw)?;
+            ensure!(raw.len() as u64 <= LIMIT, "{}", tr!("LZ4 PSB 解压后超过 512 MiB", "LZ4 PSB exceeds 512 MiB after decompression"));
+            let total_len = raw.len();
+            strings_only_from_psb_stream(raw, std::io::empty(), total_len, None)
+        }
         MAGIC => {
             let total_len = usize::try_from(entry_size)?;
             strings_only_from_psb_stream(probe, r, total_len, None)
@@ -2100,6 +2162,31 @@ fn number(w: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_width_arrays_support_empty_and_repeated_zero_entries() {
+        for (bytes, expected) in [(vec![0x0D, 0, 0x0C], vec![]), (vec![0x0D, 3, 0x0C], vec![0, 0, 0])] {
+            assert_eq!(array(&mut Reader::new(&bytes)).unwrap(), expected);
+            assert_eq!(array_prefix(&bytes, 0, bytes.len(), false).unwrap(), Some((expected, bytes.len())));
+            assert_eq!(array_prefix(&bytes[..2], 0, bytes.len(), true).unwrap(), None);
+        }
+        let huge = [0x10, 0xFF, 0xFF, 0xFF, 0xFF, 0x0C];
+        assert!(array(&mut Reader::new(&huge)).is_err());
+        assert!(array_prefix(&huge, 0, huge.len(), false).is_err());
+    }
+
+    #[test]
+    fn lz4_psb_with_zero_width_empty_string_table_parses_fully() {
+        let p = Psb::new(3, Value::Dict(vec![("answer".into(), Value::int(7))]));
+        let mut bytes = p.build().unwrap();
+        let table = u32_at(&bytes, 16).unwrap() as usize;
+        assert_eq!(&bytes[table..table + 3], &[0x0D, 0, 0x0D]);
+        bytes[table + 2] = 0x0C;
+        assert_eq!(Psb::parse(&bytes).unwrap().root, p.root);
+        assert!(strings_only(&bytes).is_ok());
+        let compressed = wrap(Shell::Lz4, bytes).unwrap();
+        assert_eq!(Psb::parse(&compressed).unwrap().root, p.root);
+    }
 
     fn d(items: &[(&str, Value)]) -> Value {
         Value::Dict(items.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())

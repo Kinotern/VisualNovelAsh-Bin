@@ -31,6 +31,10 @@ pub mod ks;
 pub mod layered;
 pub mod live2d;
 pub mod msg;
+pub mod mstand;
+mod motion_preview;
+mod motion_scene;
+pub mod motion_catalog;
 pub mod names;
 pub mod ops;
 pub mod override_rules;
@@ -39,6 +43,7 @@ pub mod pimg;
 pub mod pimg_io;
 pub mod port;
 pub mod psb;
+mod psb_keys;
 #[cfg(test)]
 mod samples;
 pub mod save;
@@ -87,6 +92,13 @@ mod samples_pimg;
 #[cfg(test)]
 #[path = "../test/samples_all.rs"]
 mod samples_all;
+
+#[cfg(test)]
+#[path = "../test/samples_purestation.rs"]
+mod samples_purestation;
+#[cfg(test)]
+#[path = "../test/samples_purestation_patch.rs"]
+mod samples_purestation_patch;
 
 /// 插件接口：直接调用和隔着 DLL 的接口调用，结果要一样。
 #[cfg(test)]

@@ -230,7 +230,7 @@ impl Game for KrkrGame {
                 .with_context(|| trf!("未找到内嵌文件 {exe_name}\\{file_name}", "embedded file {exe_name}\\{file_name} not found"))?;
             let read = file.read_encoding.or(codepage(settings, SET_READ_ENCODING)?).or(game.encoding);
             let write = codepage(settings, SET_WRITE_ENCODING)?;
-            let (old, _) = ops::to_text_opts(&file.name, &file.bytes, read, game.psb_key, &game.datapack_iv)?;
+            let (old, _) = game.script_text(&file.name, &file.bytes, read)?;
             let saved_text = if ops::detect_member(&file.name, &file.bytes) == Kind::Tjs2 && old.is_empty() {
                 text.replace("\r\n", "\n")
             } else {
@@ -264,7 +264,7 @@ impl Game for KrkrGame {
             .with_context(|| trf!("{} 不匹配 {} 里的成员", "{} matches no member of {}", rel.display(), arc.name()))?;
         let name = arc.entry(member)?.name.clone();
         let old_bytes = arc.read(member)?;
-        let (old, _) = ops::to_text_opts(&name, &old_bytes, read, game.psb_key, &game.datapack_iv)?;
+        let (old, _) = game.script_text(&name, &old_bytes, read)?;
         let saved_text =
             if ops::detect_member(&name, &old_bytes) == Kind::Tjs2 && old.is_empty() { text.replace("\r\n", "\n") } else { restore_newlines(text, &old)? };
         crate::fsx::write(&edit.saved, saved_text.as_bytes())?;

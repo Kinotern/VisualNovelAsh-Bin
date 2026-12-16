@@ -1362,7 +1362,7 @@ fn scr_export(game: &Game, arcs: &[String], read: Option<Codepage>, only: &[Stri
             return Ok(false);
         }
         let b = arc.read(i)?;
-        let (text, note) = ops::to_text_opts(name, &b, read, game.psb_key, &game.datapack_iv)?;
+        let (text, note) = game.script_text(name, &b, read)?;
         fsx::write(&text_path(dir, name)?, text.as_bytes())?;
         if let Some(note) = note {
             // 文本按读取编码存在无法解码的字节时报错；TJS2 回退反汇编仅作提示。
@@ -1452,7 +1452,7 @@ fn import_scripts_inner(game: &Game, arcs: &[String], read: Option<Codepage>, wr
                 vnab_core::log::path(&file, &game.bases())
             )
         );
-        ops::from_text_opts(name, &old, &exact_text(&file, raw)?, read, write, game.psb_key, &game.datapack_iv)
+        game.script_from_text(name, &old, &exact_text(&file, raw)?, read, write)
     })
 }
 

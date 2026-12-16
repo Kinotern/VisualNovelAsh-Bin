@@ -113,7 +113,7 @@ pub fn is_text(head: &[u8]) -> bool {
 /// 脚本里用 `Array.load`、`Dictionary` 读的表和定义（`.txt`、`.csv`、`.ini`、`.func`、`.json`）、KAG 的动画、立绘、声音的附属定义
 /// （`.asd`、`.pos`、`.stand`、`.sinfo`、`.sli`、`.dref`），以及引擎签名 `.sig` 与控制台/异常日志 `.log`。
 pub const TEXT_EXTENSIONS: &[&str] =
-    &["ks", "tjs", "txt", "csv", "ini", "cf", "cfu", "kep", "func", "json", "asd", "anm", "pos", "stand", "sinfo", "stage", "sli", "dref", "sig", "log"];
+    &["ks", "tjs", "txt", "csv", "ini", "cf", "cfu", "kep", "func", "json", "asd", "anm", "pos", "stand", "mstand", "sinfo", "stage", "sli", "dref", "sig", "log"];
 
 /// 吉里吉里 Z 的 exe 里两种读取编码的写法（TextStream.cpp：`DefaultReadEncoding`，只认这两种，别的报 Unsupported）。
 const READ_ENCODINGS: [(&str, Codepage); 2] = [("Shift_JIS", Codepage::Cp932), ("UTF-8", Codepage::Utf8)];

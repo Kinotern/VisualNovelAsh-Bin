@@ -1890,6 +1890,10 @@ mod tests {
         // 修改已有 PE（模拟另存为覆盖）：仅重解析被改写文件，内容实时更新。
         let pe_b2 = pe_with_resources(&[], &[(127, b"updated_b1.xp3\0"), (139, b"mode=2b\0")]);
         std::fs::write(&exe_b, &pe_b2).unwrap();
+        // PE测试样本长度相同；显式推进mtime，避免快速写入落在同一文件系统时钟刻度。
+        let file=std::fs::OpenOptions::new().write(true).open(&exe_b).unwrap();
+        file.set_modified(std::time::SystemTime::now()+std::time::Duration::from_secs(1)).unwrap();
+        drop(file);
         let (g5, n5) = scan_incremental(&t.0, &mut cache).unwrap();
         assert_eq!(n5, 1);
         let grp_b = g5.iter().find(|g| g.exe_name == "game_b.exe").unwrap();

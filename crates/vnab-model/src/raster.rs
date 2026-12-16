@@ -39,7 +39,7 @@ pub struct Draw {
     pub masks: Vec<(Vec<usize>, bool)>,
     /// 只当遮罩，自己不画。
     pub hidden: bool,
-    /// 不画贴图，而是把下面已经画好的打上这么大（像素）的马赛克。
+    /// 用贴图alpha遮住下面画面的马赛克，数值为格子大小（像素）。
     pub mosaic: f32,
     /// 只画正面。
     pub cull: bool,
@@ -195,6 +195,8 @@ struct Band<'a> {
     top: usize,
     rows: usize,
     px: &'a mut [[f32; 4]],
+    /// 连续马赛克共用普通绘制完成时的快照，不能采到先前马赛克的结果。
+    mosaic_source: Option<Vec<[f32; 4]>>,
 }
 
 impl Band<'_> {
@@ -257,6 +259,7 @@ impl Band<'_> {
             self.mosaic(p, &covered);
             return;
         }
+        self.mosaic_source = None;
         let tex = p.texture;
         let unit_color = d.multiply == [1.0, 1.0, 1.0] && d.screen == [0.0, 0.0, 0.0];
         let opacity = d.opacity;
@@ -332,21 +335,20 @@ impl Band<'_> {
 
     /// 把网格盖住的地方打上马赛克（取格子中心的颜色）。
     fn mosaic(&mut self, p: &Prepared<'_>, covered: &dyn Fn(usize) -> f32) {
-        let before = self.px.to_vec();
+        let before = self.mosaic_source.get_or_insert_with(|| self.px.to_vec());
         let opacity = p.draw.opacity.clamp(0.0, 1.0);
         for t in &p.triangles {
-            fill(t, self.width, self.top, self.rows, |i, _, _| {
+            fill(t, self.width, self.top, self.rows, |i, u, v| {
                 let (x, y) = (i % self.width, self.top + i / self.width);
                 let cell = |v: usize| ((v as f32 / p.draw.mosaic).floor() * p.draw.mosaic + p.draw.mosaic / 2.0) as usize;
                 let y = cell(y).clamp(self.top, self.top + self.rows - 1) - self.top;
-                let m = opacity * covered(i);
+                let m = opacity * covered(i) * p.texture.sample_alpha(t.level, u, v);
                 if m <= 0.0 {
                     return;
                 }
                 if let (Some(o), Some(s)) = (self.px.get_mut(i), before.get(y * self.width + cell(x).min(self.width - 1))) {
-                    for k in 0..4 {
-                        o[k] += (s[k] - o[k]) * m;
-                    }
+                    // 预乘场景的RGBA共同乘遮罩，再source-over；透明采样不能擦掉底图。
+                    blend(Blend::Normal, o, s.map(|c| c * m));
                 }
             });
         }
@@ -410,7 +412,7 @@ pub fn render(width: u32, height: u32, draws: &[Draw], textures: &[Texture]) -> 
     let mut px = vec![[0f32; 4]; w * h];
     px.par_chunks_mut((band * w).max(1)).enumerate().for_each(|(n, px)| {
         let rows = px.len() / w.max(1);
-        let mut b = Band { width: w, top: n * band, rows, px };
+        let mut b = Band { width: w, top: n * band, rows, px, mosaic_source: None };
         let mut cache = vec![MaskSlot::Uncomputed; unique_masks.len()];
         for p in &all {
             b.draw(p, &all, &unique_masks, &mut cache);
@@ -484,6 +486,28 @@ mod tests {
         assert!(render(8, 8, &[Draw { texture: 5, ..quad(0.0, 0.0, 8.0, 8.0) }], &tex).is_err());
         assert!(render(8, 8, &[Draw { masks: vec![(vec![3], false)], ..quad(0.0, 0.0, 8.0, 8.0) }], &tex).is_err());
         assert!(render(8, 8, &[Draw { points: vec![[f32::NAN, 0.0]; 4], ..quad(0.0, 0.0, 8.0, 8.0) }], &tex).is_err());
+    }
+
+    #[test]
+    fn mosaic_uses_texture_alpha_and_original_scene() {
+        let tex = [solid([255, 255, 255, 255]), solid([255, 255, 255, 0])];
+        let red = Draw { multiply: [1.0, 0.0, 0.0], ..quad(0.0, 0.0, 8.0, 8.0) };
+        let blue = Draw { multiply: [0.0, 0.0, 1.0], ..quad(4.0, 0.0, 2.0, 8.0) };
+        let mosaic = Draw { mosaic: 8.0, ..quad(0.0, 0.0, 8.0, 8.0) };
+        let transparent = Draw { texture: 1, ..mosaic.clone() };
+        let unchanged = render(8, 8, &[red.clone(), blue.clone(), transparent], &tex).unwrap();
+        assert_eq!(px(&unchanged, 1, 1), [255, 0, 0, 255]);
+        let changed = render(8, 8, &[red.clone(), blue.clone(), mosaic.clone()], &tex).unwrap();
+        assert_eq!(px(&changed, 1, 1), [0, 0, 255, 255]);
+        // 第一层将(6,4)变蓝；第二层4像素格仍应读原始红色，而非前一层结果。
+        let second = Draw { mosaic: 4.0, ..quad(4.0, 0.0, 4.0, 8.0) };
+        let image = render(8, 8, &[red, blue, mosaic.clone(), second], &tex).unwrap();
+        assert_eq!(px(&image, 5, 1), [255, 0, 0, 255]);
+        // 场景采样为透明时，不能把网格内已有的红色擦掉。
+        let left = Draw { multiply: [1.0, 0.0, 0.0], ..quad(0.0, 0.0, 4.0, 8.0) };
+        let image = render(8, 8, &[left, mosaic], &tex).unwrap();
+        assert_eq!(px(&image, 1, 1), [255, 0, 0, 255]);
+        assert_eq!(px(&image, 6, 1), [0, 0, 0, 0]);
     }
 
     #[test]

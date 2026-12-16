@@ -8,6 +8,7 @@
 //!
 //! 参考 vnlens 的 `vnlens-engine/src/krkr`、`krkrz_hxv4`（MIT）。
 
+mod cxdec_fs;
 pub mod native;
 pub mod plugin;
 pub mod startup;
@@ -48,6 +49,8 @@ pub enum Scheme {
     Rolling { seed: u32, period: usize },
     /// 经典 Cxdec。
     Cxdec(#[serde(with = "arc_serde")] Arc<Filter>),
+    /// Compiled CxFilterFS: hashed members are filtered; direct names bypass it.
+    CxdecFs(#[serde(with = "arc_serde")] Arc<Filter>),
     /// Hxv4 加密。
     Hxv4(#[serde(with = "arc_serde")] Arc<Keys>, #[serde(with = "arc_serde")] Arc<Filter>),
     /// NEKOPARA Vol. 1：Adler-32 四字节折叠后异或 0x1A，零值回退 0x23。
@@ -72,6 +75,7 @@ impl Scheme {
             Scheme::Pair => tr!("双字节异或", "two-byte XOR"),
             Scheme::Rolling { .. } => tr!("滚动异或", "rolling XOR"),
             Scheme::Cxdec(_) => "Cxdec",
+            Scheme::CxdecFs(_) => "Cxdec FS",
             Scheme::Hxv4(..) => "Hxv4",
         }
     }
@@ -86,6 +90,7 @@ impl Scheme {
             (Scheme::Byte { shift: a }, Scheme::Byte { shift: b }) => a == b,
             (Scheme::Rolling { seed: a, period: p }, Scheme::Rolling { seed: b, period: q }) => (a, p) == (b, q),
             (Scheme::Cxdec(a), Scheme::Cxdec(b)) => a == b,
+            (Scheme::CxdecFs(a), Scheme::CxdecFs(b)) => a == b,
             (Scheme::Hxv4(a, _), Scheme::Hxv4(b, _)) => a == b,
             _ => false,
         }
@@ -101,6 +106,7 @@ impl Scheme {
             Scheme::Byte { shift } => trf!("{}（hash >> {shift}）", "{} (hash >> {shift})", self.name()),
             Scheme::Rolling { seed, period } => trf!("{}（seed 0x{seed:08X}, period {period}）", "{} (seed 0x{seed:08X}, period {period})", self.name()),
             Scheme::Cxdec(f) => trf!("Cxdec（{}）", "Cxdec ({})", cxdec(f)),
+            Scheme::CxdecFs(f) => format!("Cxdec FS ({})", cxdec(f)),
             Scheme::Hxv4(_, f) => trf!("Hxv4（{}）", "Hxv4 ({})", cxdec(f)),
             _ => self.name().to_owned(),
         }
@@ -176,7 +182,7 @@ impl Scheme {
                 let skip = usize::try_from(offset % *period as u64)?;
                 data.iter_mut().zip(round.iter().cycle().skip(skip)).for_each(|(b, k)| *b ^= k);
             }
-            Scheme::Cxdec(f) => f.apply_hash(hash, offset, data),
+            Scheme::Cxdec(f) | Scheme::CxdecFs(f) => f.apply_hash(hash, offset, data),
             Scheme::Hxv4(_, f) => {
                 let (key, open) = key.context(tr!("Hxv4 的成员没有密钥（名字表里没有它）", "the Hxv4 member has no key (it is not in the name table)"))?;
                 f.apply_key(key, open, offset, data);
@@ -232,7 +238,7 @@ pub fn candidates(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-const KEYS_CACHE_MAGIC: &[u8] = b"VKEY0004";
+const KEYS_CACHE_MAGIC: &[u8] = b"VKEY0005";
 
 /// 在游戏目录里找全部过滤器。读不了、不认识的文件跳过；说明性的失败原因放在第二项。
 /// 结果按所有候选 PE 文件元数据缓存到本地缓存池，重复打开跳过 PE 扫描与内嵌模块解压。
@@ -244,7 +250,7 @@ pub fn recover(root: &Path) -> (Vec<Found>, Vec<String>) {
 /// 使用调用方已枚举的候选 PE 文件列表恢复过滤器（避免重复扫描目录）。
 pub fn recover_files(root: &Path, list_files: &[PathBuf]) -> (Vec<Found>, Vec<String>) {
     use rayon::prelude::*;
-    let mut stamp = vnab_core::cache::Stamp::new("krkr-keys", 5);
+    let mut stamp = vnab_core::cache::Stamp::new("krkr-keys", 6);
     stamp.path(root);
     stamp.str(vnab_core::i18n::lang_code());
     for p in list_files {
@@ -304,6 +310,14 @@ fn is_pe(p: &Path) -> bool {
 /// 一个 PE 里的过滤器。
 fn inspect(image: &Image<'_>, depth: usize, put: &mut dyn FnMut(anyhow::Result<Scheme>)) {
     let mut found_main = false;
+    match cxdec_fs::recover(image) {
+        Ok(Some(filter)) => {
+            found_main = true;
+            put(Ok(Scheme::CxdecFs(Arc::new(filter))));
+        }
+        Ok(None) => {}
+        Err(e) => put(Err(e)),
+    }
     match startup::recover(image) {
         Ok(Some(startup::Recovered::Hxv4(keys))) => match Filter::hxv4(&keys.params, &keys.table, keys.holder()) {
             Ok(f) => {

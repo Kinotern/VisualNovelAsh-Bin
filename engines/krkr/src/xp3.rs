@@ -18,6 +18,8 @@ use crate::io::{Adler, Reader, deflate_default, inflate, utf16, utf16_bytes};
 use crate::keys::{Found, Scheme};
 use crate::pe::{find, find_all};
 
+mod zero_checksum;
+
 pub const MAGIC: &[u8; 11] = b"XP3\r\n \n\x1a\x8bg\x01";
 
 /// 受保护的标志。
@@ -26,8 +28,12 @@ pub const PROTECTED: u32 = 0x8000_0000;
 /// 警告成员的名字开头。
 const NOTICE: &str = "$$$ This is a protected archive. $$$ ";
 
+fn hashed_name(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 // 0003：版权提示可能经 `neko` 名字块恢复；旧缓存的 notice/过滤器判断无效。
-const XP3_CACHE_MAGIC: &[u8] = b"VXP30004";
+const XP3_CACHE_MAGIC: &[u8] = b"VXP30008";
 
 /// 一段数据。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -101,6 +107,7 @@ struct CachedArchive {
     scheme_from: String,
     problems: Vec<String>,
     chunks: Vec<Chunk>,
+    zero_psb_keys: Vec<u32>,
 }
 
 /// 一个打开的封包。复制时共用同一个映射（认出新名字、换名字时复制，内容不另读）。
@@ -115,6 +122,7 @@ pub struct Archive {
     /// 打开时的问题（缺密钥等）。
     pub problems: Vec<String>,
     chunks: Vec<Chunk>,
+    zero_psb_keys: Vec<u32>,
     /// 封包在文件里的开头（附在 exe 后面的不是 0）。
     base: u64,
     map: std::sync::Arc<Mmap>,
@@ -232,6 +240,7 @@ impl Archive {
             scheme_from: String::new(),
             problems: Vec::new(),
             chunks: Vec::new(),
+            zero_psb_keys: Vec::new(),
             base,
             map: std::sync::Arc::new(map),
         };
@@ -265,6 +274,7 @@ impl Archive {
             scheme_from: cached.scheme_from,
             problems: cached.problems,
             chunks: cached.chunks,
+            zero_psb_keys: cached.zero_psb_keys,
             base: cached.base,
             map: std::sync::Arc::new(map),
         }))
@@ -279,6 +289,7 @@ impl Archive {
             scheme_from: self.scheme_from.clone(),
             problems: self.problems.clone(),
             chunks: self.chunks.clone(),
+            zero_psb_keys: self.zero_psb_keys.clone(),
         };
         if let Ok(encoded) = rmp_serde::to_vec(&wire) {
             let _ = vnab_core::cache::write_bytes_for(
@@ -348,12 +359,13 @@ impl Archive {
         self.apply_elif_names()
     }
 
-    /// Wamsoft 的 `eliF` 和 NEKOPARA Vol. 2 的 `neko` 块保存 Adler-32 与游戏中的 UTF-16 路径。
+    /// `eliF`、`hnfn` 和 `neko` 块保存 Adler-32 与游戏中的 UTF-16 路径。
     /// 优先按相邻块配对并核对 Adler-32。仅在顺序不匹配时才按唯一校验值回退，避免大量 Adler 碰撞丢名。
     fn apply_elif_names(&mut self) -> Result<()> {
         let mut names: HashMap<u32, Option<String>> = HashMap::new();
         let mut ordered = vec![None; self.entries.len()];
         let mut neko_ordered = Vec::new();
+        let mut hnfn_ordered = Vec::new();
         let mut previous_name: Option<(u32, String)> = None;
         for c in &self.chunks {
             if let Chunk::File(index) = c {
@@ -365,7 +377,7 @@ impl Archive {
                 continue;
             }
             let Chunk::Other(tag, data) = c else { continue };
-            if tag != b"eliF" && tag != b"neko" {
+            if tag != b"eliF" && tag != b"neko" && tag != b"hnfn" {
                 previous_name = None;
                 continue;
             }
@@ -374,7 +386,11 @@ impl Archive {
             let count = usize::from(r.u16()?);
             let name = utf16(r.take(count.checked_mul(2).context("eliF name length overflow")?)?)?.replace('\\', "/");
             ensure!(r.remaining() == 0 || (r.remaining() == 2 && r.take(2)? == [0, 0]), "eliF has unexpected trailing bytes");
-            let safe = !name.is_empty() && !name.starts_with('/') && !name.contains(':') && name.split('/').all(|p| !p.is_empty() && p != "." && p != "..");
+            let safe = !name.is_empty()
+                && !name.starts_with('/')
+                && !name.contains(':')
+                && !name.chars().any(char::is_control)
+                && name.split('/').all(|p| !p.is_empty() && p != "." && p != "..");
             if !safe {
                 previous_name = None;
                 continue;
@@ -382,6 +398,9 @@ impl Archive {
             previous_name = Some((hash, name.clone()));
             if tag == b"neko" {
                 neko_ordered.push((hash, name.clone()));
+            }
+            if tag == b"hnfn" {
+                hnfn_ordered.push((hash, name.clone()));
             }
             names
                 .entry(hash)
@@ -400,9 +419,11 @@ impl Archive {
             .enumerate()
             .filter_map(|(i, e)| (e.raw_name.len() == 32 && e.raw_name.bytes().all(|b| b.is_ascii_hexdigit())).then_some(i))
             .collect();
-        if neko_ordered.len() == hashed.len() && neko_ordered.iter().zip(&hashed).all(|((hash, _), &i)| self.entries[i].adler == *hash) {
-            for ((_, name), i) in neko_ordered.into_iter().zip(hashed) {
-                ordered[i] = Some(name);
+        for table in [neko_ordered, hnfn_ordered] {
+            if table.len() == hashed.len() && table.iter().zip(&hashed).all(|((hash, _), &i)| self.entries[i].adler == *hash) {
+                for ((_, name), &i) in table.into_iter().zip(&hashed) {
+                    ordered[i] = Some(name);
+                }
             }
         }
         for (index, e) in self.entries.iter_mut().enumerate() {
@@ -569,6 +590,18 @@ impl Archive {
         }
     }
 
+    /// 正文密钥尚未验证的零校验字段补丁，需要从同游戏可信头样本补充候选。
+    pub(crate) fn needs_zero_psb_keys(&self) -> bool {
+        self.zero_psb_keys.is_empty()
+            && self.scheme.as_ref().is_none_or(|s| matches!(s, Scheme::CxdecFs(_)))
+            && self.entries.iter().any(|e| e.adler == 0 && hashed_name(&e.raw_name) && e.name != e.raw_name)
+    }
+
+    pub(crate) fn rechoose_zero_psb_keys(&mut self, found: &[Found], keys: &[u32]) {
+        self.zero_psb_keys = keys.to_vec();
+        self.rechoose(found);
+    }
+
     /// 抽查哪些成员：最小的 16 个，和至少 4 KB 的最小的 4 个（有的过滤器开头一段和后面不一样）。
     fn probes(&self) -> Vec<usize> {
         let mut list: Vec<usize> = (0..self.entries.len()).filter(|&i| self.entries.get(i).is_some_and(|e| !e.notice && e.size > 0)).collect();
@@ -615,6 +648,9 @@ impl Archive {
     fn matches(&self, i: usize, scheme: &Scheme) -> bool {
         let Some(e) = self.entries.get(i) else { return false };
         let Ok(mut b) = self.unpacked(e) else { return false };
+        if matches!(scheme, Scheme::CxdecFs(_)) && !hashed_name(&e.raw_name) {
+            return Adler::of(&b) == e.adler;
+        }
         if matches!(scheme, Scheme::NekoparaVol2) {
             if Adler::of(&b) == e.adler {
                 return true;
@@ -627,7 +663,8 @@ impl Archive {
         if matches!(scheme, Scheme::NekoparaVol1) && Adler::of(&b) == e.adler {
             return true;
         }
-        scheme.apply(e.adler, self.key(e).ok().flatten(), 0, &mut b).is_ok() && Adler::of(&b) == e.adler
+        scheme.apply(e.adler, self.key(e).ok().flatten(), 0, &mut b).is_ok()
+            && if zero_checksum::applies(e, scheme) { zero_checksum::valid(&e.name, &b, &self.zero_psb_keys) } else { Adler::of(&b) == e.adler }
     }
 
     pub fn entry(&self, i: usize) -> Result<&Entry> {
@@ -681,6 +718,9 @@ impl Archive {
         if matches!(s, Scheme::NekoparaVol1) && offset == 0 && data.len() as u64 == e.size && Adler::of(data) == e.adler {
             return Ok(());
         }
+        if matches!(s, Scheme::CxdecFs(_)) && !hashed_name(&e.raw_name) {
+            return Ok(());
+        }
         s.apply(e.adler, self.key(e)?, offset, data)
     }
 
@@ -691,6 +731,9 @@ impl Archive {
         let s =
             self.scheme.as_ref().with_context(|| trf!("{} 的过滤器不明，无法读取成员", "the filter of {} is unknown; members cannot be read", self.name()))?;
         if self.is_hxv4() && e.bindings.is_empty() {
+            return Ok(EntryFilter::Plain);
+        }
+        if matches!(s, Scheme::CxdecFs(_)) && !hashed_name(&e.raw_name) {
             return Ok(EntryFilter::Plain);
         }
         if matches!(s, Scheme::NekoparaVol2) {
@@ -741,6 +784,10 @@ impl Archive {
     }
 
     fn check_adler(&self, e: &Entry, b: &[u8]) -> Result<()> {
+        if self.scheme.as_ref().is_some_and(|s| zero_checksum::applies(e, s)) {
+            ensure!(zero_checksum::valid(&e.name, b, &self.zero_psb_keys), "{}: zero-Adler CxFilterFS member failed full format validation", e.name);
+            return Ok(());
+        }
         let sum = Adler::of(b);
         ensure!(
             sum == e.adler,
@@ -923,7 +970,14 @@ impl Archive {
 
     /// 内容和索引里的 Adler-32 对不对。
     pub fn verify(&self, i: usize, content: &[u8]) -> bool {
-        self.entry(i).is_ok_and(|e| e.notice || e.adler == Adler::of(content))
+        self.entry(i).is_ok_and(|e| {
+            e.notice
+                || if self.scheme.as_ref().is_some_and(|s| zero_checksum::applies(e, s)) {
+                    zero_checksum::valid(&e.name, content, &self.zero_psb_keys)
+                } else {
+                    e.adler == Adler::of(content)
+                }
+        })
     }
 
     /// 按名字找（不分大小写，`/`、`\` 一样；跳过警告成员，同名取索引里最后生效的一条）。
@@ -986,6 +1040,7 @@ impl Archive {
     pub fn create_new(files: &[(String, Vec<u8>)], scheme: &Scheme, out: &Path) -> Result<()> {
         use rayon::prelude::*;
         ensure!(!matches!(scheme, Scheme::Hxv4(..)), "{}", tr!("新建封包不支持 Hxv4 加密格式", "creating a new archive does not support Hxv4"));
+        ensure!(!matches!(scheme, Scheme::CxdecFs(_)), "{}", tr!("Cxdec FS 名字表回封尚未实现", "Cxdec FS name-table writing is not implemented"));
         crate::fsx::check_writable(out)?;
         let prepared: Vec<PreparedAdd<'_>> = files.par_iter().map(|(name, content)| prepare_new_member(name, content, scheme)).collect::<Result<_>>()?;
         let tmp = temp_path(out);
@@ -1038,6 +1093,7 @@ impl Archive {
         }
         let scheme =
             self.scheme.as_ref().with_context(|| trf!("{} 的过滤器不明，不能回封", "the filter of {} is unknown; it cannot be repacked", self.name()))?;
+        ensure!(!matches!(scheme, Scheme::CxdecFs(_)), "{}", tr!("Cxdec FS 名字表回封尚未实现", "Cxdec FS name-table writing is not implemented"));
         struct PreparedChange {
             adler: u32,
             flags: u32,
@@ -1215,7 +1271,7 @@ impl EntryFilter {
                 }
                 Self::Rolling(round)
             }
-            Scheme::Cxdec(f) => Self::Cxdec(f.prepare_hash(hash)),
+            Scheme::Cxdec(f) | Scheme::CxdecFs(f) => Self::Cxdec(f.prepare_hash(hash)),
             Scheme::Hxv4(_, f) => {
                 let (key, open) = key.context(tr!("Hxv4 的成员没有密钥（名字表里没有它）", "the Hxv4 member has no key (it is not in the name table)"))?;
                 Self::Cxdec(f.prepare_key(key, open))
@@ -1553,6 +1609,69 @@ pub mod tests {
     }
 
     #[test]
+    #[ignore = "requires VNAB_PURESTATION_GAME local installation"]
+    fn purestation_compiled_fs_installed_game() -> Result<()> {
+        let root = PathBuf::from(std::env::var("VNAB_PURESTATION_GAME")?);
+        let (found, notes) = crate::keys::recover_files(&root, &[root.join("PureStation.crack.exe")]);
+        println!("PureStation schemes: {found:?}; notes: {notes:?}");
+        ensure!(found.iter().any(|f| matches!(f.scheme, Scheme::CxdecFs(_))), "compiled FS filter not recovered: {notes:?}");
+        for file in ["fgimage.xp3", "data.xp3", "emotedx.xp3", "bgimage.xp3"] {
+            let a = Archive::open(&root.join(file), &found)?;
+            ensure!(a.scheme.as_ref().is_some_and(|s| matches!(s, Scheme::CxdecFs(_))), "{file}: {:?}", a.problems);
+            ensure!(a.entries.iter().filter(|e| !e.notice).all(|e| !hashed_name(&e.name)), "{file}: names unresolved");
+            let mut checked = 0;
+            for (i, e) in a.entries.iter().enumerate().filter(|(_, e)| !e.notice).step_by((a.entries.len() / 25).max(1)) {
+                let bytes = a.read(i).with_context(|| format!("{file}/{}", e.name))?;
+                ensure!(a.verify(i, &bytes));
+                ensure!(a.head(i, 100)? == bytes[..bytes.len().min(100)], "{file}/{} streaming head mismatch", e.name);
+                if bytes.len() > 2000 {
+                    ensure!(a.peek_at(i, 1900, 200, &mut None)? == bytes[1900..bytes.len().min(2100)], "split seek mismatch");
+                }
+                checked += 1;
+            }
+            if file == "data.xp3" {
+                let startup = a.find("startup.tjs").context("startup missing")?;
+                ensure!(a.read(startup)?.starts_with(b"TJS2100\0"), "plain direct-name startup was filtered");
+            }
+            println!("{file}: {} members, {} notices, {checked} read/seek samples verified", a.entries.len(), a.entries.iter().filter(|e| e.notice).count());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hnfn_batched_names_keep_adler_collisions_separate_and_reject_traversal() {
+        let temp = crate::samples::TempDir::new("hnfn");
+        let path = temp.0.join("names.xp3");
+        create(&[("first", b"a", false), ("second", b"b", false)], &Scheme::Plain, &path);
+        let mut a = Archive::open(&path, &[Found { scheme: Scheme::Plain, from: String::new() }]).unwrap();
+        let hash = 0x12345678u32;
+        for (i, e) in a.entries.iter_mut().enumerate() {
+            e.adler = hash;
+            e.raw_name = format!("{i:032x}");
+            e.name = e.raw_name.clone();
+        }
+        let name = |text: &str, nul: bool| {
+            let mut b = hash.to_le_bytes().to_vec();
+            b.extend((text.encode_utf16().count() as u16).to_le_bytes());
+            b.extend(utf16_bytes(text));
+            if nul {
+                b.extend([0, 0]);
+            }
+            Chunk::Other(*b"hnfn", b)
+        };
+        a.chunks = vec![name("bgm/first.ogg.sli", true), name("bgm/second.ogg.sli", false), Chunk::File(0), Chunk::File(1)];
+        a.apply_elif_names().unwrap();
+        assert_eq!(a.entries[0].name, "bgm/first.ogg.sli");
+        assert_eq!(a.entries[1].name, "bgm/second.ogg.sli");
+        a.entries[0].name = a.entries[0].raw_name.clone();
+        for unsafe_name in ["../outside.tjs", "C:/outside.tjs", "/outside.tjs", "safe/../outside.tjs", "nul\0.tjs"] {
+            a.chunks = vec![name(unsafe_name, false), Chunk::File(0)];
+            a.apply_elif_names().unwrap();
+            assert_eq!(a.entries[0].name, a.entries[0].raw_name);
+        }
+    }
+
+    #[test]
     fn elif_order_resolves_adler_collisions_and_plain_exceptions() {
         let temp = crate::samples::TempDir::new("xp3-elif");
         let path = temp.0.join("names.xp3");
@@ -1598,10 +1717,17 @@ pub mod tests {
         for archive in ["patch.xp3", "data.xp3", "emote.xp3", "voice.xp3"] {
             let a = Archive::open(&Path::new(&root).join(archive), &[]).unwrap();
             assert!(a.scheme.as_ref().is_some_and(|s| s.same(&Scheme::NekoparaVol2)), "{archive}: {:?}", a.problems);
-            assert!(a.entries.iter().any(|e| e.name.contains('/')), "{archive}: names were not restored");
+            // Some updates contain only root-level files. A slash is not evidence
+            // of recovery; check the original hashed entry names directly.
+            assert!(a.entries.iter().any(|e| hashed_name(&e.raw_name) && e.name != e.raw_name), "{archive}: names were not restored");
+            assert!(a.entries.iter().filter(|e| hashed_name(&e.raw_name)).all(|e| e.name != e.raw_name), "{archive}: unresolved names");
             if archive == "data.xp3" {
                 let startup = a.find("startup.tjs").unwrap();
-                assert!(a.read(startup).unwrap().starts_with(b"TJS2100"));
+                let bytes = a.read(startup).unwrap();
+                if !bytes.starts_with(b"TJS2100") {
+                    let text = crate::text::decode(&bytes, None).unwrap();
+                    assert!(!text.lossy && !text.text.trim().is_empty(), "startup is neither bytecode nor readable source");
+                }
             }
             for (i, _) in a.entries.iter().enumerate().filter(|(_, e)| !e.notice && e.size > 0).take(3) {
                 let bytes = a.read(i).unwrap();

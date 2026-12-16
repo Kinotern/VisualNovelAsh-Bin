@@ -262,6 +262,9 @@ pub struct Game {
     pub mounts: Vec<crate::autopath::Mount>,
     /// PSB 解密密钥；显式设置优先，NEKOPARA Vol. 1/2 可由已验证的 XP3 方案自动选择。
     pub psb_key: Option<u32>,
+    /// 正常解析失败后才探测；实例内共享候选，不写入用户的显式密钥设置。
+    inferred_psb_keys: std::sync::OnceLock<Vec<u32>>,
+    motion_catalog: std::sync::Mutex<Option<Arc<crate::motion_catalog::Catalog>>>,
     /// 用户指定的 DataPack（`.dat`）AES-CBC IV（`--datapack-iv` / 设置 `datapack_iv`）。
     pub datapack_iv: Vec<u8>,
     /// KAG 的宏、函数（用到才读；支持取消，取消结果不写入缓存）。
@@ -346,7 +349,36 @@ impl Game {
 
     /// 用当前游戏配置的 `psb_key` 解析 PSB（未指定时走默认解析）。
     pub fn parse_psb(&self, b: &[u8]) -> Result<crate::psb::Psb> {
-        crate::psb::Psb::parse_key(b, self.psb_key)
+        crate::psb_keys::parse(b, self.psb_key, || self.inferred_psb_keys.get_or_init(|| crate::psb_keys::discover(&self.archives)).clone())
+    }
+
+    /// 人物和 CG 的定义索引，浏览器与图库共享；取消或读错时不缓存半成品。
+    pub fn motion_catalog(&self, task: &Task) -> Result<Arc<crate::motion_catalog::Catalog>> {
+        task.check()?;
+        let mut cached = self.motion_catalog.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(value) = &*cached {
+            return Ok(value.clone());
+        }
+        let value = Arc::new(crate::motion_catalog::Catalog::load(self, task)?);
+        task.check()?;
+        *cached = Some(value.clone());
+        Ok(value)
+    }
+
+    /// 浏览、差异比较和文本导出共用同一 PSB 解析规则。
+    pub fn script_text(&self, name: &str, bytes: &[u8], read: Option<vnab_core::encoding::Codepage>) -> Result<(String, Option<String>)> {
+        if ops::detect_member(name, bytes) == ops::Kind::Psb {
+            return Ok((self.parse_psb(bytes)?.to_text(), None));
+        }
+        ops::to_text_opts(name, bytes, read, self.psb_key, &self.datapack_iv)
+    }
+
+    /// 保留原 PSB 的实际加密方式；推导密钥不覆盖用户设置。
+    pub fn script_from_text(
+        &self, name: &str, old: &[u8], new: &str, read: Option<vnab_core::encoding::Codepage>, write: Option<vnab_core::encoding::Codepage>,
+    ) -> Result<Option<Vec<u8>>> {
+        let key = if ops::detect_member(name, old) == ops::Kind::Psb { self.parse_psb(old)?.crypt.map(|c| c.key).or(self.psb_key) } else { self.psb_key };
+        ops::from_text_opts(name, old, new, read, write, key, &self.datapack_iv)
     }
 
     fn open_full(root: Option<PathBuf>, work: Option<PathBuf>, recover: bool, opts: OpenOptions, task: &Task) -> Result<Self> {
@@ -450,6 +482,18 @@ impl Game {
                         a.rechoose(&filters);
                         *hit = false;
                         task.advance(1);
+                    }
+                }
+            }
+        }
+        // 零Adler补丁的正文加密PSB仍须用同游戏已校验的头密钥完整解析。
+        if list.iter().any(Archive::needs_zero_psb_keys) {
+            let keys = crate::psb_keys::discover_refs(list.iter().filter(|a| a.scheme.is_some()));
+            if !keys.is_empty() {
+                for (archive, hit) in list.iter_mut().zip(&mut from_cache) {
+                    if archive.needs_zero_psb_keys() {
+                        archive.rechoose_zero_psb_keys(&filters, &keys);
+                        *hit = false;
                     }
                 }
             }
@@ -755,6 +799,8 @@ impl Game {
             same_as_base_cache: std::sync::Mutex::new(HashMap::new()),
             mounts,
             psb_key,
+            inferred_psb_keys: std::sync::OnceLock::new(),
+            motion_catalog: std::sync::Mutex::new(None),
             datapack_iv,
             world: std::sync::Mutex::new(None),
             dref_index: std::sync::OnceLock::new(),

@@ -496,11 +496,66 @@ pub fn load(g: &Arc<Game>, cache: &Cache, loc: &Loc, read: Option<Codepage>, tas
                 Ok(c)
             } else if emote::is_motion(&psb) {
                 let psb = Arc::new(psb);
-                let p = emote::Package { model: emote::Model::open(&psb)?, psb };
-                emote_content(&p, &line, task, mk)
+                match emote::Model::open(&psb) {
+                    Ok(model) => emote_content(&emote::Package { model, psb }, &line, task, mk),
+                    Err(error) => {
+                        if let Some(member) = place(g, &src)
+                            && let Some((title, state)) = crate::motion_preview::state_for_member(g, member, task)?
+                        {
+                            let cache = Cache::default();
+                            let package = state.package(g, &cache, task)?;
+                            let play = state.play(&package)?;
+                            let image = package.still_with_values(&play, &state.values, 2048, task)?;
+                            let info = line("E-mote", "", "", "", &[title.clone(), format!("{}×{}", image.width, image.height)]);
+                            let mut content = mk(bytes, info, Body::Image(vec![Frame { width: image.width, height: image.height, channels: 4, pixels: image.rgba, delay_ms: 0 }]));
+                            let (text, tree, _) = psb.to_text_tree_and_lines(TABLE_MAX, &[]);
+                            content.merged = Some(Box::new(vnab_core::browse::Merged {
+                                info: tr!("原始 PSB 结构", "Original PSB structure").into(), notes: Vec::new(),
+                                body: Body::text_with_tree(lines(&text), None, Some(tree)).with_syntax(vnab_core::browse::TextSyntax::ValueTree),
+                            }));
+                            content.notes.push(trf!("默认组合：{title}；其他服装与表情可在立绘查看器选择", "Default combination: {title}; choose other outfits and expressions in the sprite viewer"));
+                            content.merge_inspect(emote::inspect(&package.model));
+                            return Ok(content);
+                        }
+                        if let Ok(Some(part)) = emote::part::preview(psb.clone())
+                            && let Ok(model) = emote::Model::open(&part)
+                        {
+                            let package = emote::Package { model, psb: Arc::new(part) };
+                            let play = crate::motion_preview::play(&package, None)?;
+                            if let Ok(image) = package.still(&play, 2048, task) {
+                                let info = line(tr!("E-mote 部件预览", "E-mote part preview"), "", "", "", &[format!("{}×{}", image.width, image.height)]);
+                                let mut content = mk(bytes, info, Body::Image(vec![Frame { width: image.width, height: image.height, channels: 4, pixels: image.rgba, delay_ms: 0 }]));
+                                let (text, tree, _) = psb.to_text_tree_and_lines(TABLE_MAX, &[]);
+                                content.merged = Some(Box::new(vnab_core::browse::Merged {
+                                    info: tr!("原始 PSB 结构", "Original PSB structure").into(), notes: Vec::new(),
+                                    body: Body::text_with_tree(lines(&text), None, Some(tree)).with_syntax(vnab_core::browse::TextSyntax::ValueTree),
+                                }));
+                                content.notes.push(tr!("仅显示当前文件的部件，尚未合成为完整人物。", "Only this file's parts are shown; this is not a complete character.").into());
+                                content.merge_inspect(emote::inspect(&package.model));
+                                return Ok(content);
+                            }
+                            task.check()?;
+                        }
+                        // 无绘图入口的控制数据仍可检查原结构。
+                        let (text, tree, _) = psb.to_text_tree_and_lines(TABLE_MAX, &[]);
+                        let mut content = mk(bytes, line("E-mote", "", "", "", &[]), Body::text_with_tree(lines(&text), None, Some(tree)).with_syntax(vnab_core::browse::TextSyntax::ValueTree));
+                        content.notes.push(trf!("无法单独显示此模型：{error:#}", "This model cannot be displayed independently: {error:#}"));
+                        content.notes.push(tr!("没有找到可验证的完整组合定义；这里显示原始结构。", "No verified complete model definition was found; the original structure is shown here.").into());
+                        Ok(content)
+                    }
+                }
             } else {
                 script_content(g, &src, embedded_file.as_deref(), &name, bytes, kind, Some(psb), forced_read, task, (&line, mk))
             }
+        }
+        Kind::Text if ext_of(&name) == "mstand" => {
+            let mut content = script_content(g, &src, embedded_file.as_deref(), &name, bytes.clone(), kind, None, forced_read, task, (&line, &mk))?;
+            let decoded = text::decode(b, forced_read.or(g.encoding))?;
+            match crate::mstand::parse(&decoded.text) {
+                Ok(definition) => content.merge_inspect(definition.inspect()),
+                Err(error) => content.notes.push(trf!("人物定义无法解析：{error:#}", "cannot parse character definition: {error:#}")),
+            }
+            Ok(content)
         }
         // `.dref` 本身是纯文本叠图定义文件（非独立图片）：默认以文本阅读/修改打开，可合成时在 `Content::merged` 附带合成预览图供切换查看。
         // `.asd`（KAG 动画定义脚本）：若能找到伴生底图，直接按序列帧动画与原生循环指令播放，原始脚本文本挂在 `merged` 中随时切换查看。
@@ -1105,7 +1160,7 @@ fn script_content(
         let (txt, tree, line_hits) = p.to_text_tree_and_lines(TABLE_MAX, &target_paths);
         (txt, None, (!tree.nodes.is_empty()).then_some(tree), line_hits)
     } else {
-        let (txt, l) = ops::to_text_opts(name, &bytes, read, g.psb_key, &g.datapack_iv)?;
+        let (txt, l) = g.script_text(name, &bytes, read)?;
         (txt, l, None, Vec::new())
     };
     let list = lines(&full);
@@ -1295,7 +1350,7 @@ fn update_diff(g: &Game, src: &Source<'_>, new_lines: &[String], read: Option<Co
         let old_arc = g.archive(oa)?;
         let old_name = old_arc.entry(oi)?.name.clone();
         let old_bytes = old_arc.read(oi)?;
-        let (old_text, _) = ops::to_text_opts(&old_name, &old_bytes, read, g.psb_key, &g.datapack_iv)?;
+        let (old_text, _) = g.script_text(&old_name, &old_bytes, read)?;
         Ok(vnab_core::diff::diff_lines(&lines(&old_text), new_lines, base_name))
     })();
     match res {

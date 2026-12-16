@@ -329,11 +329,13 @@ impl Context<'_> {
         let tint = combine_color(outer.color, outer.tint);
         for (i, l) in m.layers.iter().enumerate().skip(1) {
             let Some(x) = live.get(i) else { continue };
-            if l.kind == 1 && !x.null && l.shape == 0 {
+            if l.kind == 1 && !x.null && l.shape == 0 && x.state.coord.iter().all(|v| v.is_finite()) {
                 let p = warped(x.chain.as_ref(), [x.state.coord[0], x.state.coord[1]]);
                 self.shapes.entry(l.label.clone()).or_insert(p);
             }
-            if !x.state.visible || x.null {
+            // 某些作者导出明确保存NaN坐标：GPU没有可覆盖的屏幕几何。
+            // 保留原始帧/检视告警；不要改成0把附件画到另一处。
+            if !x.state.visible || x.null || !x.state.coord.iter().all(|v| v.is_finite()) {
                 continue;
             }
             let group = match (&x.source, l.kind) {
@@ -625,12 +627,11 @@ impl Context<'_> {
         }
         let mode = x.blend & 0xF;
         let blend = match mode {
-            0 => Blend::Normal,
+            0 | 6 => Blend::Normal,
             1 => Blend::Add,
             2 | 5 => Blend::Subtract,
             3 => Blend::Multiply,
             4 => Blend::Screen,
-            // 6 是清透明度，别的没见过：都做不了。
             other => bail!("{}", trf!("图层 {} 的混合方式 {other} 不支持", "layer {} uses unsupported blend mode {other}", l.label)),
         };
         let tint = if matches!(mode, 2 | 3 | 5) { NO_COLOR } else { tint };
@@ -654,7 +655,9 @@ impl Context<'_> {
             masks: Vec::new(),
             // 只当遮罩的、空白的不画。
             hidden: blank || !matches!(l.kind, 0 | 6 | 10),
-            mosaic: 0.0,
+            // 驱动将模式6延后，用该纹理的alpha遮住像素化的场景。
+            // 这里先标记，View::place按预览宽度换算格子大小。
+            mosaic: if mode == 6 { 1.0 } else { 0.0 },
             cull: false,
         };
         self.items.push(Item { draw, z: s.coord[2], node: x.node, blank });
@@ -708,7 +711,11 @@ impl Context<'_> {
                 }
             }
         }
-        order.sort_by(|a, b| self.depth(*a).total_cmp(&self.depth(*b)));
+        // 模式6在普通场景完成后处理；重排完成后再给模板建立下标。
+        order.sort_by(|a, b| {
+            let mosaic = |i: usize| self.items[i].draw.mosaic > 0.0;
+            mosaic(*a).cmp(&mosaic(*b)).then_with(|| self.depth(*a).total_cmp(&self.depth(*b)))
+        });
         let mut place = vec![usize::MAX; self.items.len()];
         for (k, i) in order.iter().enumerate() {
             if let Some(p) = place.get_mut(*i) {
@@ -852,6 +859,47 @@ mod tests {
     use super::super::tests::*;
     use super::*;
     use crate::psb::{Psb, Value};
+
+    #[test]
+    fn mosaic_pass_follows_color_and_remaps_stencil() {
+        let model = Model::open(&sample()).unwrap();
+        let values = Variables::new();
+        let mut cx = Context { model: &model, variables: &values, items: Vec::new(), nodes: Vec::new(), shapes: HashMap::new() };
+        // 即使马赛克在最底部，也必须在普通图层之后画；遮罩下标随排序移动。
+        cx.items = vec![
+            Item { draw: Draw { mosaic: 1.0, texture: 0, ..Draw::default() }, z: -10.0, node: Some(0), blank: false },
+            Item { draw: Draw { texture: 1, ..Draw::default() }, z: 10.0, node: None, blank: false },
+            Item { draw: Draw { texture: 2, ..Draw::default() }, z: 20.0, node: None, blank: false },
+        ];
+        cx.nodes.push(Node { kind: 1, parent: None, items: vec![2] });
+        let scene = cx.finish(vec![0, 1]);
+        assert_eq!(scene.draws.iter().map(|d| d.texture).collect::<Vec<_>>(), [1, 2, 0]);
+        assert!(scene.draws[1].hidden);
+        assert_eq!(scene.draws[2].masks, [(vec![1], false)]);
+    }
+
+    #[test]
+    fn invalid_layout_coordinates_do_not_poison_other_draws() {
+        let icon = || key(0.0, 2, &[("mask", Value::int(0)), ("src", Value::str("src/body/a"))]);
+        let child = layer_of("attachment", 0, vec![icon()], Vec::new(), &[]);
+        let bad = layer_of("authored_nan", 2, vec![key(0.0, 2, &[("mask", Value::int(2)), ("coord", list(&[f64::NAN, f64::NAN, 0.0]))])], vec![child], &[]);
+        let good = layer_of("valid", 0, vec![icon()], Vec::new(), &[]);
+        let motion = d(&[
+            ("layer", Value::List(vec![bad, good])),
+            ("lastTime", f(1.0)),
+            ("loopTime", f(-1.0)),
+            ("parameterize", Value::Null),
+            ("parameter", Value::List(Vec::new())),
+            ("priority", Value::List(Vec::new())),
+        ]);
+        let mut p = sample();
+        *p.root.pick_mut(&[crate::psb::Step::Key("object".into())]).unwrap() = d(&[("all", d(&[("motion", d(&[("top", motion)]))]))]);
+        let model = Model::open(&p).unwrap();
+        let scene = evaluate(&model, "all", "top", 0.0, &Variables::new()).unwrap();
+        assert_eq!(scene.draws.iter().filter(|d| !d.hidden).count(), 1);
+        assert!(scene.draws.iter().flat_map(|d| d.points.iter().flatten()).all(|v| v.is_finite()));
+        assert!(super::super::inspect(&model).warnings.iter().any(|s| s.contains("NaN")));
+    }
 
     #[test]
     fn patches_and_colors() {
