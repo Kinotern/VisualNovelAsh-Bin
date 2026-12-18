@@ -788,7 +788,7 @@ impl ViewerCache {
 }
 
 fn gallery_cache_key(game: &Game) -> String {
-    let mut stamp = vnab_core::cache::Stamp::new("krkr-gallery", 11);
+    let mut stamp = vnab_core::cache::Stamp::new("krkr-gallery", 12);
     stamp.path(&game.root);
     stamp.str(vnab_core::i18n::lang_code());
     stamp.str(game.encoding.map_or("none", vnab_core::encoding::Codepage::name));
@@ -824,6 +824,7 @@ impl Viewer {
         use rayon::prelude::*;
         task.check()?;
         let cache = Cache::default();
+        task.stage(tr!("读取图库索引", "Reading gallery index"), 0);
         let cache_key = gallery_cache_key(game);
         let scope = vnab_core::cache::Scope::engine("krkr", vnab_core::cache::kind::GALLERY);
         if let Some(raw) = vnab_core::cache::read_bytes(scope, &cache_key, GALLERY_CACHE_MAGIC)
@@ -895,20 +896,25 @@ impl Viewer {
             catalog.entries.iter().filter_map(|e| e.scene.as_ref()).flat_map(|s| s.images.iter().map(|m| (m.archive, m.index))).collect();
         let zh = vnab_core::i18n::zh();
         // 1. 并行识别图层表（.pbd / .txt）并一次性提取其引用的图层部件名，避免重复读盘解码。
-        type TableProbe = ((usize, usize), Vec<String>);
+        type TableProbe = ((usize, usize), crate::pimg::Pimg);
         let table_cands: Vec<(usize, usize)> = members.iter().filter(|(path, _)| matches!(ext_of(path).as_str(), "pbd" | "txt")).map(|&(_, at)| at).collect();
+        task.stage(tr!("读取图层信息", "Reading layer information"), table_cands.len() as u64);
         let probed_tables: Vec<Option<TableProbe>> = table_cands
             .par_iter()
             .map(|&(a, i)| -> Result<Option<TableProbe>> {
                 task.check()?;
-                vnab_core::i18n::with_zh(zh, || Ok(sheet::probe_table_images(game, a, i)?.map(|imgs| ((a, i), imgs))))
+                let found = vnab_core::i18n::with_zh(zh, || Ok(sheet::probe_table(game, a, i)?.map(|pimg| ((a, i), pimg))));
+                task.advance(1);
+                found
             })
             .collect::<Result<_>>()?;
         let mut tables: HashSet<(usize, usize)> = HashSet::new();
         let mut pieces: HashSet<String> = HashSet::new();
-        for (at, imgs) in probed_tables.into_iter().flatten() {
+        let mut table_metadata = HashMap::new();
+        for (at, pimg) in probed_tables.into_iter().flatten() {
             tables.insert(at);
-            pieces.extend(imgs.into_iter().map(|n| leaf(&n).to_lowercase()));
+            pieces.extend(pimg.layers.iter().filter_map(|l| l.resource.as_deref()).map(|n| leaf(n).to_lowercase()));
+            table_metadata.insert(at, pimg);
         }
         // 2. 并行探测大体积 `.psb` / `.mtn` 动作模型，避免逐个串行解析 PSB。
         let motion_cands: Vec<(usize, usize)> = members
@@ -927,11 +933,14 @@ impl Viewer {
                 }
             })
             .collect();
+        task.stage(tr!("识别动画资源", "Identifying animations"), motion_cands.len() as u64);
         let motion_hits: HashSet<(usize, usize)> = motion_cands
             .par_iter()
             .map(|&(a, i)| -> Result<Option<(usize, usize)>> {
                 task.check()?;
-                vnab_core::i18n::with_zh(zh, || Ok(probe_motion_member(game, a, i)?.then_some((a, i))))
+                let found = vnab_core::i18n::with_zh(zh, || Ok(probe_motion_member(game, a, i)?.then_some((a, i))));
+                task.advance(1);
+                found
             })
             .collect::<Result<Vec<_>>>()?
             .into_iter()
@@ -939,6 +948,7 @@ impl Viewer {
             .collect();
         // 3. 提前加载 `.stand` / `charlist*` / `cglist*` / `movielist*`，让非传统补丁包（如 adult / omake / uncensored / patch_append*）
         //    内的立绘、事件 CG 与动画 CG 都能精准归位，不再落入 Other。
+        task.stage(tr!("读取立绘定义", "Reading sprite definitions"), 0);
         let index = Stands::load_task(game, task)?;
         let cg_movies = load_movie_cg_names(game);
         let cg_index = load_cg_index(game);
@@ -1051,7 +1061,19 @@ impl Viewer {
                 groups.extend(list);
                 used = done;
             }
-            groups.extend(families(&used, game, &tables, &cg_index, &cg_movies, kind == Kind::Event, kind == Kind::MovieCg, &title, &list, task)?);
+            groups.extend(families(
+                &used,
+                game,
+                &tables,
+                &table_metadata,
+                &cg_index,
+                &cg_movies,
+                kind == Kind::Event,
+                kind == Kind::MovieCg,
+                &title,
+                &list,
+                task,
+            )?);
             for g in &mut groups[start..] {
                 g.shelf = kind.shelf();
             }
@@ -1069,6 +1091,8 @@ impl Viewer {
             }
         }
         let groups = merged;
+        task.check()?;
+        task.stage(tr!("保存图库索引", "Saving gallery index"), 0);
         if let Ok(encoded) = ViewerCache::from_groups(&groups).to_bytes() {
             let _ = vnab_core::cache::write_bytes_for(scope, &cache_key, GALLERY_CACHE_MAGIC, &encoded, &game.root);
         }
@@ -1397,15 +1421,18 @@ fn stands(
     }
     let files_vec: Vec<String> = unique_files.into_iter().collect();
     let zh = vnab_core::i18n::zh();
+    task.stage(tr!("读取表情与服装", "Reading expressions and outfits"), files_vec.len() as u64);
     let parsed_list: Vec<(String, Option<Arc<Sinfo>>)> = files_vec
         .par_iter()
         .map(|file| -> Result<(String, Option<Arc<Sinfo>>)> {
             task.check()?;
-            vnab_core::i18n::with_zh(zh, || {
+            let found = vnab_core::i18n::with_zh(zh, || {
                 let at = game.find(file).with_context(|| trf!("找不到 {file}", "{file} not found"))?;
                 let s = Sinfo::parse(&read_text(game, at)?).with_context(|| file.clone())?;
                 Ok((file.clone(), (!s.is_empty()).then(|| Arc::new(s))))
-            })
+            });
+            task.advance(1);
+            found
         })
         .collect::<Result<_>>()?;
     let sinfo_map: HashMap<String, Option<Arc<Sinfo>>> = parsed_list.into_iter().collect();
@@ -1477,6 +1504,9 @@ fn probe_motion_member(game: &Game, a: usize, i: usize) -> Result<bool> {
     }
     if !crate::psb::is_psb(&game.picture_head(a, i, 64)?) {
         return Ok(false);
+    }
+    if let Some(metadata) = sheet::psb_metadata(game, a, i)? {
+        return Ok(emote::is_motion(&metadata));
     }
     let psb = game.parse_psb(&game.picture(a, i)?).with_context(|| arc.entries.get(i).map_or_else(String::new, |e| e.name.clone()))?;
     Ok(emote::is_motion(&psb))
@@ -1675,9 +1705,11 @@ fn variant_own(game: &Game, pimg: &crate::pimg::Pimg, visible: &[String], exclus
 
 /// 若事件 CG 的 `.pimg` 包含多张全画幅可见互斥层（如 `k01.pimg` 内的 `k01`/`k01r1`/`k01u1`…），
 /// 或被 `cglist.csv` 显式列出差分组合，将其展开为多个可选差分，同时保留完整图层面板。
-fn expand_cg_pimg_variants(game: &Game, cache: &Cache, at: (usize, usize), cglist: &[Vec<String>]) -> Option<Vec<Picture>> {
-    let sheet = sheet::open(game, cache, at.0, at.1).ok()??;
-    let pimg = &sheet.pimg;
+fn expand_cg_pimg_variants(
+    game: &Game, cache: &Cache, at: (usize, usize), cglist: &[Vec<String>], metadata: Option<&crate::pimg::Pimg>,
+) -> Option<Vec<Picture>> {
+    let loaded = if metadata.is_none() { sheet::pimg_metadata(game, cache, at.0, at.1).ok()? } else { None };
+    let pimg = metadata.or(loaded.as_ref())?;
     let member = &game.archives.get(at.0)?.entries.get(at.1)?.name;
     if let Some(variants) = named_cg_variants(pimg, member, cglist) {
         let mut out = Vec::new();
@@ -1789,8 +1821,8 @@ fn expand_cg_pimg_variants(game: &Game, cache: &Cache, at: (usize, usize), cglis
 /// 动画 CG 按 `movielist*` 场景键归并（仅用于查看器浏览展示）。
 #[allow(clippy::too_many_arguments)]
 fn families(
-    used: &HashSet<(usize, usize)>, game: &Game, tables: &HashSet<(usize, usize)>, cg_index: &CgIndex, cg_movies: &HashSet<String>, is_event: bool,
-    is_movie_cg: bool, title: &str, list: &[Listed], task: &Task,
+    used: &HashSet<(usize, usize)>, game: &Game, tables: &HashSet<(usize, usize)>, table_metadata: &HashMap<(usize, usize), crate::pimg::Pimg>,
+    cg_index: &CgIndex, cg_movies: &HashSet<String>, is_event: bool, is_movie_cg: bool, title: &str, list: &[Listed], task: &Task,
 ) -> Result<Vec<Group>> {
     use rayon::prelude::*;
     let expanded_map: HashMap<(usize, usize), Vec<Picture>> = if is_event {
@@ -1798,14 +1830,17 @@ fn families(
             list.iter().filter_map(|(_, _, at)| (!used.contains(at) && (member_ext(game, *at) == "pimg" || tables.contains(at))).then_some(*at)).collect();
         let zh = vnab_core::i18n::zh();
         type ExpandedCg = ((usize, usize), Vec<Picture>);
+        task.stage(tr!("整理 CG 差分", "Organizing CG variants"), cands.len() as u64);
         let found: Vec<Option<ExpandedCg>> = cands
             .par_iter()
             .map(|&at| -> Result<Option<ExpandedCg>> {
                 task.check()?;
-                vnab_core::i18n::with_zh(zh, || {
+                let found = vnab_core::i18n::with_zh(zh, || {
                     let local = Cache::default();
-                    Ok(expand_cg_pimg_variants(game, &local, at, &cg_index.variants).map(|pics| (at, pics)))
-                })
+                    Ok(expand_cg_pimg_variants(game, &local, at, &cg_index.variants, table_metadata.get(&at)).map(|pics| (at, pics)))
+                });
+                task.advance(1);
+                found
             })
             .collect::<Result<_>>()?;
         found.into_iter().flatten().collect()
@@ -1911,7 +1946,7 @@ impl Gallery for Viewer {
     /// 图库照封包与 `pic\new` 建：各封包的路径、大小、修改时间、`--orig` 开关与 `pic\new` 下全部文件，加上插件的版本。
     fn stamp(&self) -> Option<String> {
         let orig = vnab_core::workplace::originals_only();
-        let mut s = format!("krkr-gallery-v11 {} orig={}", env!("CARGO_PKG_VERSION"), u8::from(orig));
+        let mut s = format!("krkr-gallery-v12 {} orig={}", env!("CARGO_PKG_VERSION"), u8::from(orig));
         for a in &self.game.archives {
             let m = std::fs::metadata(&a.path).ok()?;
             let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
@@ -2491,6 +2526,33 @@ mod tests {
     }
 
     #[test]
+    fn cg_variants_reuse_probed_structure() {
+        let dir = crate::samples::TempDir::new("cg-table-reuse");
+        let text = "#layer_type\tname\tleft\ttop\twidth\theight\ttype\topacity\tvisible\tlayer_id\n\t\t\t\t4\t4\n0\tAa\t0\t0\t4\t4\t0\t255\t1\t1\n0\tBa\t0\t0\t4\t4\t0\t255\t1\t2\n";
+        crate::xp3::tests::create(
+            &[("ev101a.txt", text.as_bytes(), false), ("ev102a.txt", b"not a layer table", false)],
+            &crate::keys::Scheme::Plain,
+            &dir.0.join("data.xp3"),
+        );
+        let game = Game::open(Some(dir.0.clone()), None).unwrap();
+        let at = game.find("ev101a.txt").unwrap();
+        let table = sheet::probe_table(&game, at.0, at.1).unwrap().unwrap();
+        let cache = Cache::default();
+        let original = expand_cg_pimg_variants(&game, &cache, at, &[], None).unwrap();
+        assert_eq!(original.len(), 2);
+        // A supplied structure is used directly, rather than reparsing the member.
+        let other = game.find("ev102a.txt").unwrap();
+        assert!(expand_cg_pimg_variants(&game, &cache, other, &[], None).is_none());
+        let reused = expand_cg_pimg_variants(&game, &cache, other, &[], Some(&table)).unwrap();
+        assert_eq!(original.iter().map(|p| &p.name).collect::<Vec<_>>(), reused.iter().map(|p| &p.name).collect::<Vec<_>>());
+        for picture in reused {
+            let Shape::PimgVariant { visible, exclusive, .. } = picture.shape else { panic!() };
+            assert_eq!(visible.len(), 1);
+            assert_eq!(exclusive.len(), 2);
+        }
+    }
+
+    #[test]
     fn groups_from_folders_and_definitions() {
         let _ui = crate::UI_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let was = crate::i18n::zh();
@@ -2655,3 +2717,7 @@ mod samples {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../test/samples_cafestella.rs"]
+mod cafestella_tests;

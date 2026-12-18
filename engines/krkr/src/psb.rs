@@ -833,6 +833,32 @@ impl Psb {
 
     /// 解析；`key` 是加密的密钥（头没加密、只有内容加密的推不出来，要给）。
     pub fn parse_key(b: &[u8], key: Option<u32>) -> Result<Self> {
+        Self::parse_key_inner(b, key, None)
+    }
+
+    /// Structure prefix for unwrapped v2/v3 documents. Other layouts retain
+    /// the complete parser. Resource bytes start after every required table.
+    pub(crate) fn metadata_len(b: &[u8], total: u64) -> Option<usize> {
+        if !b.starts_with(MAGIC) {
+            return None;
+        }
+        let version = u16::from_le_bytes(b.get(4..6)?.try_into().ok()?);
+        if !matches!(version, 2 | 3) || b.get(6..8)? != [0, 0] {
+            return None;
+        }
+        let h = Header::parse(version, b.get(8..header_size(version))?).ok()?;
+        let end = h.chunk_data as usize;
+        (end <= 16 << 20 && end as u64 <= total && h.valid(version, end) && h.sum_ok(version)).then_some(end)
+    }
+
+    /// Index-only view: resource references are validated but payloads are empty.
+    /// Keep local to metadata probing; preview and editing use parse_key instead.
+    pub(crate) fn parse_metadata(b: &[u8], total: u64, key: Option<u32>) -> Result<Self> {
+        ensure!(Self::metadata_len(b, total) == Some(b.len()), "invalid PSB metadata prefix");
+        Self::parse_key_inner(b, key, Some(usize::try_from(total)?))
+    }
+
+    fn parse_key_inner(b: &[u8], key: Option<u32>, metadata_total: Option<usize>) -> Result<Self> {
         let (shell, data) = unwrap_shell(b)?;
         ensure!(data.starts_with(MAGIC), "{}", tr!("不是 PSB", "not a PSB file"));
         let mut head = reader(&data, 4)?;
@@ -863,7 +889,7 @@ impl Psb {
             let list = o.into_iter().zip(n).map(|(o, n)| {
                 let at = child(start as usize, o)?;
                 let end = child(at, n)?;
-                ensure!(end <= data.len(), "{}", tr!("PSB 的资源块超出了文件", "PSB resource runs past the file"));
+                ensure!(end <= metadata_total.unwrap_or(data.len()), "{}", tr!("PSB 的资源块超出了文件", "PSB resource runs past the file"));
                 Ok((at, end))
             });
             Ok((list.collect::<Result<_>>()?, r.pos()))
@@ -894,8 +920,15 @@ impl Psb {
         let sorted = src.sorted.get();
         // 资源块重叠的坏数据：总量不该比文件大很多。
         let total: usize = main.iter().chain(&more).map(|(s, e)| e - s).fold(0, usize::saturating_add);
-        ensure!(total <= budget, "{}", tr!("PSB 的资源块大得不正常", "PSB resources are implausibly large"));
-        let take = |list: &[(usize, usize)]| list.iter().map(|&(s, e)| data.get(s..e).unwrap_or_default().to_vec()).collect();
+        let resource_budget = metadata_total.map_or(budget, |len| len.saturating_mul(256).min(1 << 30) + (1 << 16));
+        ensure!(total <= resource_budget, "{}", tr!("PSB 的资源块大得不正常", "PSB resources are implausibly large"));
+        let take = |list: &[(usize, usize)]| {
+            if metadata_total.is_some() {
+                vec![Vec::new(); list.len()]
+            } else {
+                list.iter().map(|&(s, e)| data.get(s..e).unwrap_or_default().to_vec()).collect()
+            }
+        };
         let (resources, extras) = (take(&main), take(&more));
         Ok(Self { shell, version, flags, crypt, root, resources, extras, names, strings, layout: Layout { sorted, ..layout } })
     }
@@ -2190,6 +2223,28 @@ mod tests {
 
     fn d(items: &[(&str, Value)]) -> Value {
         Value::Dict(items.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
+    }
+
+    #[test]
+    fn metadata_prefix_skips_pixels_but_preserves_structure_and_validates_ranges() {
+        for version in [2, 3] {
+            let mut p = sample(version);
+            p.resources[0].resize(8 << 20, 7);
+            let bytes = p.build().unwrap();
+            let end = Psb::metadata_len(&bytes[..header_size(version)], bytes.len() as u64).unwrap();
+            assert!(end < bytes.len() / 100);
+            let full = Psb::parse(&bytes).unwrap();
+            let metadata = Psb::parse_metadata(&bytes[..end], bytes.len() as u64, None).unwrap();
+            assert_eq!(full.root, metadata.root);
+            assert_eq!(full.resources.len(), metadata.resources.len());
+            assert!(metadata.resources.iter().all(Vec::is_empty));
+            assert!(Psb::parse_metadata(&bytes[..end - 1], bytes.len() as u64, None).is_err());
+            assert!(Psb::parse_metadata(&bytes[..end], end as u64, None).is_err());
+            let mut encrypted = bytes[..header_size(version)].to_vec();
+            encrypted[6] = 1;
+            assert!(Psb::metadata_len(&encrypted, bytes.len() as u64).is_none());
+        }
+        assert!(Psb::metadata_len(b"mdf\0", 100).is_none());
     }
 
     fn sample(version: u16) -> Psb {

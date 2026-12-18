@@ -112,7 +112,7 @@ pub struct ScriptRules {
 }
 
 /// KiriKiri 引擎内核（`TVPLoadGraphic`）原生支持的无扩展名位图扩展名族。
-pub(crate) const CORE_IMAGE_EXTS: [&str; 9] = ["bmp", "dib", "jpg", "jpeg", "png", "tlg", "tlg5", "tlg6", "jxr"];
+pub(crate) const CORE_IMAGE_EXTS: [&str; 10] = ["bmp", "dib", "jpeg", "jpg", "jif", "png", "tlg", "tlg5", "tlg6", "jxr"];
 
 /// 扫描已挂载且生效的脚本成员，经 TJS AST 提取并核实本游戏真实启用的覆盖规则。
 ///

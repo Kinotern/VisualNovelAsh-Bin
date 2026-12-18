@@ -118,8 +118,8 @@ pub fn is_table(game: &Game, a: usize, i: usize) -> Result<bool> {
     })
 }
 
-/// 一次性判断成员是否为图层表并提取其引用的图层图片名（避免先 `is_table` 再 `table_images` 重复读盘解码）。
-pub(crate) fn probe_table_images(game: &Game, a: usize, i: usize) -> Result<Option<Vec<String>>> {
+/// Probe a table once and retain its structure for CG variant indexing.
+pub(crate) fn probe_table(game: &Game, a: usize, i: usize) -> Result<Option<Pimg>> {
     let arc = game.archive(a)?;
     let e = arc.entry(i)?;
     match ext_of(&e.name).as_str() {
@@ -128,7 +128,7 @@ pub(crate) fn probe_table_images(game: &Game, a: usize, i: usize) -> Result<Opti
                 return Ok(None);
             }
             let found = open_from_datapack(&e.name, &arc.read(i)?)?;
-            Ok(found.map(|s| s.pimg.layers.into_iter().filter_map(|l| l.resource).collect()))
+            Ok(found.map(|s| s.pimg))
         }
         "txt" => {
             let head = arc.head(i, 64)?;
@@ -140,7 +140,7 @@ pub(crate) fn probe_table_images(game: &Game, a: usize, i: usize) -> Result<Opti
                 return Ok(None);
             }
             let found = open_from_text(&e.name, &t)?;
-            Ok(found.map(|s| s.pimg.layers.into_iter().filter_map(|l| l.resource).collect()))
+            Ok(found.map(|s| s.pimg))
         }
         _ => Ok(None),
     }
@@ -169,6 +169,24 @@ pub fn table_images(game: &Game, a: usize, i: usize) -> Result<Vec<String>> {
     let cache = Cache::default();
     let found = open(game, &cache, a, i)?;
     Ok(found.map(|s| s.pimg.layers.into_iter().filter_map(|l| l.resource).collect()).unwrap_or_default())
+}
+
+/// Index-only PSB structure; no empty resource payload escapes into render/edit
+/// caches. Unsupported layouts and failed fast probes use the full parser.
+pub(crate) fn psb_metadata(game: &Game, a: usize, i: usize) -> Result<Option<Psb>> {
+    let arc = game.archive(a)?;
+    let head = game.picture_head(a, i, 64)?;
+    let total = game.picture_tag(a, i).1.map_or(arc.entry(i)?.size, |(_, size)| size);
+    let Some(end) = Psb::metadata_len(&head, total) else { return Ok(None) };
+    let prefix = if end <= head.len() { head[..end].to_vec() } else { game.picture_head(a, i, end)? };
+    Ok(Psb::parse_metadata(&prefix, total, game.psb_key).ok())
+}
+
+pub(crate) fn pimg_metadata(game: &Game, cache: &Cache, a: usize, i: usize) -> Result<Option<Pimg>> {
+    if let Some(metadata) = psb_metadata(game, a, i)? {
+        return if pimg::is_pimg(&metadata) { Pimg::parse(&metadata).map(Some) } else { Ok(None) };
+    }
+    Ok(open(game, cache, a, i)?.map(|s| s.pimg))
 }
 
 /// 一个成员里的图层；不是的给 None。
@@ -242,9 +260,9 @@ mod tests {
         let ui_at = game.find("uipsd/afterstory_cn.pbd").unwrap();
         let layer_at = game.find("fgimage/hero.pbd").unwrap();
         assert!(!is_table(&game, ui_at.0, ui_at.1).unwrap());
-        assert!(probe_table_images(&game, ui_at.0, ui_at.1).unwrap().is_none());
+        assert!(probe_table(&game, ui_at.0, ui_at.1).unwrap().is_none());
         assert!(is_table(&game, layer_at.0, layer_at.1).unwrap());
-        assert!(probe_table_images(&game, layer_at.0, layer_at.1).unwrap().is_some());
+        assert!(probe_table(&game, layer_at.0, layer_at.1).unwrap().is_some());
         let index = crate::viewer::Viewer::new(&game).unwrap().index();
         let labels: Vec<&str> = index.iter().flat_map(|g| g.items.iter().map(|i| i.label.as_str())).collect();
         assert!(!labels.iter().any(|s| s.contains("afterstory")));

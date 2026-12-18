@@ -7,7 +7,7 @@
 //! * `.pos`：照游戏的 `override.tjs`（改写的 `KAGLayer.loadImages`）：`[底图, a, b]`，画布是底图，这张图原样拷贝
 //!   （`faceCopyFunc` 是 `copyRect`）到左 b、上 a 的地方。
 //!
-//! 名字没写扩展名的照引擎补上它认的图片扩展名去找（靠踩：几个都在就报错）。
+//! 省略扩展名时按原生图像处理器优先序查找，第一个存在的成员生效。
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -22,8 +22,6 @@ use crate::psb::Psb;
 use crate::tjsdata::{self, Data};
 use crate::{sheet, text, xp3};
 
-/// 引擎认的图片扩展名（`TVPLoadGraphic` 内核登记表，统一引用 [`crate::override_rules::CORE_IMAGE_EXTS`]）。
-/// 没写扩展名的名字逐个补上去找；只能有一个在。
 /// 留着多少个解析好的 PSB（连着看同一个立绘或批量查询分层 CG 详情时不用反复重解）。
 const KEEP: usize = 12;
 /// 部分的混合方式：原样拷贝（最下面一张，`copyRect`）。
@@ -126,36 +124,14 @@ fn offset(b: &[u8]) -> Result<Option<(i64, i64)>> {
     }
 }
 
-/// 按名字找图片成员：写了扩展名的照写的；没写的补上引擎认的扩展名去找。
-/// 当多个不同扩展名的同名图并存（如补丁包用 `.tlg` 覆盖原封包的 `.png`）时，按自动搜索路径挂载优先级（后挂上的补丁包优先）裁决；
-/// 只有同一挂载层级仍无法区分时才报错。
+/// Explicit extensions are exact storage lookups. Without an extension the
+/// native loader walks the graphic-handler table, newest registration first.
+/// Game::find already applies verified script aliases and mount overrides.
 pub fn find_image(game: &Game, name: &str) -> Result<Option<(usize, usize)>> {
     if !ext_of(name).is_empty() {
         return Ok(game.find(name));
     }
-    let found: Vec<(&str, (usize, usize))> =
-        crate::override_rules::CORE_IMAGE_EXTS.iter().filter_map(|e| Some((*e, game.find(&format!("{name}.{e}"))?))).collect();
-    match found.as_slice() {
-        [] => Ok(None),
-        [(_, at)] => Ok(Some(*at)),
-        many => {
-            let best_rank = many.iter().map(|&(_, (a, i))| game.mount_rank(a, i)).max().unwrap_or(0);
-            let mut winners: Vec<(&str, (usize, usize))> = Vec::new();
-            for &(e, at @ (a, i)) in many {
-                if game.mount_rank(a, i) == best_rank && !winners.iter().any(|(_, existing)| *existing == at) {
-                    winners.push((e, at));
-                }
-            }
-            if let [(_, at)] = winners.as_slice() {
-                return Ok(Some(*at));
-            }
-            let list: Vec<String> = winners.iter().map(|(e, _)| format!("{name}.{e}")).collect();
-            bail!(
-                "{}",
-                trf!("{name} 没写扩展名，有几个同名的图：{}（引擎取哪个没有依据）", "{name} has no extension and several pictures match: {}", list.join("、"))
-            )
-        }
-    }
+    Ok(crate::override_rules::CORE_IMAGE_EXTS.iter().rev().find_map(|e| game.find(&format!("{name}.{e}"))))
 }
 
 /// 一个成员的拼法；不是图的给 None。
@@ -474,6 +450,26 @@ mod tests {
         // 循环 .dref 必须报错，不能无限递归。
         let (ca, ci) = g.find("cyc_a.dref").unwrap();
         assert!(plan(&g, &c, ca, ci).is_err());
+    }
+
+    #[test]
+    fn extensionless_images_follow_native_order_and_explicit_names_stay_exact() {
+        let dir = crate::samples::TempDir::new("image-order");
+        let png = crate::images::to_png(&Image { width: 1, height: 1, rgba: vec![1, 2, 3, 255] }).unwrap();
+        crate::xp3::tests::create(
+            &[("hero.png", &png, false), ("hero.tlg", &png, false), ("other.jpg", &png, false), ("other.jpeg", &png, false)],
+            &crate::keys::Scheme::Plain,
+            &dir.0.join("data.xp3"),
+        );
+        let game = Game::open(Some(dir.0.clone()), None).unwrap();
+        let chosen = |name| {
+            let (a, i) = find_image(&game, name).unwrap().unwrap();
+            game.archives[a].entries[i].name.clone()
+        };
+        assert_eq!(chosen("hero"), "hero.tlg");
+        assert_eq!(chosen("hero.png"), "hero.png");
+        assert_eq!(chosen("other"), "other.jpg");
+        assert!(find_image(&game, "missing").unwrap().is_none());
     }
 
     #[test]
