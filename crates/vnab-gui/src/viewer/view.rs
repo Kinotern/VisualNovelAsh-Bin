@@ -718,9 +718,9 @@ impl Viewer {
     /// 空页签提示文案。
     fn empty_page_note(&self) -> (String, String) {
         let title = match self.page {
-            Shelf::Sprite => tr!("这个游戏没有立绘", "This game has no sprites"),
-            Shelf::Cg => tr!("这个游戏没有 CG", "This game has no CG"),
-            Shelf::Other => tr!("这个游戏没有其他图", "This game has no other pictures"),
+            Shelf::Sprite => tr!("未找到可显示的立绘", "No displayable sprites found"),
+            Shelf::Cg => tr!("未找到可显示的 CG", "No displayable CG found"),
+            Shelf::Other => tr!("未找到其他图像", "No other pictures found"),
         }
         .to_owned();
         let note = match self.page {
@@ -732,7 +732,7 @@ impl Viewer {
                 "引擎按游戏自己的数据（CG 鉴赏表、事件 CG 的定义或目录）没有找到 CG。",
                 "The engine found no CG in the game's own data (CG gallery table, event picture definitions or folders)."
             ),
-            Shelf::Other => tr!("立绘与 CG 之外无其他图像。", "No images other than sprites and CG."),
+            Shelf::Other => tr!("当前资源中没有识别到其他图像。", "No other pictures were identified in the available resources."),
         }
         .to_owned();
         (title, note)
@@ -874,7 +874,14 @@ impl Viewer {
                 1,
                 cx,
             )))
-            .child(self.facet_rows(cx))
+            .child(
+                crate::scrollbar::area_with("viewer-facets", &self.facets_scroll)
+                    .max_h(relative(0.45))
+                    .flex_shrink_0()
+                    .min_h_0()
+                    .pr(px(crate::scrollbar::GUTTER))
+                    .child(self.facet_rows(cx)),
+            )
             .child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().child(self.search.clone())).child(muted(if shown == all {
                 trf!("{all} 张", "{all}")
             } else {

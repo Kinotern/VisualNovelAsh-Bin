@@ -217,6 +217,28 @@ pub fn parse_name_table(text: &str) -> Vec<NameRow> {
 }
 
 /// 背景表（原文）里的图名：照引擎的读法，逗号分隔，第一格是 `○` 的行才算；第二格是地点名，后面是图名。
+pub fn parse_backgrounds_with_encoding(bytes: &[u8], preferred: crate::text::Codepage) -> anyhow::Result<Vec<String>> {
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+    let mut candidates = vec![preferred];
+    candidates.extend(crate::text::CANDIDATES.into_iter().filter(|c| *c != preferred));
+    let mut matches = Vec::new();
+    for cp in candidates {
+        if !vnab_core::encoding::clean(bytes, cp) {
+            continue;
+        }
+        let images = parse_backgrounds(&crate::text::decode(bytes, cp));
+        if !images.is_empty() {
+            matches.push(images);
+        }
+    }
+    if let Some(first) = matches.first() {
+        anyhow::ensure!(matches.iter().all(|images| images == first), "background table encodings disagree");
+        return Ok(first.clone());
+    }
+    // Empty or disabled tables are valid; do not manufacture image references.
+    Ok(Vec::new())
+}
+
 pub fn parse_backgrounds(text: &str) -> Vec<String> {
     text.lines()
         .map(|l| crate::csv::split(l, ','))
@@ -273,6 +295,8 @@ pub struct Tables {
     pub cg: Vec<CgGroup>,
     /// 背景表里的图名；没有背景表时为 None。
     pub bg_list: Option<Vec<String>>,
+    /// Recovered roster entries must not expand to every bg-command argument.
+    pub bg_explicit_only: bool,
     pub names: Vec<NameRow>,
     pub refs: HashMap<String, BTreeSet<String>>,
     /// image 类别的缺省扩展名（表里的图名补它）。
@@ -586,13 +610,22 @@ pub fn build(members: &[String], t: &Tables) -> Gallery {
     // 背景：背景表里的图，以及显示过它们的命令显示的其他图（不是分槽图层组的）。
     if let Some(cells) = &t.bg_list {
         let listed: HashSet<String> = cells.iter().map(|c| c.to_lowercase()).collect();
+        let cg_members: HashSet<String> =
+            out.cg.iter().flat_map(|g| g.plans.iter()).flat_map(|i| out.plans[*i].layers.iter()).map(|s| s.to_lowercase()).collect();
         let cmds: BTreeSet<&String> = listed.iter().filter_map(|n| t.refs.get(n)).flatten().collect();
         out.backgrounds = members
             .iter()
             .filter(|m| is_image(m))
             .filter(|m| {
                 let s = stem(m).rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
-                listed.contains(&s) || (!by_name.contains_key(&s) && t.refs.get(&s).is_some_and(|c| c.iter().any(|c| cmds.contains(c))))
+                if t.bg_explicit_only {
+                    listed.contains(&s) && !cg_members.contains(&m.to_lowercase()) && !by_name.contains_key(&s)
+                } else {
+                    listed.contains(&s)
+                        || (!cg_members.contains(&m.to_lowercase())
+                            && !by_name.contains_key(&s)
+                            && t.refs.get(&s).is_some_and(|c| c.iter().any(|c| cmds.contains(c))))
+                }
             })
             .cloned()
             .collect();
@@ -622,7 +655,9 @@ pub fn build(members: &[String], t: &Tables) -> Gallery {
     // 只补入尚未被任何方案使用的成员，保留 image.lst 给出的虚拟目录供定位。
     let covered: HashSet<String> = out.plans.iter().flat_map(|p| &p.layers).map(|name| name.replace('/', "\\").to_lowercase()).collect();
     let mut loose: BTreeMap<String, Vec<&String>> = BTreeMap::new();
-    for member in members.iter().filter(|m| is_image(m)) {
+    for member in members.iter().filter(|m| {
+        is_image(m) || m.rsplit_once('.').is_some_and(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "bmp" | "webp"))
+    }) {
         if covered.contains(&member.replace('/', "\\").to_lowercase()) {
             continue;
         }
@@ -682,6 +717,18 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_tables_can_use_a_different_encoding_from_dialogue() {
+        use crate::text::{Codepage, encode_plain};
+        let csv = "○,校門,bg01a,bg01b\r\n";
+        for cp in [Codepage::Cp932, Codepage::Gbk, Codepage::Utf8] {
+            let bytes = encode_plain(csv, cp).unwrap();
+            assert_eq!(parse_backgrounds_with_encoding(&bytes, Codepage::Utf8).unwrap(), ["bg01a", "bg01b"]);
+        }
+        assert_eq!(parse_backgrounds_with_encoding("\u{feff}○,gate,bg01a\n".as_bytes(), Codepage::Cp932).unwrap(), ["bg01a"]);
+        assert!(parse_backgrounds_with_encoding(b"// disabled\n", Codepage::Gbk).unwrap().is_empty());
+    }
 
     fn preset(name: &str, frame: &str) -> Preset {
         Preset { id: 0, name: name.into(), group: "zq01".into(), frame: frame.into() }
@@ -769,6 +816,7 @@ mod tests {
             chars,
             cg: cg(&["mm7,1,1", "zz,1"]),
             bg_list: Some(vec!["room1".into(), "说明".into()]),
+            bg_explicit_only: false,
             names: vec![NameRow { id: "0".into(), name: "人物甲".into(), prefix: "zq".into(), format: String::new() }],
             refs,
             ext: "hg3".into(),
@@ -804,6 +852,9 @@ mod tests {
         let bytes = g.to_bytes(&paths);
         assert_eq!(Gallery::from_bytes(&bytes), Some((g.clone(), paths)));
         assert!(Gallery::from_bytes(&bytes[..bytes.len() - 1]).is_none());
+        let strict = Tables { bg_explicit_only: true, ..t };
+        let exact = build(&members, &strict);
+        assert_eq!(exact.backgrounds, ["room1.hg3"]);
     }
 
     /// 缺一层的 CG、预设要的层没有的立绘都不列，记进 missing；底图名不拿别的组顶替。

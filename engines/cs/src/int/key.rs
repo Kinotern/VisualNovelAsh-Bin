@@ -148,6 +148,46 @@ pub fn game_keys(game_dir: &Path) -> Result<Vec<(PathBuf, ExeKeys)>> {
     Ok(out)
 }
 
+/// Optional fallback only: bounded, non-recursive-link scan below the game.
+/// These executables are never run and their keys must match the archives.
+pub(super) fn backup_exes(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut pending = vec![(root.to_path_buf(), 0)];
+    let mut out = Vec::new();
+    let mut directories = 0;
+    while let Some((dir, depth)) = pending.pop() {
+        directories += 1;
+        ensure!(directories <= 256, "too many key-search directories; pass --name-key");
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() && depth < 2 {
+                pending.push((path, depth + 1));
+            } else if depth > 0 && kind.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+                out.push(path);
+                ensure!(out.len() <= 64, "too many key-search executables; pass --name-key");
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+pub(super) fn verified_exe_key(archives: &[&[u8]], candidates: Vec<(PathBuf, NameKey)>) -> Result<Option<(NameKey, KeySource)>> {
+    let mut tried = std::collections::HashSet::new();
+    let mut fits = Vec::new();
+    for (path, key) in candidates {
+        if tried.insert(key.0) && verify_key(archives, key).is_ok() {
+            fits.push((key, KeySource::Exe(path)));
+        }
+    }
+    ensure!(fits.len() <= 1, "several executable keys match the archives; pass --name-key");
+    Ok(fits.pop())
+}
+
 /// 用户用 `--name-key` 指定的密钥（按游戏目录）。
 static GIVEN: Mutex<BTreeMap<PathBuf, NameKey>> = Mutex::new(BTreeMap::new());
 
@@ -167,7 +207,7 @@ pub enum KeySource {
     Found,
 }
 
-/// exe 和封包的（路径、大小、修改时间）：没变就不重算。
+/// exe（包括备用候选）和封包的（路径、大小、修改时间）：没变就不重算。
 type Stamp = Vec<(PathBuf, u64, Option<std::time::SystemTime>)>;
 
 /// 游戏目录的名字密钥，见 [`game_key_source`]。
@@ -221,7 +261,8 @@ fn decode_cached_key(raw: &[u8]) -> Option<Option<(NameKey, KeySource)>> {
 /// 游戏目录的名字密钥和来源：
 /// 1. 用户指定的；
 /// 2. exe 的 `V_CODE2` 资源：几个 exe 一致就用它；不一致时拿全部封包核对（[`verify_key`]），恰好一个匹配才用；
-/// 3. exe 里没有（或都不匹配）：按封包内容签名反推（[`find_key`]），唯一才认。
+/// 3. 根目录没有密钥：有限查找子目录 EXE，必须先验证全部加密封包；
+/// 4. 仍没有匹配：按封包内容签名反推（[`find_key`]），唯一才认。
 ///
 /// 没有加密封包时是 `None`（用不着）；踩不出来报错，说明用 `--name-key` 指定。
 pub fn game_key_source(game_dir: &Path) -> Result<Option<(NameKey, KeySource)>> {
@@ -232,11 +273,29 @@ pub fn game_key_source(game_dir: &Path) -> Result<Option<(NameKey, KeySource)>> 
     }
     let exes = game_exes(game_dir)?;
     let ints = crate::game::archives(game_dir)?;
+    // Keep the normal installed-game cache fast: do not reread complete PE
+    // files on every member preview when the winning root EXE is unchanged.
+    let root_stamp: Stamp = exes
+        .iter()
+        .chain(&ints)
+        .map(|p| {
+            let m = std::fs::metadata(p).with_context(|| p.display().to_string())?;
+            Ok((p.clone(), m.len(), m.modified().ok()))
+        })
+        .collect::<Result<_>>()?;
+    if let Some((stamp, Some((key, KeySource::Exe(path))))) = CACHE.lock().unwrap_or_else(PoisonError::into_inner).get(game_dir)
+        && path.parent() == Some(game_dir)
+        && *stamp == root_stamp
+    {
+        return Ok(Some((*key, KeySource::Exe(path.clone()))));
+    }
+    let keys = game_keys(game_dir)?;
+    let backups = if keys.is_empty() && !ints.is_empty() { backup_exes(game_dir)? } else { Vec::new() };
     let mut stamp: Stamp = Vec::new();
-    let mut disk_stamp = vnab_core::cache::Stamp::new("index/cs/key", 1);
+    let mut disk_stamp = vnab_core::cache::Stamp::new("index/cs/key", 2);
     disk_stamp.module();
     disk_stamp.path(&game_dir.canonicalize().unwrap_or_else(|_| game_dir.to_path_buf()));
-    for p in exes.iter().chain(&ints) {
+    for p in exes.iter().chain(&ints).chain(&backups) {
         let m = std::fs::metadata(p).with_context(|| p.display().to_string())?;
         stamp.push((p.clone(), m.len(), m.modified().ok()));
         disk_stamp.file(p);
@@ -251,14 +310,13 @@ pub fn game_key_source(game_dir: &Path) -> Result<Option<(NameKey, KeySource)>> 
         CACHE.lock().unwrap_or_else(PoisonError::into_inner).insert(game_dir.to_path_buf(), (stamp, found.clone()));
         return Ok(found);
     }
-    let found = resolve(game_dir, &ints)?;
+    let found = resolve(&ints, keys, &backups)?;
     let _ = vnab_core::cache::write_bytes_for(KEY_CACHE_NS, &cache_key, KEY_CACHE_MAGIC, &encode_cached_key(&found), game_dir);
     CACHE.lock().unwrap_or_else(PoisonError::into_inner).insert(game_dir.to_path_buf(), (stamp, found.clone()));
     Ok(found)
 }
 
-fn resolve(game_dir: &Path, ints: &[PathBuf]) -> Result<Option<(NameKey, KeySource)>> {
-    let keys = game_keys(game_dir)?;
+fn resolve(ints: &[PathBuf], keys: Vec<(PathBuf, ExeKeys)>, backups: &[PathBuf]) -> Result<Option<(NameKey, KeySource)>> {
     if let Some((p, first)) = keys.first()
         && keys.iter().all(|(_, k)| k.name_key == first.name_key)
     {
@@ -271,6 +329,22 @@ fn resolve(game_dir: &Path, ints: &[PathBuf]) -> Result<Option<(NameKey, KeySour
         return Ok(None);
     }
     if keys.is_empty() {
+        // Backups may be unrelated or malformed. Only accept a key after
+        // checking every encrypted archive; optional bad PEs are not fatal.
+        let candidates = backups
+            .iter()
+            .filter_map(|p| {
+                if std::fs::metadata(p).ok()?.len() > 64 * 1024 * 1024 {
+                    return None;
+                }
+                let bytes = std::fs::read(p).ok()?;
+                let key = key_from_exe(&bytes).ok().flatten()?;
+                Some((p.clone(), key))
+            })
+            .collect();
+        if let Some(found) = verified_exe_key(&slices, candidates)? {
+            return Ok(Some(found));
+        }
         return Ok(Some((find_key(&slices)?, KeySource::Found)));
     }
     // 几个 exe 的密钥不同：拿封包核对，恰好一个对得上才用；都对不上再反推。

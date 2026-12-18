@@ -1,0 +1,16 @@
+game	resource	declaration	exact_payload_matches	supporting_evidence	status
+SS	e_hon02Aib.hg3	CG declaration / conditional bg reference	0		unresolved pixel source
+SS	e_hon02Aij.hg3	CG declaration / conditional bg reference	0		unresolved pixel source
+SS	e_kan08aj.hg3	CG declaration / conditional bg reference	0		unresolved pixel source
+SS	e_kan02Aa.hg3	CG declaration / conditional bg reference	0	UPDATE01.INT:e_kan02Aa.cst; 补丁\dlc\UPDATE01.INT:e_kan02Aa.cst	unresolved pixel source
+SS	e_kan02Ap.hg3	CG declaration / conditional bg reference	0	UPDATE01.INT:e_kan02Ap.cst; 补丁\dlc\UPDATE01.INT:e_kan02Ap.cst	unresolved pixel source
+SS	e_rui02Aid.hg3	CG declaration / conditional bg reference	0		unresolved pixel source
+SS	e_hon02Ab.hg3	CG declaration / conditional bg reference	0	UPDATE01.INT:e_hon02Ab.cst; 补丁\dlc\UPDATE01.INT:e_hon02Ab.cst	unresolved pixel source
+SS	e_hon02Aj.hg3	CG declaration / conditional bg reference	0	UPDATE01.INT:e_hon02Aj.cst; 补丁\dlc\UPDATE01.INT:e_hon02Aj.cst	unresolved pixel source
+SS	e_rui02Ad.hg3	CG declaration / conditional bg reference	0	UPDATE01.INT:e_rui02Ad.cst; 补丁\dlc\UPDATE01.INT:e_rui02Ad.cst	unresolved pixel source
+SS+	styuzu01il.psz	m2config.int/styuzu1l.pfl #charaname i	0	CharList wear1/wear2 @03: i rows have no condition	unresolved model payload
+SS+	styuzu01ill.psz	m2config.int/styuzu1ll.pfl #charaname i	0	CharList wear1/wear2 @03: i rows have no condition	unresolved model payload
+3	image/ev/ev_let_c06/ev_let_c06_05	list_windows.tbl extra_cgmode	0	only gallery tables contain literal reference	dangling declaration; no pixel source located
+3	image/ev/ev_let_c06/ev_let_c06_06	list_windows.tbl extra_cgmode	0	only gallery tables contain literal reference	dangling declaration; no pixel source located
+3	image/ev/ev_let_c06/ev_let_c06_07	list_windows.tbl extra_cgmode	0	only gallery tables contain literal reference	dangling declaration; no pixel source located
+3	image/ev/ev_let_c06/ev_let_c06_08	list_windows.tbl extra_cgmode	0	only gallery tables contain literal reference	dangling declaration; no pixel source located

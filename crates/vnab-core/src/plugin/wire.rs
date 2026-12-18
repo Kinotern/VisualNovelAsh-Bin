@@ -72,8 +72,9 @@ pub mod method {
     pub const GALLERY_MEDIA: u32 = 52;
     /// `Gallery::thumb`：生成单帧缩略图（`Option<FrameOut>`）。
     pub const GALLERY_THUMB: u32 = 53;
+    pub const FACETS_WITH: u32 = 54;
     pub const GALLERY_FIRST: u32 = INDEX;
-    pub const GALLERY_LAST: u32 = GALLERY_THUMB;
+    pub const GALLERY_LAST: u32 = FACETS_WITH;
     // 位置句柄方法。
     pub const LOC_CACHE_KEY: u32 = 60;
     pub const LOC_READ: u32 = 61;

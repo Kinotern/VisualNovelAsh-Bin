@@ -29,6 +29,7 @@ pub struct Loaded {
     pub models: Vec<File>,
     /// m2config 的角色差分表，按 `ca01` 等模型前缀索引。
     presets: HashMap<String, Vec<ModelPreset>>,
+    selectors: crate::model_gallery::Backend,
     /// m2config/<角色>.inc 的 #defval，先于表情差分应用。
     defaults: HashMap<String, BTreeMap<String, f64>>,
     /// 图库输入指纹，也用于查看器缓存昂贵的模型动作列表。
@@ -54,7 +55,10 @@ pub fn load_with_merged(root: &Path, merged: &Merged, read: Option<Codepage>, ta
     let table = crate::browse::vfs::vpath_table(root)?;
     image_ext(&table)?;
     let composer = Composer::from_merged(root, merged);
-    let models = merged.files.iter().filter(|f| !f.extra && (f.ns.eq_ignore_ascii_case("m2psb") || f.patch) && f.ext() == "psz").cloned().collect();
+    if !composer.empty_images.is_empty() {
+        task.warn_list(vnab_core::log::Cat::Note, tr!("已跳过空图像文件", "Skipped empty image files"), &composer.empty_images);
+    }
+    let models = merged.files.iter().filter(|f| (f.extra || f.ns.eq_ignore_ascii_case("m2psb") || f.patch) && f.ext() == "psz").cloned().collect();
     let mut presets = HashMap::new();
     let mut defaults = HashMap::new();
     for file in merged.files.iter().filter(|f| !f.extra && f.ns.eq_ignore_ascii_case("m2config") && f.ext() == "inc") {
@@ -64,20 +68,22 @@ pub fn load_with_merged(root: &Path, merged: &Merged, read: Option<Codepage>, ta
         presets.insert(role.clone(), parse_model_presets(&source));
         defaults.insert(role, parse_model_defaults(&source));
     }
+    let selectors = crate::model_gallery::Backend::load(root, merged, &table, task)?;
     let key = cache_key(root, &table, read);
     if let Some((data, paths)) = vnab_core::cache::read_bytes(CACHE_NS, &key, CACHE_MAGIC).and_then(|b| Gallery::from_bytes(&b)) {
         warn_missing(&data, task);
-        return Ok(Loaded { composer, data, paths, models, presets, defaults, stamp: key });
+        return Ok(Loaded { composer, data, paths, models, presets, defaults, selectors, stamp: key });
     }
     let cp = match read {
         Some(c) => c,
         None => gallery_codepage(root, &table, merged, task)?,
     };
     let (t, paths) = raw_tables_with(root, &table, merged, cp, true, task)?;
-    let data = gallery::build(&composer.names, &t);
+    let mut data = gallery::build(&composer.names, &t);
+    crate::gallery_sources::append_problem(root, &table, &t, &mut data);
     warn_missing(&data, task);
     let _ = vnab_core::cache::write_bytes_for(CACHE_NS, &key, CACHE_MAGIC, &data.to_bytes(&paths), root);
-    Ok(Loaded { composer, data, paths, models, presets, defaults, stamp: key })
+    Ok(Loaded { composer, data, paths, models, presets, defaults, selectors, stamp: key })
 }
 
 #[derive(Clone, Debug)]
@@ -187,24 +193,11 @@ fn warn_missing(g: &Gallery, task: &Task) {
         return;
     }
     let n = g.missing.len();
-    task.warn_list(
-        vnab_core::log::Cat::Note,
-        tr!(
-            format!("{} 项的图不全，没有列出", vnab_core::log::count(n)),
-            format!(
-                "{} {} {} missing pictures and {} not listed",
-                vnab_core::log::count(n),
-                vnab_core::log::noun(n, "entries"),
-                vnab_core::log::verb(n, "has", "have"),
-                vnab_core::log::verb(n, "is", "are")
-            )
-        ),
-        &g.missing,
-    );
+    task.warn_list(vnab_core::log::Cat::Note, trf!("图库有 {n} 项问题，详见列表", "Gallery has {n} unresolved issues; see the list"), &g.missing);
 }
 
 /// 缓存文件头：魔数 + 格式版本（改了 [`Gallery::to_bytes`] 的格式就加一）。
-const CACHE_MAGIC: &[u8; 8] = b"VNABCSG\x07";
+const CACHE_MAGIC: &[u8; 8] = b"VNABCSG\x0d";
 /// 图库缓存作用域（位于本地缓存池 `engine/cs/gallery`）。
 const CACHE_NS: vnab_core::cache::Scope<'static> = vnab_core::cache::Scope::engine("cs", vnab_core::cache::kind::GALLERY);
 
@@ -217,12 +210,12 @@ pub fn cache_dir() -> Result<PathBuf> {
 /// 图库缓存的键：由游戏目录、用到的输入文件（游戏目录里的文件、startup.xml 里各类别的散文件目录，每个的路径、
 /// 大小、修改时间）、当前插件模块、界面语言与读取编码计算。
 fn cache_key(root: &Path, table: &crate::vpath::Table, read: Option<Codepage>) -> String {
-    let mut stamp = vnab_core::cache::Stamp::for_scope(CACHE_NS, 7);
+    let mut stamp = vnab_core::cache::Stamp::for_scope(CACHE_NS, 10);
     stamp.module();
     stamp.path(&root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
     stamp.bool(crate::i18n::zh());
     stamp.str(read.map_or("", Codepage::name));
-    let mut dirs: Vec<PathBuf> = vec![root.to_path_buf(), root.join("config")];
+    let mut dirs: Vec<PathBuf> = vec![root.to_path_buf(), root.join("config"), root.join("manual").join("image")];
     dirs.extend(table.used(|d| !d.is_empty()).filter(|c| !c.dir.is_empty()).map(|c| root.join(&c.dir)));
     dirs.sort();
     dirs.dedup();
@@ -287,7 +280,15 @@ pub fn raw_tables_with(
         }
         t.cg.extend(groups);
     }
-    t.bg_list = read(&paths.bglist)?.map(|(_, b)| gallery::parse_backgrounds(&decode(&b, cp)));
+    t.bg_list = read(&paths.bglist)?.map(|(_, b)| gallery::parse_backgrounds_with_encoding(&b, cp)).transpose()?;
+    if let Some(recovered) = crate::background_roster::recover(merged, table, cp, task)? {
+        let names = t.bg_list.get_or_insert_default();
+        names.extend(recovered);
+        names.sort();
+        names.dedup();
+    }
+    // A shared display command also displays UI and CG; it is not a category.
+    t.bg_explicit_only = t.bg_list.is_some();
     if let Some((_, b)) = read(&paths.nametable)? {
         t.names = gallery::parse_name_table(&decode(&b, cp));
     }
@@ -308,9 +309,10 @@ fn image_ext(table: &crate::vpath::Table) -> Result<String> {
 /// 解出来的图层：第一帧摆到画布上。
 type Layer = Arc<Frame>;
 
-/// 有限容量 LRU 图层缓存（超出上限时逐出最久未使用的单条，不再整表清空）。
+/// 同时限制字节数和条数的 LRU 图层缓存；超大单层解码后直接交给调用方。
 #[derive(Default)]
 struct LayerCache {
+    bytes: usize,
     entries: HashMap<String, (Layer, u64)>,
     tick: u64,
 }
@@ -326,13 +328,25 @@ impl LayerCache {
     }
 
     fn insert(&mut self, key: String, layer: Layer) {
-        if !self.entries.contains_key(&key)
-            && self.entries.len() >= Self::CAP
-            && let Some(oldest) = self.entries.iter().min_by_key(|(_, (_, s))| *s).map(|(k, _)| k.clone())
-        {
-            self.entries.remove(&oldest);
+        self.insert_with_budget(key, layer, 256 << 20);
+    }
+
+    fn insert_with_budget(&mut self, key: String, layer: Layer, budget: usize) {
+        if let Some((old, _)) = self.entries.remove(&key) {
+            self.bytes -= old.pixels.len();
+        }
+        let size = layer.pixels.len();
+        if size > budget {
+            return;
+        }
+        while self.entries.len() >= Self::CAP || self.bytes > budget - size {
+            let Some(oldest) = self.entries.iter().min_by_key(|(_, (_, stamp))| *stamp).map(|(key, _)| key.clone()) else { break };
+            if let Some((old, _)) = self.entries.remove(&oldest) {
+                self.bytes -= old.pixels.len();
+            }
         }
         self.tick = self.tick.wrapping_add(1);
+        self.bytes += size;
         self.entries.insert(key, (layer, self.tick));
     }
 }
@@ -340,6 +354,7 @@ impl LayerCache {
 type LayerMeta = (GalleryLayer, (u32, u32));
 
 pub struct Composer {
+    empty_images: Vec<String>,
     files: Vec<File>,
     /// 小写成员名 → 第几个文件。
     index: HashMap<String, usize>,
@@ -366,6 +381,15 @@ fn canvas_size(name: &str, f: &crate::hg::Frame) -> Result<(u32, u32)> {
     canvas_size_of(name, f.width, f.height, f.offset_x, f.offset_y, f.canvas_width, f.canvas_height)
 }
 
+// Empty placeholders cannot contain any HG header. Preserve inaccessible or
+// nonempty sources so genuine read/decode errors are still reported on use.
+fn has_image_bytes(src: &crate::merged::Src) -> bool {
+    match src {
+        crate::merged::Src::Member(archive, index) => archive.archive.entries.get(*index).is_none_or(|entry| entry.size != 0),
+        crate::merged::Src::Loose(path) => std::fs::metadata(path).map_or(true, |meta| meta.len() != 0),
+    }
+}
+
 impl Composer {
     /// image 类别的 HG 图片（引擎会用的那一份）和补丁包里新增的。
     pub fn open(root: &Path, table: &crate::vpath::Table, task: &Task) -> Result<Self> {
@@ -375,8 +399,9 @@ impl Composer {
         Ok(Self::from_merged(root, &merged))
     }
 
-    fn from_merged(root: &Path, merged: &Merged) -> Self {
+    pub(crate) fn from_merged(root: &Path, merged: &Merged) -> Self {
         let mut out = Self {
+            empty_images: Vec::new(),
             files: Vec::new(),
             index: HashMap::new(),
             names: Vec::new(),
@@ -388,12 +413,45 @@ impl Composer {
         for f in &merged.files {
             let mine = f.patch || f.ns.eq_ignore_ascii_case(IMAGE);
             if mine && matches!(f.ext().as_str(), "hg3" | "hg2") {
+                if !has_image_bytes(&f.src) {
+                    out.empty_images.push(f.source());
+                    continue;
+                }
                 out.index.insert(f.name.to_ascii_lowercase(), out.files.len());
                 out.names.push(f.name.clone());
                 out.files.push(f.clone());
             }
         }
+        out.add_root_images(root);
         out
+    }
+
+    fn add_root_images(&mut self, root: &Path) {
+        for directory in [root.to_path_buf(), root.join("manual").join("image")] {
+            let Ok(entries) = std::fs::read_dir(&directory) else { continue };
+            let mut paths: Vec<_> = entries
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "hg3" | "hg2" | "png" | "jpg" | "jpeg" | "bmp" | "webp"))
+                })
+                .collect();
+            paths.sort();
+            for path in paths {
+                let mut file = File::loose_gallery_image(path.clone());
+                file.name = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                let key = file.name.to_ascii_lowercase();
+                if self.index.contains_key(&key) || !has_image_bytes(&file.src) {
+                    continue;
+                }
+                self.index.insert(key, self.files.len());
+                self.names.push(file.name.clone());
+                self.files.push(file);
+            }
+        }
     }
 
     fn file(&self, name: &str) -> Result<&File> {
@@ -441,7 +499,14 @@ impl Composer {
         if let Some(l) = self.cache.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
             return Ok(l);
         }
-        let bytes = self.read(self.file(name)?)?;
+        let file = self.file(name)?;
+        let bytes = self.read(file)?;
+        if !matches!(file.ext().as_str(), "hg3" | "hg2") {
+            let image = image::load_from_memory(&bytes).with_context(|| file.source())?.to_rgba8();
+            let layer = Arc::new(Frame { width: image.width(), height: image.height(), pixels: image.into_raw() });
+            self.cache.lock().unwrap_or_else(PoisonError::into_inner).insert(key, layer.clone());
+            return Ok(layer);
+        }
         let image = crate::hg::Image::parse(&bytes).with_context(|| trf!("解析 {name} 失败", "Failed to parse {name}"))?;
         let f = image.frames.first().context(tr!("没有帧", "No frames"))?;
         let rgba = image.decode(0)?;
@@ -461,6 +526,13 @@ impl Composer {
             return Ok(cached.clone());
         }
         let file = self.file(name)?;
+        if !matches!(file.ext().as_str(), "hg3" | "hg2") {
+            let frame = self.layer(name)?;
+            let size = (frame.width, frame.height);
+            let layer = GalleryLayer { name: name.to_owned(), size, source: file.source(), ..Default::default() };
+            self.meta_cache.lock().unwrap_or_else(PoisonError::into_inner).insert(key, (layer.clone(), size));
+            return Ok((layer, size));
+        }
         let head = self.read_head(file, 128)?;
         let info = match crate::hg::read_stdinfo(&head).with_context(|| trf!("解析 {name} 失败", "Failed to parse {name}"))? {
             Some(i) => i,
@@ -604,6 +676,7 @@ impl CsGallery {
         for (i, file) in loaded.models.iter().enumerate() {
             let stem = file.stem();
             let person = stem.split('_').next().unwrap_or(&stem).to_owned();
+            let person = if file.extra { format!("{} / {person}", file.ns) } else { person };
             grouped.entry(person).or_default().push(i);
         }
         Self { loaded, model_groups: grouped.into_iter().collect() }
@@ -644,12 +717,29 @@ impl CsGallery {
     }
 
     fn model_package(&self, file: &File) -> Result<Arc<vnab_psb::emote::Package>> {
-        use vnab_psb::{emote, psb::Psb};
+        use vnab_psb::emote;
 
-        emote::cached(&format!("cs|{}|{}", self.loaded.composer.root.display(), file.source()), || {
+        emote::cached(&format!("cs|{}|{}|{}", self.loaded.composer.root.display(), self.loaded.stamp, file.source()), || {
             let b = file.read().with_context(|| file.source())?;
-            Ok(Arc::new(Psb::parse(&b).or_else(|_| Psb::parse_key(&b, Some(742_877_301))).with_context(|| file.source())?))
+            Ok(Arc::new(crate::psb::parse(&b).with_context(|| file.source())?))
         })
+    }
+
+    fn selected_still(&self, item: &str, variant: &str, max: u32, task: &Task) -> Result<Frame> {
+        let selected = self.loaded.selectors.selected(item, variant)?;
+        if let Some(layers) = &selected.layers {
+            let frame = self.loaded.composer.compose(layers)?;
+            if frame.width.max(frame.height) <= max {
+                return Ok(frame);
+            }
+            let pixels = image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels).context("invalid HG canvas")?;
+            let thumb = image::imageops::thumbnail(&pixels, max.max(1), max.max(1));
+            return Ok(Frame { width: thumb.width(), height: thumb.height(), pixels: thumb.into_raw() });
+        }
+        let package = self.model_package(&selected.file)?;
+        let play = selector_play(&package, &selected)?;
+        let image = package.still_with_values(&play, &selected.values, max, task)?;
+        Ok(Frame { width: image.width, height: image.height, pixels: image.rgba })
     }
 
     fn model_still(&self, file: &File, variant: &str, max: u32, task: &Task) -> Result<Frame> {
@@ -666,6 +756,10 @@ impl CsGallery {
         .with_context(|| file.source())?;
         Ok(Frame { width: image.width, height: image.height, pixels: image.rgba })
     }
+}
+
+fn selector_play(package: &vnab_psb::emote::Package, selected: &crate::model_gallery::Selected) -> Result<vnab_psb::emote::Play> {
+    selected.play(&package.model)
 }
 
 fn model_action(variant: &str) -> Option<usize> {
@@ -719,16 +813,28 @@ impl vnab_core::engine::Gallery for CsGallery {
         };
         let mut groups: Vec<GalleryGroup> =
             self.shelved().into_iter().map(|(shelf, name, items)| GalleryGroup { name, shelf, items: items.into_iter().map(item).collect() }).collect();
-        if !self.model_groups.is_empty() {
-            groups.insert(
-                0,
-                GalleryGroup {
-                    name: "E-mote PSZ".to_owned(),
-                    shelf: Shelf::Sprite,
-                    items: self.model_groups.iter().enumerate().map(|(i, (name, _))| GalleryItem::new(format!("m{i}"), name.clone(), None)).collect(),
-                },
-            );
+        let mut standalone = Vec::new();
+        let mut active = Vec::new();
+        for (i, (name, files)) in self.model_groups.iter().enumerate() {
+            let item = GalleryItem::new(format!("m{i}"), name.clone(), None);
+            if files.first().is_some_and(|&n| self.loaded.models[n].extra) {
+                standalone.push(item);
+            } else {
+                active.push(item);
+            }
         }
+        if !standalone.is_empty() {
+            groups.push(GalleryGroup { name: tr!("独立封包模型", "Standalone archive models").into(), shelf: Shelf::Other, items: standalone });
+        }
+        let selectors = self.loaded.selectors.index();
+        if !active.is_empty() {
+            // Configuration tables can expose only a subset of installed outfits.
+            // Keep the complete model/action inventory reachable on the sprite page.
+            let name = if selectors.is_empty() { "E-mote PSZ".to_owned() } else { tr!("模型与动作", "Models and motions").to_owned() };
+            let shelf = Shelf::Sprite;
+            groups.insert(0, GalleryGroup { name, shelf, items: active });
+        }
+        groups.extend(selectors);
         groups
     }
 
@@ -738,10 +844,23 @@ impl vnab_core::engine::Gallery for CsGallery {
     }
 
     fn facets(&self, item: &str) -> Vec<Facet> {
+        if item.starts_with('t') {
+            return self.loaded.selectors.facets(item);
+        }
         self.group(item).map(facets_of).unwrap_or_default()
     }
 
+    fn facets_with(&self, item: &str, selected: &BTreeMap<String, String>) -> Vec<Facet> {
+        if item.starts_with('t') {
+            return self.loaded.selectors.facets_with(item, selected);
+        }
+        self.facets(item)
+    }
+
     fn variants_with(&self, item: &str, facets: &BTreeMap<String, String>) -> Vec<(String, String)> {
+        if item.starts_with('t') {
+            return self.loaded.selectors.variants_with(item, facets);
+        }
         if let Some(i) = item.strip_prefix('m').and_then(|n| n.parse::<usize>().ok()) {
             return self
                 .model_groups
@@ -777,6 +896,9 @@ impl vnab_core::engine::Gallery for CsGallery {
 
     fn render(&self, item: &str, variant: &str, task: &Task) -> Result<Vec<vnab_core::browse::Frame>> {
         task.check()?;
+        if item.starts_with('t') {
+            return Ok(vec![to_core(self.selected_still(item, variant, 4096, task)?)]);
+        }
         if item.starts_with('m') {
             let file = self.model_file(item, variant).with_context(|| trf!("没有模型 {item}/{variant}", "no model {item}/{variant}"))?;
             return Ok(vec![to_core(self.model_still(file, variant, 4096, task)?)]);
@@ -786,6 +908,24 @@ impl vnab_core::engine::Gallery for CsGallery {
     }
 
     fn media(&self, item: &str, variant: &str, task: &Task) -> Result<Option<GalleryMedia>> {
+        if item.starts_with('t') {
+            let selected = self.loaded.selectors.selected(item, variant)?;
+            if selected.layers.is_some() {
+                return Ok(None);
+            }
+            let package = self.model_package(&selected.file)?;
+            let play = selector_play(&package, &selected)?;
+            if package.model.length(&play) <= 1 {
+                return Ok(None);
+            }
+            let (list, delay) = package.preview_frames_with_values(&play, &selected.values, 1280, task)?;
+            let frames = list
+                .into_iter()
+                .map(|im| vnab_core::browse::Frame { width: im.width, height: im.height, channels: 4, pixels: im.rgba, delay_ms: delay })
+                .collect::<Vec<_>>();
+            let steps = (0..frames.len()).map(|i| AnimStep { frame: Some(i), ticks: delay.max(1) }).collect();
+            return Ok(Some(GalleryMedia::Animation { frames, anim: Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }));
+        }
         if !item.starts_with('m') || model_length(variant).unwrap_or(1) <= 1 {
             return Ok(None);
         }
@@ -805,11 +945,52 @@ impl vnab_core::engine::Gallery for CsGallery {
     }
 
     fn thumb(&self, item: &str, variant: &str, max_px: u32) -> Result<Option<vnab_core::browse::Frame>> {
+        if item.starts_with('t') {
+            return Ok(Some(to_core(self.selected_still(item, variant, max_px, &Task::silent())?)));
+        }
         let Some(file) = self.model_file(item, variant) else { return Ok(None) };
         Ok(Some(to_core(self.model_still(file, variant, max_px, &Task::silent())?)))
     }
 
     fn info(&self, item: &str, variant: &str) -> Option<GalleryInfo> {
+        if item.starts_with('t') {
+            return Some(match self.loaded.selectors.selected(item, variant) {
+                Ok(selected) if selected.layers.is_some() => {
+                    let mut canvas = (0, 0);
+                    let mut layers: Vec<GalleryLayer> = selected
+                        .layers
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .map(|name| match self.loaded.composer.layer_meta(name) {
+                            Ok((layer, (w, h))) => {
+                                canvas.0 = canvas.0.max(w);
+                                canvas.1 = canvas.1.max(h);
+                                layer
+                            }
+                            Err(error) => GalleryLayer { name: name.clone(), source: format!("{error:#}"), ..Default::default() },
+                        })
+                        .collect();
+                    layers.extend(selected.skipped_layers.iter().map(|name| GalleryLayer {
+                        name: name.clone(),
+                        source: tr!("未提供该可选图层", "Optional layer is not provided").into(),
+                        ..Default::default()
+                    }));
+                    GalleryInfo { group: selected.group, kind: "HG".into(), canvas, frames: 1, layers, problem: None }
+                }
+                Ok(selected) => GalleryInfo {
+                    group: item.into(),
+                    kind: format!("CHTABLE3 · {}", selected.motion_label),
+                    canvas: (0, 0),
+                    frames: self.model_package(&selected.file).and_then(|p| selector_play(&p, &selected).map(|play| p.model.length(&play))).unwrap_or(1),
+                    layers: vec![GalleryLayer { name: selected.file.name.clone(), source: selected.file.source(), ..Default::default() }],
+                    problem: None,
+                },
+                Err(error) => {
+                    GalleryInfo { group: item.into(), kind: "CHTABLE3".into(), canvas: (0, 0), frames: 0, layers: vec![], problem: Some(format!("{error:#}")) }
+                }
+            });
+        }
         if let Some(file) = self.model_file(item, variant) {
             return Some(GalleryInfo {
                 group: self.model_groups.get(item.strip_prefix('m')?.parse::<usize>().ok()?)?.0.clone(),
@@ -857,6 +1038,13 @@ impl vnab_core::engine::Gallery for CsGallery {
 
     /// 一层（[`Self::info`] 的图层下标，自下而上），画在与 [`Self::render`] 相同的画布上（“设为背景”用底层）。
     fn layer_image(&self, item: &str, variant: &str, layer: usize) -> Result<Option<vnab_core::browse::Frame>> {
+        if item.starts_with('t') {
+            let selected = self.loaded.selectors.selected(item, variant)?;
+            return match selected.layers {
+                Some(layers) => Ok(self.loaded.composer.compose_layer(&layers, layer)?.map(to_core)),
+                None => Ok(None),
+            };
+        }
         if item.starts_with('m') {
             return Ok(None);
         }
@@ -882,6 +1070,25 @@ impl vnab_core::engine::Gallery for CsGallery {
 
     /// 导出 PNG，文件名是方案的导出名：带背景时贴在背景上（不裁边），否则按 `trim` 裁掉透明边。
     fn export_with(&self, items: &[(String, String)], out: &Path, options: &GalleryExport, task: &Task) -> Result<usize> {
+        if items.iter().any(|(item, _)| item.starts_with('t')) {
+            let mut written = 0;
+            let mut rest = Vec::new();
+            for (item, variant) in items {
+                task.check()?;
+                if !item.starts_with('t') {
+                    rest.push((item.clone(), variant.clone()));
+                    continue;
+                }
+                let frame = finish(self.selected_still(item, variant, 4096, task)?, options.trim, options.background.as_ref())?;
+                let png = crate::hg::png_encode(&frame.pixels, frame.width, frame.height)?;
+                let mut identity = vnab_core::cache::Stamp::for_scope(vnab_core::cache::Scope::engine("cs", "selector-export"), 1);
+                identity.str(item).str(variant);
+                let suffix = identity.finish_hex();
+                crate::fsx::write(&out.join(format!("CHTABLE3_{item}_{}.png", &suffix[..16])), &png)?;
+                written += 1;
+            }
+            return Ok(written + if rest.is_empty() { 0 } else { self.export_with(&rest, out, options, task)? });
+        }
         let (models, pictures): (Vec<_>, Vec<_>) = items.iter().cloned().partition(|(item, _)| item.starts_with('m'));
         if !models.is_empty() {
             task.stage(tr!("导出立绘", "Exporting sprites"), models.len() as u64);
@@ -953,6 +1160,321 @@ mod tests {
 
     use super::*;
     use crate::gallery::Group;
+
+    #[test]
+    fn root_hg_images_are_discoverable_without_overriding_category_sources() {
+        let dir = crate::samples::temp_dir("root-images");
+        let (bytes, _) = crate::hg::tests::synth(crate::hg::Version::Hg3(0x300), &[(3, 2)]);
+        std::fs::write(dir.0.join("extra.hg3"), &bytes).unwrap();
+        let mut gallery = sample();
+        gallery.loaded.composer.work = None;
+        gallery.loaded.composer.root = dir.0.clone();
+        gallery.loaded.composer.add_root_images(&dir.0);
+        assert_eq!(gallery.loaded.composer.names, ["extra.hg3"]);
+        gallery.loaded.composer.add_root_images(&dir.0);
+        assert_eq!(gallery.loaded.composer.names.len(), 1);
+        let image = gallery.loaded.composer.layer("extra.hg3").unwrap();
+        assert!(image.pixels.chunks_exact(4).any(|p| p[3] != 0));
+    }
+
+    #[test]
+    fn empty_hg_sources_are_excluded_but_nonempty_and_unreadable_sources_are_not_hidden() {
+        let dir = crate::samples::temp_dir("empty-hg");
+        let path = dir.0.join("placeholder.hg3");
+        std::fs::write(&path, []).unwrap();
+        let source = crate::merged::Src::Loose(path.clone());
+        assert!(!has_image_bytes(&source));
+        std::fs::write(&path, b"bad").unwrap();
+        assert!(has_image_bytes(&source));
+        std::fs::remove_file(path).unwrap();
+        assert!(has_image_bytes(&source));
+    }
+
+    #[test]
+    fn layer_cache_limits_bytes_and_keeps_recent_layers() {
+        let mut cache = LayerCache::default();
+        let layer = || Arc::new(Frame::new(1, 1));
+        cache.insert_with_budget("a".into(), layer(), 8);
+        cache.insert_with_budget("b".into(), layer(), 8);
+        assert!(cache.get("a").is_some());
+        cache.insert_with_budget("c".into(), layer(), 8);
+        assert!(cache.get("b").is_none());
+        assert_eq!(cache.bytes, 8);
+        cache.insert_with_budget("a".into(), layer(), 8);
+        assert_eq!(cache.bytes, 8);
+        cache.insert_with_budget("a".into(), Arc::new(Frame::new(3, 1)), 8);
+        assert!(cache.get("a").is_none());
+        assert!(cache.get("c").is_some());
+        assert_eq!(cache.bytes, 4);
+    }
+
+    #[test]
+    #[ignore = "installed game: every CHTABLE3 default must render, including HG/profile collisions"]
+    fn sample_all_configured_defaults() -> Result<()> {
+        use vnab_core::engine::Gallery as _;
+        let root = PathBuf::from(std::env::var_os("VNAB_CS_AUDIT_GAME").context("game")?);
+        let gallery = CsGallery::new(load(&root, &Task::silent())?, root.join("workplace"));
+        let groups = gallery.loaded.selectors.index();
+        let mut count = 0;
+        let mut failures = Vec::new();
+        for item in groups.iter().flat_map(|g| &g.items) {
+            let variant = gallery.variants(&item.key)[0].0.clone();
+            match gallery.thumb(&item.key, &variant, 128) {
+                Ok(Some(frame)) => {
+                    frame.check()?;
+                    anyhow::ensure!(frame.pixels.chunks_exact(4).any(|p| p[3] != 0), "empty default portrait {}", item.label);
+                    count += 1;
+                    if item.label.eq_ignore_ascii_case("StRei01") {
+                        if let Some(out) = std::env::var_os("VNAB_CS_AUDIT_OUT") {
+                            let out = PathBuf::from(out);
+                            std::fs::create_dir_all(&out)?;
+                            image::save_buffer(out.join("StRei01-default.png"), &frame.pixels, frame.width, frame.height, image::ColorType::Rgba8)?;
+                        }
+                    }
+                    println!("DEFAULT_PASS {}", item.label);
+                }
+                Ok(None) => failures.push(format!("{}: no thumbnail", item.label)),
+                Err(e) => failures.push(format!("{}: {e:#}", item.label)),
+            }
+        }
+        for failure in &failures {
+            println!("DEFAULT_FAILURE {failure}");
+        }
+        println!("ALL_DEFAULTS passed={count} failures={}", failures.len());
+        anyhow::ensure!(failures.is_empty(), "default selection failures");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "installed game: render dependent HG options through the public gallery API"]
+    fn sample_rei_stage_choices() -> Result<()> {
+        use vnab_core::engine::Gallery as _;
+        let root = PathBuf::from(std::env::var_os("VNAB_CS_AUDIT_GAME").context("game")?);
+        let gallery = CsGallery::new(load(&root, &Task::silent())?, root.join("workplace"));
+        let groups = gallery.loaded.selectors.index();
+        let mut rendered = 0;
+        for item in groups.iter().flat_map(|g| &g.items).filter(|i| i.label.to_ascii_lowercase().starts_with("strei01")) {
+            // Each changed stage is resolved again with its legal dependent tail.
+            // This exercises the same path used when clicking a facet in the UI.
+            for (key, _, options) in gallery.facets(&item.key) {
+                for option in options.first().into_iter().chain(options.last()).map(|o| &o.0).collect::<std::collections::BTreeSet<_>>() {
+                    let facets = BTreeMap::from([(key.clone(), option.clone())]);
+                    let variant = gallery.variants_with(&item.key, &facets)[0].0.clone();
+                    let selected = gallery.loaded.selectors.selected(&item.key, &variant)?;
+                    anyhow::ensure!(selected.layers.is_some(), "HG recipe was routed to a model");
+                    let frame = gallery.thumb(&item.key, &variant, 192)?.context("missing HG thumbnail")?;
+                    frame.check()?;
+                    anyhow::ensure!(frame.pixels.chunks_exact(4).any(|p| p[3] != 0), "empty HG option");
+                    rendered += 1;
+                    println!("REI_OPTION {} {key}={option}: {} layers", item.label, selected.layers.as_ref().unwrap().len());
+                }
+            }
+        }
+        anyhow::ensure!(rendered > 0, "no Rei HG recipes checked");
+        println!("REI_OPTIONS rendered={rendered}");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "read-only exact HG source and gallery read-path diagnostic"]
+    fn sample_exact_hg_source() -> Result<()> {
+        let root = PathBuf::from(std::env::var_os("VNAB_CS_AUDIT_GAME").context("game")?);
+        let name = std::env::var("VNAB_CS_HG_MEMBER").context("member")?;
+        let loaded = load(&root, &Task::silent())?;
+        let file = loaded.composer.file(&name)?;
+        let raw = file.read()?;
+        let effective = loaded.composer.read(file)?;
+        println!(
+            "HG_SOURCE {} raw={} effective={} head={:02x?} work={:?}",
+            file.source(),
+            raw.len(),
+            effective.len(),
+            &effective[..effective.len().min(64)],
+            loaded.composer.work
+        );
+        let image = crate::hg::Image::parse(&effective)?;
+        println!("HG_META {:?}", image.frames.iter().map(|f| (f.id, f.width, f.height, f.bpp)).collect::<Vec<_>>());
+        loaded.composer.layer(&name)?;
+        println!("EXACT_HG_PASS");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires VNAB_CS_AUDIT_GAME; all static sprite/other plans and background frames"]
+    fn sample_complete_static_sprites_and_backgrounds() -> Result<()> {
+        audit_static_images(true)
+    }
+
+    #[test]
+    #[ignore = "requires VNAB_CS_AUDIT_GAME; verify the complete current background classification"]
+    fn sample_complete_backgrounds() -> Result<()> {
+        audit_static_images(false)
+    }
+
+    fn audit_static_images(include_sprites: bool) -> Result<()> {
+        use std::collections::BTreeSet;
+        let root = PathBuf::from(std::env::var_os("VNAB_CS_AUDIT_GAME").context("game")?);
+        let loaded = load(&root, &Task::silent())?;
+        let ids: BTreeSet<_> = if include_sprites { loaded.data.sprites.iter().flat_map(|g| g.plans.iter().copied()).collect() } else { BTreeSet::new() };
+        let mut failures = Vec::new();
+        println!("STATIC_START groups={} plans={} backgrounds={}", loaded.data.sprites.len(), ids.len(), loaded.data.backgrounds.len());
+        for (ordinal, id) in ids.iter().enumerate() {
+            let plan = &loaded.data.plans[*id];
+            let result = loaded.composer.compose(&plan.layers).and_then(|frame| {
+                let image = to_core(frame);
+                image.check()?;
+                if !image.pixels.chunks_exact(4).any(|p| p[3] != 0) {
+                    for layer in &plan.layers {
+                        anyhow::ensure!(loaded.composer.layer(layer)?.pixels.chunks_exact(4).all(|p| p[3] == 0), "compositor lost source alpha");
+                    }
+                    println!("STATIC_TRANSPARENT {} sources={:?}", plan.name, plan.layers);
+                }
+                Ok(())
+            });
+            if let Err(e) = result {
+                failures.push(format!("{}: {e:#}", plan.name));
+            }
+            if ordinal % 200 == 0 {
+                println!("STATIC_PROGRESS {}/{}", ordinal + 1, ids.len());
+            }
+        }
+        for name in &loaded.data.backgrounds {
+            let result = loaded.composer.compose(std::slice::from_ref(name)).and_then(|frame| {
+                let image = to_core(frame);
+                image.check()?;
+                if image.pixels.chunks_exact(4).all(|p| p[3] == 0) {
+                    anyhow::ensure!(loaded.composer.layer(name)?.pixels.chunks_exact(4).all(|p| p[3] == 0), "background compositor lost alpha");
+                    let file = loaded.composer.file(name)?;
+                    let source = crate::hg::Image::parse(&loaded.composer.read(file)?)?;
+                    println!("BACKGROUND_TRANSPARENT {name} source_frames={}", source.frames.len());
+                }
+                Ok(())
+            });
+            if let Err(e) = result {
+                failures.push(format!("background {name}: {e:#}"));
+            }
+        }
+        for fail in &failures {
+            println!("STATIC_FAILURE {fail}");
+        }
+        println!(
+            "STATIC_COMPLETE groups={} plans={} backgrounds={} failures={}",
+            loaded.data.sprites.len(),
+            ids.len(),
+            loaded.data.backgrounds.len(),
+            failures.len()
+        );
+        anyhow::ensure!(failures.is_empty(), "{} static composition failures", failures.len());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires VNAB_CS_AUDIT_GAME; renders every declared CG plan without exporting assets"]
+    fn sample_complete_cg_compositions() -> Result<()> {
+        use std::collections::BTreeSet;
+        use std::io::Write;
+        let root = PathBuf::from(std::env::var_os("VNAB_CS_AUDIT_GAME").context("set VNAB_CS_AUDIT_GAME")?);
+        let task = Task::silent();
+        let loaded = load(&root, &task)?;
+        let mut report: Box<dyn Write> =
+            if let Some(path) = std::env::var_os("VNAB_CS_CG_REPORT") { Box::new(std::fs::File::create(path)?) } else { Box::new(std::io::sink()) };
+        writeln!(report, "status\tplan\tlayers_or_reason")?;
+        for missing in &loaded.data.missing {
+            writeln!(report, "MISSING\t\t{}", missing.replace(['\t', '\n', '\r'], " "))?;
+        }
+        let plans: BTreeSet<usize> = loaded.data.cg.iter().flat_map(|g| g.plans.iter().copied()).collect();
+        let start_at = std::env::var("VNAB_CS_CG_START").ok().map(|s| s.parse::<usize>()).transpose()?.unwrap_or(0);
+        anyhow::ensure!(start_at <= plans.len(), "CG resume offset outside plan list");
+        let mut failures = Vec::new();
+        let mut passed = 0;
+        for (ordinal, id) in plans.iter().enumerate().skip(start_at) {
+            let plan = &loaded.data.plans[*id];
+            let result = loaded.composer.compose(&plan.layers).and_then(|frame| {
+                let frame = to_core(frame);
+                frame.check()?;
+                anyhow::ensure!(frame.pixels.chunks_exact(4).any(|pixel| pixel[3] != 0), "fully transparent CG");
+                Ok(())
+            });
+            match result {
+                Ok(()) => {
+                    passed += 1;
+                    writeln!(report, "PASS\t{}\t{}", plan.name, plan.layers.join("+"))?;
+                }
+                Err(error) => {
+                    let message = format!("{}: {error:#}", plan.name);
+                    writeln!(report, "FAIL\t{}\t{error:#}", plan.name)?;
+                    println!("CG FAIL {message}");
+                    failures.push(message);
+                }
+            }
+            if ordinal % 100 == 0 {
+                println!("CG PROGRESS {}/{}", ordinal + 1, plans.len());
+                report.flush()?;
+            }
+        }
+        println!(
+            "CG COMPLETE game={} declared_groups={} composed={} failures={} missing_records={}",
+            root.display(),
+            loaded.data.cg.len(),
+            passed,
+            failures.len(),
+            loaded.data.missing.len()
+        );
+        report.flush()?;
+        anyhow::ensure!(failures.is_empty(), "{} CG composition failures", failures.len());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires VNAB_CS_AUDIT_GAME with Amakano2+; read-only selected model checks"]
+    fn sample_chtable3_gallery() -> Result<()> {
+        let root = PathBuf::from(std::env::var_os("VNAB_CS_AUDIT_GAME").context("set VNAB_CS_AUDIT_GAME")?);
+        let loaded = load(&root, &Task::silent())?;
+        let groups = loaded.selectors.index();
+        let count: usize = groups.iter().map(|g| g.items.len()).sum();
+        anyhow::ensure!(count == 30, "expected all 30 declared poses, got {count}");
+        for item in groups.iter().flat_map(|g| &g.items) {
+            let variants = loaded.selectors.variants_with(&item.key, &BTreeMap::new());
+            anyhow::ensure!(variants.len() == 1, "missing default selection: {}", item.label);
+            let selected = loaded.selectors.selected(&item.key, &variants[0].0)?;
+            anyhow::ensure!(!selected.values.is_empty(), "no mapped values for {}", item.label);
+        }
+        let gallery = CsGallery::new(loaded, root.join("workplace"));
+        for (label, choices, expected, checks) in [
+            ("StYuuh01al", [6, 1, 1, 4, 1], "styuuh01fal.psz", vec![("face_eye_open", 20.0), ("face_mouth", 30.0), ("fade_w", 1.0)]),
+            ("Stchit01l", [3, 1, 2, 8, 1], "stchit01gl.psz", vec![("face_cheek", 4.0)]),
+            ("StRei02l", [4, 1, 2, 4, 4], "strei02fl.psz", vec![("face_eyebrow", 30.0)]),
+        ] {
+            let item = groups.iter().flat_map(|g| &g.items).find(|i| i.label == label).context("missing declared pose")?;
+            let mut facets = BTreeMap::new();
+            for (depth, choice) in choices.into_iter().enumerate() {
+                let current = gallery.facets_with(&item.key, &facets);
+                let key = current.get(depth).context("missing dynamic stage")?.0.clone();
+                facets.insert(key, choice.to_string());
+            }
+            let variants = gallery.variants_with(&item.key, &facets);
+            let (variant, _) = variants.first().context("no selected variant")?;
+            let selected = gallery.loaded.selectors.selected(&item.key, variant)?;
+            anyhow::ensure!(selected.file.name.eq_ignore_ascii_case(expected), "wrong model {}", selected.file.name);
+            for (name, value) in checks {
+                anyhow::ensure!(selected.values.get(name) == Some(&value), "wrong {label} parameter {name}");
+            }
+            let package = gallery.model_package(&selected.file)?;
+            println!(
+                "SELECT {label} model={} requested={}/{} base={:?} plays={:?}",
+                selected.file.name,
+                selected.group,
+                selected.motion_label,
+                package.model.base,
+                package.model.plays().iter().map(|(n, _)| n).collect::<Vec<_>>()
+            );
+            let frame = gallery.thumb(&item.key, variant, 128)?.context("empty selected thumbnail")?;
+            frame.check()?;
+            anyhow::ensure!(frame.pixels.chunks_exact(4).any(|p| p[3] != 0), "empty alpha {label}");
+        }
+        println!("CHTABLE3 PASS poses={count} composed_selections=3");
+        Ok(())
+    }
 
     #[test]
     fn model_variant_identifies_file_action_and_duration() {
@@ -1028,6 +1550,7 @@ mod tests {
             missing: Vec::new(),
         };
         let composer = Composer {
+            empty_images: Vec::new(),
             files: Vec::new(),
             index: HashMap::new(),
             names: Vec::new(),
@@ -1044,6 +1567,7 @@ mod tests {
                 models: Vec::new(),
                 presets: HashMap::new(),
                 defaults: HashMap::new(),
+                selectors: Default::default(),
                 stamp: String::new(),
             },
             PathBuf::from("W"),
@@ -1298,7 +1822,16 @@ mod tests {
             let data = crate::gallery::build(&composer.names, &tables);
             let tmp = crate::samples::temp_dir("layers");
             let g = super::CsGallery::new(
-                Loaded { composer, data, paths, models: Vec::new(), presets: HashMap::new(), defaults: HashMap::new(), stamp: String::new() },
+                Loaded {
+                    composer,
+                    data,
+                    paths,
+                    models: Vec::new(),
+                    presets: HashMap::new(),
+                    defaults: HashMap::new(),
+                    selectors: Default::default(),
+                    stamp: String::new(),
+                },
                 tmp.0.clone(),
             );
             let index = g.index();

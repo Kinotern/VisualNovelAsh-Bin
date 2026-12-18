@@ -300,8 +300,16 @@ pub fn category_archives(root: &Path, category: &crate::vpath::Category) -> Resu
         }
         let (virtual_dir, archive) = line.split_once('/').with_context(|| trf!("{} 第 {} 行缺少 /", "{} line {} is missing /", list.display(), i + 1))?;
         let virtual_dir = virtual_dir.replace('/', "\\");
-        let prefix = virtual_dir.strip_prefix(&category.name).and_then(|s| s.strip_prefix('\\'));
-        let prefix = prefix.filter(|s| !s.is_empty() && s.split('\\').all(|part| !part.is_empty() && part != "." && part != "..")).with_context(|| {
+        let prefix = if virtual_dir.eq_ignore_ascii_case(&category.name) {
+            Some("")
+        } else {
+            virtual_dir
+                .get(..category.name.len())
+                .filter(|s| s.eq_ignore_ascii_case(&category.name))
+                .and_then(|_| virtual_dir.get(category.name.len()..))
+                .and_then(|s| s.strip_prefix('\\'))
+        };
+        let prefix = prefix.filter(|s| s.is_empty() || s.split('\\').all(|part| !part.is_empty() && part != "." && part != "..")).with_context(|| {
             trf!("{} 第 {} 行的虚拟目录不属于类别 {}", "{} line {} has a virtual directory outside category {}", list.display(), i + 1, category.name)
         })?;
         anyhow::ensure!(
@@ -321,7 +329,7 @@ pub fn category_archives(root: &Path, category: &crate::vpath::Category) -> Resu
             "{}",
             trf!("{} 第 {} 行重复", "{} line {} is duplicated", list.display(), i + 1)
         );
-        out.push((format!("{prefix}\\"), p));
+        out.push((if prefix.is_empty() { String::new() } else { format!("{prefix}\\") }, p));
     }
     anyhow::ensure!(!out.is_empty(), "{}", trf!("封包清单 {} 没有条目", "Archive list {} has no entries", list.display()));
     Ok(out)
@@ -466,7 +474,9 @@ impl Game {
         }
         // 用这个上下文打开的封包：成员显示的名字一致。
         let mut list = Vec::new();
-        for name in crate::merged::patch_files(&self.archives()?)? {
+        let archives=self.archives()?;
+        let names=match self.root.as_deref(){Some(root)=>crate::merged::patch_files_for(root,&archives)?,None=>crate::merged::patch_files(&archives)?};
+        for name in names {
             list.push(self.open(&name)?);
         }
         let p = Arc::new(crate::merged::Patches::of(list));
@@ -563,14 +573,14 @@ impl Game {
             loose.retain(|p| {
                 wanted(&file_name(p)) && p.strip_prefix(&root).ok().and_then(|r| vp.name_of_loose(&r.to_string_lossy())).is_some_and(|v| v.starts_with(&prefix))
             });
-            let shadowed: std::collections::HashSet<String> = loose.iter().map(|p| crate::merged::normal(&member_name(&dir, p))).collect();
+            let mut shadowed: std::collections::HashSet<String> = loose.iter().map(|p| crate::merged::normal(&member_name(&dir, p))).collect();
             let mut out: Vec<Target> = loose.iter().map(|p| patched(&member_name(&dir, p)).unwrap_or_else(|| Target::loose(p, &root))).collect();
             for (prefix, path) in &archive_refs {
                 let int = self.open(&file_name(path))?;
                 out.extend((0..int.archive.entries.len()).filter_map(|index| {
                     let member = &int.archive.entries[index].name;
                     let virtual_name = format!("{prefix}{member}");
-                    (wanted(member) && !shadowed.contains(&crate::merged::normal(&virtual_name)))
+                    (wanted(member) && shadowed.insert(crate::merged::normal(&virtual_name)))
                         .then(|| patched(member).unwrap_or_else(|| Target::Member { int: int.clone(), index }))
                 }));
             }
@@ -578,11 +588,11 @@ impl Game {
         }
         if cat.int.to_ascii_lowercase().ends_with(".lst") {
             let name = rest.trim_start_matches(['\\', '/']).replace('/', "\\");
-            let selected = archive_refs
-                .iter()
-                .find_map(|(prefix, path)| name.get(..prefix.len()).filter(|head| head.eq_ignore_ascii_case(prefix)).map(|_| (prefix, path)));
-            let (prefix, path) =
-                selected.with_context(|| trf!("{input}：封包清单 {} 中没有对应的目录", "{input}: archive list {} has no matching directory", cat.int))?;
+            let selected =
+                archive_refs.iter().filter(|(prefix, _)| name.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))).collect::<Vec<_>>();
+            let (prefix, _) = selected
+                .first()
+                .with_context(|| trf!("{input}：封包清单 {} 中没有对应的目录", "{input}: archive list {} has no matching directory", cat.int))?;
             let member = name.get(prefix.len()..).unwrap_or_default();
             anyhow::ensure!(!member.is_empty(), "{}", trf!("{input}：缺少成员名", "{input}: missing member name"));
             let member = if member.rsplit(['\\', '/']).next().unwrap_or(member).contains('.') { member.to_owned() } else { format!("{member}.{}", cat.ext) };
@@ -593,9 +603,13 @@ impl Game {
             if !cat.dir.is_empty() && loose.is_file() {
                 return Ok(Some(vec![Target::loose(&loose, &root)]));
             }
-            let int = self.open(&file_name(path))?;
-            let index = int.find(&member).with_context(|| trf!("{} 里没有 {member}（{input}）", "{} has no member {member} ({input})", int.name()))?;
-            return Ok(Some(vec![Target::Member { int, index }]));
+            for (_, path) in selected {
+                let int = self.open(&file_name(path))?;
+                if let Some(index) = int.find(&member) {
+                    return Ok(Some(vec![Target::Member { int, index }]));
+                }
+            }
+            bail!("{}", trf!("封包清单 {} 中没有 {member}（{input}）", "Archive list {} has no member {member} ({input})", cat.int));
         }
         let (int, member) = cat.resolve(rest.trim_start_matches(['\\', '/']));
         anyhow::ensure!(
@@ -959,6 +973,10 @@ pub fn text_codepage(root: &Path) -> Result<crate::text::Codepage> {
         let m = std::fs::metadata(&p).with_context(|| p.display().to_string())?;
         stamp.push((p, m.len(), m.modified().ok()));
     }
+    let startup = root.join("config").join("startup.xml");
+    if let Ok(m) = std::fs::metadata(&startup) {
+        stamp.push((startup, m.len(), m.modified().ok()));
+    }
     if let Some((s, cp)) = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(root)
         && *s == stamp
     {
@@ -1051,13 +1069,7 @@ pub fn text_codepage(root: &Path) -> Result<crate::text::Codepage> {
     }
     let voices: Vec<&str> = table.categories.iter().filter_map(|c| c.voice.as_deref()).filter(|v| !v.is_ascii()).collect();
     let samples: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
-    let check = |cp: crate::text::Codepage| {
-        names.iter().map(|n| crate::text::decode(n, cp)).any(|n| {
-            let n = n.trim();
-            !n.is_ascii() && voices.iter().any(|v| v.contains(n))
-        })
-    };
-    let cp = vnab_core::encoding::probe(&samples, &crate::text::CANDIDATES, check).with_context(|| {
+    let cp = scene_codepage(&samples, &voices).with_context(|| {
         trf!(
             "游戏文字的编码：剧本里的说话人名（{} 个）按各编码解出来，和 startup.xml 的 <voice>（{} 个）不匹配，用 --encoding 指定",
             "the game's text encoding: the speaker names in the scenes ({} of them) match none of the startup.xml <voice> entries ({}) under any encoding; pass --encoding",
@@ -1067,6 +1079,21 @@ pub fn text_codepage(root: &Path) -> Result<crate::text::Codepage> {
     })?;
     CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(root.to_path_buf(), (stamp, cp));
     Ok(cp)
+}
+
+/// Translated speaker names need not equal the original VOICE display names.
+/// Use a unique strict decoder first; use VOICE only to arbitrate ambiguity.
+fn scene_codepage(samples: &[&[u8]], voices: &[&str]) -> Result<crate::text::Codepage> {
+    let candidates = crate::text::CANDIDATES.iter().copied().filter(|cp| samples.iter().all(|s| vnab_core::encoding::clean(s, *cp))).collect::<Vec<_>>();
+    if let [only] = candidates.as_slice() {
+        return Ok(*only);
+    }
+    vnab_core::encoding::probe(samples, &crate::text::CANDIDATES, |cp| {
+        samples.iter().map(|n| crate::text::decode(n, cp)).any(|n| {
+            let n = n.trim();
+            !n.is_ascii() && voices.iter().any(|v| v.contains(n))
+        })
+    })
 }
 
 /// 按虚拟路径读一个资源（`config:cglist.dat`）：补丁包、散文件目录、封包；没有这个类别、没有这个文件是 None，读不了报错。
@@ -1380,6 +1407,44 @@ pub fn analyze_with(root: &Path, archives_too: bool, open: impl Fn(&Path, Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vnab_core::Task;
+
+    #[test]
+    fn translated_speakers_use_the_unique_strict_encoding() {
+        use crate::text::{Codepage, encode_plain};
+        let raw = encode_plain("鬼", Codepage::Gbk).unwrap();
+        // This translated name has a byte pair invalid in CP932.
+        let names = [raw.as_slice(), &[0xa1, 0xa3][..]];
+        assert_eq!(scene_codepage(&names, &["こはる", "紗雪"]).unwrap(), Codepage::Gbk);
+        assert!(scene_codepage(&[&[0x82, 0xa0]], &["translated name"]).is_err());
+        assert_eq!(scene_codepage(&[&[0x82, 0xa0]], &["あ"]).unwrap(), Codepage::Cp932);
+    }
+
+    #[test]
+    fn split_volumes_share_the_category_root() {
+        let tmp = crate::samples::temp_dir("root-volumes");
+        let root = &tmp.0;
+        std::fs::create_dir(root.join("config")).unwrap();
+        std::fs::write(root.join("game.exe"), b"not a PE").unwrap();
+        std::fs::write(root.join("config/startup.xml"), b"<INT><int00><name>image</name><int>image.lst</int><ext>hg3</ext><dir>image</dir></int00></INT>")
+            .unwrap();
+        std::fs::write(root.join("image.lst"), b"image/image00.int\r\nIMAGE/image01.int\r\n").unwrap();
+        std::fs::write(root.join("image00.int"), kif(&[("a.hg3", b"first")])).unwrap();
+        std::fs::write(root.join("image01.int"), kif(&[("a.hg3", b"shadowed"), ("b.hg3", b"second")])).unwrap();
+        let table = load_vpaths(root).unwrap();
+        let refs = category_archives(root, table.find("image").unwrap()).unwrap();
+        assert_eq!(refs.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["", ""]);
+        let mut game = Game::new(Some(root.clone()), None, &Task::silent()).unwrap();
+        let targets = game.targets(&["image:b".to_owned()], &["hg3"]).unwrap();
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].read().unwrap(), b"second");
+        let all = game.targets(&["image:".to_owned()], &["hg3"]).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(game.targets(&["image:a".to_owned()], &["hg3"]).unwrap()[0].read().unwrap(), b"first");
+        let merged = crate::merged::Merged::build(root, &table, &Task::silent()).unwrap();
+        assert!(merged.files.iter().any(|f| f.id() == "image/a"));
+        assert!(merged.files.iter().any(|f| f.id() == "image/b"));
+    }
     use crate::int::Layout;
 
     fn kif(members: &[(&str, &[u8])]) -> Vec<u8> {

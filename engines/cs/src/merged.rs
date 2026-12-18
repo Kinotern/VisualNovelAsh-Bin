@@ -32,8 +32,11 @@ pub fn normal(name: &str) -> String {
 
 /// 补丁包的编号；不是补丁包的是 None。
 pub fn patch_number(file: &str) -> Option<u32> {
+    patch_number_for(file, "update")
+}
+fn patch_number_for(file: &str, prefix: &str) -> Option<u32> {
     let l = file.to_ascii_lowercase();
-    let mid = l.strip_prefix("update")?.strip_suffix(".int")?.as_bytes();
+    let mid = l.strip_prefix(prefix)?.strip_suffix(".int")?.as_bytes();
     let &[a, b] = mid else { return None };
     let digit = |c: u8| c.is_ascii_digit().then(|| u32::from(c - b'0'));
     Some(match (digit(a), digit(b)) {
@@ -45,12 +48,33 @@ pub fn patch_number(file: &str) -> Option<u32> {
 
 /// 封包里的补丁包，编号大的在前。编号相同的先后由系统枚举文件的次序决定，说不准，报错。
 pub fn patch_files(archives: &[PathBuf]) -> Result<Vec<String>> {
-    let mut found: Vec<(u32, String)> = archives.iter().filter_map(|p| Some((patch_number(&file_name(p))?, file_name(p)))).collect();
+    patch_files_prefixed(archives, "update")
+}
+fn patch_files_prefixed(archives: &[PathBuf], prefix: &str) -> Result<Vec<String>> {
+    let mut found: Vec<(u32, String)> = archives.iter().filter_map(|p| Some((patch_number_for(&file_name(p), prefix)?, file_name(p)))).collect();
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     if let Some([a, b]) = found.array_windows::<2>().find(|[a, b]| a.0 == b.0) {
         bail!("{}", trf!("补丁包 {} 和 {} 的编号相同，无法区分先后", "update archives {} and {} have the same number; their order is undefined", a.1, b.1));
     }
     Ok(found.into_iter().map(|f| f.1).collect())
+}
+
+/// Use the same executable provenance as the verified INT key. The patched
+/// runtime has a real cndate??.INT enumeration site; do not infer it from names.
+pub fn patch_files_for(root: &Path, archives: &[PathBuf]) -> Result<Vec<String>> {
+    if let Some((_, crate::int::KeySource::Exe(path))) = crate::int::game_key_source(root)? {
+        if std::fs::metadata(&path)?.len() <= 64 << 20 {
+            let bytes = std::fs::read(&path)?;
+            let has = |s: &str| {
+                let wide: Vec<_> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                bytes.windows(s.len()).any(|w| w.eq_ignore_ascii_case(s.as_bytes())) || bytes.windows(wide.len()).any(|w| w.eq_ignore_ascii_case(&wide))
+            };
+            if has("cndate??.INT") && !has("update??.INT") {
+                return patch_files_prefixed(archives, "cndate");
+            }
+        }
+    }
+    patch_files(archives)
 }
 
 /// 游戏的补丁包。
@@ -65,7 +89,7 @@ impl Patches {
     /// 打开游戏的补丁包；有打不开的就报错（少一个就不是引擎看到的样子）。
     pub fn open(root: &Path) -> Result<Self> {
         let key = crate::int::game_key(root)?;
-        let names = patch_files(&crate::game::archives(root)?)?;
+        let names = patch_files_for(root, &crate::game::archives(root)?)?;
         let list = names.par_iter().map(|n| OpenInt::open(&root.join(n), key).map(Arc::new)).collect::<Result<Vec<_>>>()?;
         Ok(Self::of(list))
     }
@@ -147,6 +171,11 @@ pub struct File {
 }
 
 impl File {
+    /// Gallery-only loose image; does not create a native engine category.
+    pub(crate) fn loose_gallery_image(path: PathBuf) -> Self {
+        Self { ns: "root-images".into(), name: file_name(&path), src: Src::Loose(path), extra: true, patch: false, over: Vec::new(), keep_ext: false }
+    }
+
     pub fn read(&self) -> Result<Vec<u8>> {
         self.src.read()
     }
@@ -245,7 +274,7 @@ impl Merged {
     {
         let key = crate::int::game_key(root)?;
         let loose_ints = crate::game::archives(root)?;
-        let patch_names = patch_files(&loose_ints)?;
+        let patch_names = patch_files_for(root, &loose_ints)?;
         let used: Vec<_> = table.used(|p| !p.is_empty() && root.join(p).exists()).collect();
         let archive_refs: Vec<Vec<(String, PathBuf)>> = used.iter().map(|c| crate::game::category_archives(root, c)).collect::<Result<_>>()?;
 

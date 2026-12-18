@@ -386,3 +386,33 @@ fn sample_hg_dir_round_trip() {
         eprintln!("{name}: {} 帧 ok", img.frames.len());
     }
 }
+
+#[test]
+#[ignore = "requires VNAB_CS_HG_FILE; decode every frame without exporting game images"]
+fn sample_file_all_frames() {
+    let path = std::env::var_os("VNAB_CS_HG_FILE").expect("VNAB_CS_HG_FILE");
+    let bytes = std::fs::read(path).unwrap();
+    let image = Image::parse(&bytes).unwrap();
+    assert!(!image.frames.is_empty());
+    for (i, frame) in image.frames.iter().enumerate() {
+        let pixels = image.decode(i).unwrap();
+        assert_eq!(pixels.len(), frame.width as usize * frame.height as usize * 4);
+    }
+    println!("HG_ALL_FRAMES {} frames passed", image.frames.len());
+}
+
+#[test]
+fn terminal_hg3_link_may_point_exactly_to_eof_and_round_trips() {
+    let (mut bytes, pixels) = synth(Version::Hg3(0x300), &[(9, 5), (7, 3)]);
+    let first_size = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let last = 12 + first_size;
+    let length = (bytes.len() - last) as u32;
+    bytes[last..last + 4].copy_from_slice(&length.to_le_bytes());
+    let image = Image::parse(&bytes).unwrap();
+    assert_eq!(image.frames.len(), 2);
+    assert_eq!(image.decode(0).unwrap(), pixels[0]);
+    assert_eq!(image.decode(1).unwrap(), pixels[1]);
+    assert_eq!(image.build().unwrap(), bytes);
+    bytes[last..last + 4].copy_from_slice(&(length + 1).to_le_bytes());
+    assert!(Image::parse(&bytes).is_err());
+}

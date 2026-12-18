@@ -12,6 +12,7 @@ pub use vnab_core::{fsx, i18n};
 
 pub mod anm;
 pub mod boot;
+mod background_roster;
 pub mod browse;
 pub mod cglist;
 pub mod charlist;
@@ -22,6 +23,7 @@ pub mod csv;
 pub mod engine;
 pub mod fes;
 pub mod gallery;
+mod gallery_sources;
 pub mod game;
 pub mod hg;
 pub mod int;
@@ -30,16 +32,28 @@ pub mod ir;
 pub mod kcs;
 pub mod kinds;
 pub mod kx2;
+pub mod lip;
 pub mod markup;
 pub mod merged;
+pub mod model_binding;
+pub mod model_gallery;
+pub mod mixed_selector;
 pub mod picture;
 pub mod picwork;
 pub mod port;
+mod psb;
 pub mod qdb;
 pub mod refs;
 pub mod resnotes;
 #[cfg(test)]
 mod samples;
+#[cfg(test)]
+mod compatibility_samples;
+#[cfg(test)]
+mod ss_audit;
+#[cfg(test)]
+mod cs_coverage;
+mod charlist3;
 pub mod save;
 pub mod set;
 pub mod stand;

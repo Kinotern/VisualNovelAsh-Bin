@@ -1,0 +1,7 @@
+game	groups	passed	missing_declarations	failures	report	sha256
+1+	144	1586	0	0	1plus-post-codec-cg.tsv	10ff8ba640795630c3411214d7e51cfd1f8090f01cdf20c6ee6040443c9d93c0
+2	324	3942	0	0	2-post-codec-cg.tsv	98a4fbde4662a6428bb81dd9a91a96fc80b00051314109fcb38edbbaa820c132
+2+	392	5872	0	0	2plus-post-codec-cg.tsv	bd1ab46095b83a93639cfa31bdd0c819b3f449da349df0792155f7d88c660f3c
+SS	208	2516	12	0	SS-post-codec-cg.tsv	476997fdbca92ccea2cbfb832e8c9201197aa9537911f8138df2826681ff9683
+SS+	416	4784	0	0	SSplus-post-codec-cg.tsv	e38a4301f197e7a326ab7d78377327fb90a5da7b56b297234b0f6a53627179d2
+3 (Artemis)	117	1007	4	0	artemis-official-cg.txt	a69fd420459f4877188c0f7bd70ee68479775de0263e5ee66a48082873cc5a98

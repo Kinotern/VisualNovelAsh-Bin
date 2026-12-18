@@ -536,6 +536,10 @@ fn gallery_call(v: &dyn Gallery, i: &In<'_>, task: &Task) -> Result<Out> {
             Out::of(&v.info(&item, &variant))
         }
         method::FACETS => Out::of(&v.facets(&i.args::<String>()?)),
+        method::FACETS_WITH => {
+            let (item, selected): (String, BTreeMap<String, String>) = i.args()?;
+            Out::of(&v.facets_with(&item, &selected))
+        }
         method::VARIANTS_WITH => {
             let (item, facets): (String, BTreeMap<String, String>) = i.args()?;
             Out::of(&v.variants_with(&item, &facets))

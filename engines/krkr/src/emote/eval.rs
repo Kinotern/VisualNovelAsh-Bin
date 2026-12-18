@@ -13,6 +13,19 @@ use vnab_model::raster::{Blend, Draw};
 
 use super::{Frame, Layer, Model, Motion, Source};
 
+/// Keep the extension byte: 0x118 is buffered darken, not legacy mode 8.
+fn blend_mode(raw: i64, label: &str) -> Result<Blend> {
+    match raw & !0xF0 {
+        0 | 6 => Ok(Blend::Normal),
+        1 => Ok(Blend::Add),
+        2 | 5 => Ok(Blend::Subtract),
+        3 => Ok(Blend::Multiply),
+        4 => Ok(Blend::Screen),
+        0x108 => Ok(Blend::BufferedDarken),
+        _ => bail!("{}", trf!("图层 {label} 的混合方式 0x{raw:X} 不支持", "layer {label} uses unsupported blend mode 0x{raw:X}")),
+    }
+}
+
 /// 变量的值。
 pub type Variables = BTreeMap<String, f64>;
 
@@ -145,13 +158,14 @@ struct Outer {
     /// 这个动作的根乘上的颜色。
     tint: u32,
     independent: bool,
+    clip: Option<super::clip::Rect>,
 }
 
 pub fn evaluate(model: &Model, chara: &str, name: &str, time: f64, variables: &Variables) -> Result<Scene> {
     let mut cx = Context { model, variables, items: Vec::new(), nodes: Vec::new(), shapes: HashMap::new() };
     let root =
         State { coord: [0.0; 3], flip: [false; 2], angle: 0.0, zoom: [1.0; 2], slant: [0.0; 2], opacity: 255, visible: true, active: true, matrix: IDENTITY };
-    let outer = Outer { root, warp: None, node: None, color: NO_COLOR, tint: NO_COLOR, independent: false };
+    let outer = Outer { root, warp: None, node: None, color: NO_COLOR, tint: NO_COLOR, independent: false, clip: None };
     let m = model.motion(chara, name).with_context(|| trf!("没有动作 {chara}/{name}", "no motion {chara}/{name}"))?;
     let order = cx.play(m, time, outer, 0)?;
     Ok(cx.finish(order))
@@ -204,6 +218,16 @@ fn turn(a: f64, b: f64, t: f64) -> f64 {
     } else {
         v
     }
+}
+
+fn clip_rect(state: &State, origin: Point, depth: bool) -> super::clip::Rect {
+    let shift = apply(&state.matrix, origin);
+    let point = |p| {
+        let p = apply(&state.matrix, p);
+        [p[0] + state.coord[0] - shift[0], p[1] + state.coord[if depth { 2 } else { 1 }] - shift[1]]
+    };
+    let (a, b) = (point([-16.0, -16.0]), point([16.0, 16.0]));
+    [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
 }
 
 /// 打包的颜色按通道插值。
@@ -285,6 +309,7 @@ struct Live {
     time: f64,
     /// 变形前的四角对应的变换：原点在世界里的位置。
     corner: Point,
+    clip: Option<super::clip::Rect>,
 }
 
 impl Context<'_> {
@@ -319,6 +344,7 @@ impl Context<'_> {
             inner_node: outer.node,
             time,
             corner: [0.0; 2],
+            clip: outer.clip,
         });
         for l in m.layers.iter().skip(1) {
             let one = self.layer(m, l, &times, time, &live, outer.independent);
@@ -352,6 +378,7 @@ impl Context<'_> {
                         color: if l.inherit & 0x200 != 0 { tint } else { NO_COLOR },
                         tint: x.color[0],
                         independent: l.independent,
+                        clip: x.clip,
                     };
                     let time = x.time;
                     self.play(sub, time, inner, depth + 1)?
@@ -435,6 +462,7 @@ impl Context<'_> {
                 inner_node: node,
                 time: t,
                 corner: [0.0; 2],
+                clip: direct.and_then(|p| p.clip),
             };
         };
         let f = found.frame;
@@ -530,7 +558,14 @@ impl Context<'_> {
             inner_node: node,
             time: t - f.time + f.offset,
             corner,
+            clip: direct.and_then(|p| p.clip),
         };
+        if l.kind == 7 && matches!(one.source, Source::Clip) && one.state.visible {
+            // Native 10044d55..10044ee8 transforms the two opposite corners
+            // [-16,-16]/[16,16], normalizes them, then intersects the parent AABB.
+            let rect = clip_rect(&one.state, one.origin, l.depth);
+            one.clip = Some(super::clip::intersect(one.clip, rect));
+        }
         // 自己的面、自己断不断开。
         let spreads = l.mesh != 0 && !one.patch.is_empty() && boxed && l.sync & 8 != 0;
         let rigid = one.chain.is_some() && l.inherit & 0x200_0000 == 0;
@@ -626,14 +661,7 @@ impl Context<'_> {
             }
         }
         let mode = x.blend & 0xF;
-        let blend = match mode {
-            0 | 6 => Blend::Normal,
-            1 => Blend::Add,
-            2 | 5 => Blend::Subtract,
-            3 => Blend::Multiply,
-            4 => Blend::Screen,
-            other => bail!("{}", trf!("图层 {} 的混合方式 {other} 不支持", "layer {} uses unsupported blend mode {other}", l.label)),
-        };
+        let blend = blend_mode(x.blend, &l.label)?;
         let tint = if matches!(mode, 2 | 3 | 5) { NO_COLOR } else { tint };
         let colors = x.color.map(|c| combine_color(c, tint));
         let one = if x.blend & 0xF0 == 0 { 255.0 } else { 128.0 };
@@ -642,7 +670,7 @@ impl Context<'_> {
             Source::Icon(n) => (n, false),
             _ => (0, true),
         };
-        let draw = Draw {
+        let mut draw = Draw {
             points: points.iter().map(|p| [p[0] as f32, p[1] as f32]).collect(),
             uvs,
             indices,
@@ -660,6 +688,7 @@ impl Context<'_> {
             mosaic: if mode == 6 { 1.0 } else { 0.0 },
             cull: false,
         };
+        super::clip::apply(&mut draw, x.clip)?;
         self.items.push(Item { draw, z: s.coord[2], node: x.node, blank });
         Ok(self.items.len() - 1)
     }
@@ -861,6 +890,17 @@ mod tests {
     use crate::psb::{Psb, Value};
 
     #[test]
+    fn blend_dispatch_preserves_extension_bits() {
+        assert_eq!(blend_mode(0x118, "shadow").unwrap(), Blend::BufferedDarken);
+        assert_eq!(blend_mode(0x108, "shadow").unwrap(), Blend::BufferedDarken);
+        assert_eq!(blend_mode(0x13, "legacy").unwrap(), Blend::Multiply);
+        for raw in [8, 0x18, 0x208, 0x10008] {
+            let error = blend_mode(raw, "unknown").unwrap_err().to_string();
+            assert!(error.contains(&format!("0x{raw:X}")), "{error}");
+        }
+    }
+
+    #[test]
     fn mosaic_pass_follows_color_and_remaps_stencil() {
         let model = Model::open(&sample()).unwrap();
         let values = Variables::new();
@@ -899,6 +939,74 @@ mod tests {
         assert_eq!(scene.draws.iter().filter(|d| !d.hidden).count(), 1);
         assert!(scene.draws.iter().flat_map(|d| d.points.iter().flatten()).all(|v| v.is_finite()));
         assert!(super::super::inspect(&model).warnings.iter().any(|s| s.contains("NaN")));
+    }
+
+    #[test]
+    fn clip_rect_keeps_native_diagonal_rule_under_scale_flip_and_origin() {
+        let mut state = State {
+            coord: [10., 20., 30.],
+            flip: [false; 2],
+            angle: 0.,
+            zoom: [1.; 2],
+            slant: [0.; 2],
+            opacity: 255,
+            visible: true,
+            active: true,
+            matrix: [-2., 0., 0., 3.],
+        };
+        assert_eq!(clip_rect(&state, [1., 2.], false), [-20., -34., 44., 62.]);
+        // Native clips the AABB of two opposite transformed corners, rather than
+        // the full rotated square. This distinction matters with shear/rotation.
+        state.matrix = [1., -1., 1., 1.];
+        assert_eq!(clip_rect(&state, [0., 0.], false), [10., -12., 10., 52.]);
+    }
+
+    #[test]
+    fn clip_layer_limits_children_and_submotions_without_clipping_siblings() {
+        let icon = |x| {
+            layer_of(
+                "icon",
+                0,
+                vec![key(0.0, 2, &[("mask", Value::int(2)), ("coord", list(&[x, 0.0, 0.0])), ("src", Value::str("src/body/a"))])],
+                Vec::new(),
+                &[],
+            )
+        };
+        let call = layer_of(
+            "sub",
+            3,
+            vec![key(0.0, 2, &[("mask", Value::int(2)), ("coord", list(&[16.0, 0.0, 0.0])), ("src", Value::str("motion/part/m"))])],
+            Vec::new(),
+            &[],
+        );
+        let clip = layer_of(
+            "clip",
+            7,
+            vec![key(0.0, 2, &[("mask", Value::int(2)), ("coord", list(&[5.0, 0.0, 0.0])), ("src", Value::str("clip"))])],
+            vec![icon(16.0), call],
+            &[],
+        );
+        let motion = d(&[
+            ("layer", Value::List(vec![clip, icon(16.0)])),
+            ("lastTime", f(1.0)),
+            ("loopTime", f(-1.0)),
+            ("parameterize", Value::Null),
+            ("parameter", Value::List(Vec::new())),
+            ("priority", Value::List(Vec::new())),
+        ]);
+        let mut p = sample();
+        let Value::Dict(objects) = p.root.pick_mut(&[crate::psb::Step::Key("object".into())]).unwrap() else { panic!() };
+        objects.push(("all".into(), d(&[("motion", d(&[("top", motion)]))])));
+        let model = Model::open(&p).unwrap();
+        let scene = evaluate(&model, "all", "top", 0.0, &Variables::new()).unwrap();
+        let mut ends: Vec<_> = scene
+            .draws
+            .iter()
+            .filter(|d| !d.hidden && !d.indices.is_empty())
+            .map(|d| d.points.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max))
+            .collect();
+        ends.sort_by(f32::total_cmp);
+        assert_eq!(ends, vec![18.0, 21.0, 21.0]);
     }
 
     #[test]

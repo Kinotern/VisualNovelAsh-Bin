@@ -1,0 +1,22 @@
+[package]
+name = "vnab-artemis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vnab-core.workspace = true
+anyhow.workspace = true
+image.workspace = true
+vnab-psb = { path = "../../crates/vnab-psb" }
+
+[dev-dependencies]
+vnab-media.workspace = true
+
+[lints]
+workspace = true

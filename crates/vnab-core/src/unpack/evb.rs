@@ -242,12 +242,24 @@ pub fn parse_evb_container(data: &[u8]) -> Result<Vec<EvbFile>> {
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
         let orig_size = usize::try_from(entry.original_size).unwrap_or(usize::MAX);
+        ensure!(orig_size <= EVB_MAX_FILE_BYTES, "{}", tr!("EVB 虚拟文件超过 256 MiB 上限", "EVB virtual file exceeds 256 MiB limit"));
         let stored_size = usize::try_from(entry.stored_size).unwrap_or(usize::MAX);
         let start = entry.payload_offset;
-        let end = start.saturating_add(stored_size).min(data.len());
-        let raw = data.get(start..end).unwrap_or_default();
-        let file_data = if entry.compressed { decompress_evb_file(raw, orig_size)? } else { raw.get(..orig_size.min(raw.len())).unwrap_or(raw).to_vec() };
-        out.push(EvbFile { path: entry.path, data: file_data, compressed: entry.compressed, original_size: entry.original_size });
+        let end = start.checked_add(stored_size).context("EVB payload size overflow")?;
+        let raw = data.get(start..end).context("truncated EVB payload")?;
+        // Standalone EVB produced by the 2+ patch leaves the per-file bit zero,
+        // while storing the same chunk table used by compressed EVB files.
+        // A shorter payload cannot be a verbatim file: require valid chunks and
+        // the declared decompressed length, rather than returning compressed text.
+        let compressed = entry.compressed || stored_size < orig_size;
+        let file_data = if compressed {
+            decompress_evb_file(raw, orig_size)?
+        } else {
+            ensure!(stored_size == orig_size, "EVB uncompressed size mismatch");
+            raw.to_vec()
+        };
+        ensure!(file_data.len() == orig_size, "EVB decompressed size mismatch");
+        out.push(EvbFile { path: entry.path, data: file_data, compressed, original_size: entry.original_size });
     }
     Ok(out)
 }
@@ -499,5 +511,33 @@ mod tests {
         padded.extend_from_slice(&evb);
         assert_eq!(find_valid_evb_in(&padded, 32), None);
         assert_eq!(find_valid_evb_in(&padded, padded.len()), Some(64));
+    }
+
+    #[test]
+    fn standalone_compressed_payload_with_clear_flag_and_truncation() {
+        // A literal A, forty distance-1/length-3 matches, then an aPLib end token.
+        let compressed = [
+            0x41, 0xdb, 3, 3, 0x6d, 3, 3, 3, 0xb6, 3, 3, 3, 0xdb, 3, 3, 0x6d, 3, 3, 3, 0xb6, 3, 3, 3, 0xdb, 3, 3, 0x6d, 3, 3, 3, 0xb6, 3, 3, 3, 0xdb, 3, 3,
+            0x6d, 3, 3, 3, 0xb6, 3, 3, 3, 0xdb, 3, 3, 0x6d, 3, 3, 3, 0xb6, 3, 3, 3, 0xc0, 0,
+        ];
+        let mut payload = Vec::new();
+        payload.extend(12u64.to_le_bytes());
+        payload.extend((compressed.len() as u32).to_le_bytes());
+        payload.extend(compressed);
+        let mut evb = make_synthetic_evb("config.txt", false, 121, &payload);
+        let files = super::super::read_evb_container(&evb).unwrap();
+        assert_eq!(files[0].data, vec![b'A'; 121]);
+        assert!(files[0].compressed);
+        evb.pop();
+        assert!(super::super::read_evb_container(&evb).is_err());
+    }
+    #[test]
+    fn oversize_members_are_rejected_before_payload_access() {
+        // Only the declared length is oversized. No large test allocation is needed.
+        for compressed in [false, true] {
+            let evb = make_synthetic_evb("huge.bin", compressed, (EVB_MAX_FILE_BYTES + 1) as u64, b"x");
+            let err = parse_evb_container(&evb).unwrap_err().to_string();
+            assert!(err.contains("256 MiB"), "{err}");
+        }
     }
 }

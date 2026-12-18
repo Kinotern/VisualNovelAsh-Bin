@@ -20,6 +20,8 @@ pub enum Blend {
     Screen,
     /// 从下面减去。
     Subtract,
+    /// E-mote buffered darken: shader-composited RGB, destination alpha preserved.
+    BufferedDarken,
 }
 
 /// 一次绘制。
@@ -367,6 +369,16 @@ fn blend(mode: Blend, o: &mut [f32; 4], s: [f32; 4]) {
         Blend::Multiply => (0..3).for_each(|k| o[k] = s[k] * o[k] + o[k] * keep),
         Blend::Subtract => (0..3).for_each(|k| o[k] = (o[k] - s[k]).max(0.0)),
         Blend::Screen => (0..3).for_each(|k| o[k] += s[k] * o[3] - s[k] * o[k]),
+        Blend::BufferedDarken => {
+            // Native bufferedBlend slot 9 lerps the target RGB with min(target,
+            // straight source); state 11 writes RGB and preserves target alpha.
+            // Texture sampling and coverage already premultiplied `s` by alpha.
+            if s[3] > 0.0 {
+                for k in 0..3 {
+                    o[k] += (o[k].min(s[k] / s[3]) - o[k]) * s[3];
+                }
+            }
+        }
     }
 }
 
@@ -530,5 +542,23 @@ mod tests {
 
         let mos_huge = Draw { texture: 1, opacity: 1.0, mosaic: 1e30, ..quad(0.0, 0.0, 8.0, 8.0) };
         assert!(render(8, 8, &[bg_l, bg_r, mos_huge], &tex).is_ok());
+    }
+    #[test]
+    fn buffered_darken_matches_native_shader_and_preserves_target_alpha() {
+        let cases = [
+            ([0.8, 0.2, 0.5, 1.0], [0.1, 0.45, 0.2, 0.5], [0.5, 0.2, 0.45, 1.0]),
+            ([0.3, 0.1, 0.2, 0.5], [0.05, 0.4, 0.2, 0.5], [0.2, 0.1, 0.2, 0.5]),
+            ([0.0; 4], [0.1, 0.2, 0.3, 0.5], [0.0; 4]),
+            ([0.3, 0.1, 0.2, 0.5], [0.0; 4], [0.3, 0.1, 0.2, 0.5]),
+        ];
+        for (mut target, source, expected) in cases {
+            blend(Blend::BufferedDarken, &mut target, source);
+            for (got, want) in target.into_iter().zip(expected) {
+                assert!((got - want).abs() < 0.00001, "{got} != {want}");
+            }
+        }
+        let top = Draw { blend: Blend::BufferedDarken, ..quad(0.0, 0.0, 8.0, 8.0) };
+        let image = render(8, 8, &[top], &[solid([20, 30, 40, 255])]).unwrap();
+        assert!(image.rgba.iter().all(|&c| c == 0));
     }
 }

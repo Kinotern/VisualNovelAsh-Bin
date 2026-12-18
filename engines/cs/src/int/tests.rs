@@ -161,6 +161,25 @@ fn game_key_from_contents() {
 }
 
 #[test]
+fn backup_keys_require_archive_evidence() {
+    let arc = signed(18, 31, KEY);
+    let found = key::verified_exe_key(&[&arc], vec![("wrong.exe".into(), NameKey(KEY.0 ^ 1)), ("backup.exe".into(), KEY)]).unwrap();
+    assert_eq!(found, Some((KEY, KeySource::Exe("backup.exe".into()))));
+    assert!(key::verified_exe_key(&[&arc], vec![("wrong.exe".into(), NameKey(KEY.0 ^ 1))]).unwrap().is_none());
+}
+
+#[test]
+fn backup_executable_search_is_depth_bounded() {
+    let tmp = crate::samples::temp_dir("backup-search");
+    let dir = tmp.0.join("patch/backup");
+    std::fs::create_dir_all(dir.join("too-deep")).unwrap();
+    for path in [tmp.0.join("root.exe"), dir.join("game.EXE"), dir.join("too-deep/ignored.exe")] {
+        std::fs::write(path, b"not executed").unwrap();
+    }
+    assert_eq!(key::backup_exes(&tmp.0).unwrap(), [dir.join("game.EXE")]);
+}
+
+#[test]
 fn build_rejects_bad_names() {
     let long = vec![("a".repeat(64), vec![])];
     assert!(Archive::build(&long, Layout::Plain, None).is_err());

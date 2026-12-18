@@ -1066,6 +1066,10 @@ impl Gallery for FarGallery {
         failed(self.handle.remote, item, self.handle.ask(method::FACETS, &item))
     }
 
+    fn facets_with(&self, item: &str, selected: &BTreeMap<String, String>) -> Vec<Facet> {
+        failed(self.handle.remote, item, self.handle.ask(method::FACETS_WITH, &(item, selected)))
+    }
+
     fn variants_with(&self, item: &str, facets: &BTreeMap<String, String>) -> Vec<(String, String)> {
         failed(self.handle.remote, item, self.handle.ask(method::VARIANTS_WITH, &(item, facets)))
     }
@@ -1258,7 +1262,9 @@ mod tests {
     }
 
     impl Game for DemoGame {
-        fn gallery(&self,_:&EngineSettings,_:&Task)->Result<Option<Arc<dyn Gallery>>>{Ok(Some(Arc::new(DemoSceneGallery)))}
+        fn gallery(&self, _: &EngineSettings, _: &Task) -> Result<Option<Arc<dyn Gallery>>> {
+            Ok(Some(Arc::new(DemoSceneGallery)))
+        }
         fn engine(&self) -> &'static dyn Engine {
             &Demo
         }
@@ -1344,38 +1350,91 @@ mod tests {
 
     struct DemoSceneGallery;
     struct DemoScene;
-    static SCENE_DROPS:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
-    impl Drop for DemoScene{fn drop(&mut self){SCENE_DROPS.fetch_add(1,Ordering::SeqCst);}}
-    impl crate::scene::Source for DemoScene {
-        fn sample(&self,r:crate::scene::Request,task:&Task)->Result<crate::scene::Sample>{
-            task.check()?;r.check()?;ensure!(r.seed!=999,"sample fixture error");
-            Ok(crate::scene::Sample{draws:vec![crate::scene::Draw{texture:"fixture".into(),matrix:[1.,0.,0.,1.,r.time as f32,0.],color:[1.;4],mask:None,blend:crate::scene::Blend::Over}]})
+    static SCENE_DROPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    impl Drop for DemoScene {
+        fn drop(&mut self) {
+            SCENE_DROPS.fetch_add(1, Ordering::SeqCst);
         }
-        fn texture(&self,key:&str,task:&Task)->Result<crate::scene::Texture>{task.check()?;ensure!(key=="fixture","unknown fixture texture");Ok(crate::scene::Texture{frame:Frame{width:1,height:1,channels:4,delay_ms:0,pixels:vec![8,16,32,128]},sampling:crate::scene::Sampling{linear:false,wrap:[crate::scene::Wrap::Repeat,crate::scene::Wrap::Mirror]}})}
+    }
+    impl crate::scene::Source for DemoScene {
+        fn sample(&self, r: crate::scene::Request, task: &Task) -> Result<crate::scene::Sample> {
+            task.check()?;
+            r.check()?;
+            ensure!(r.seed != 999, "sample fixture error");
+            Ok(crate::scene::Sample {
+                draws: vec![crate::scene::Draw {
+                    texture: "fixture".into(),
+                    matrix: [1., 0., 0., 1., r.time as f32, 0.],
+                    color: [1.; 4],
+                    mask: None,
+                    blend: crate::scene::Blend::Over,
+                }],
+            })
+        }
+        fn texture(&self, key: &str, task: &Task) -> Result<crate::scene::Texture> {
+            task.check()?;
+            ensure!(key == "fixture", "unknown fixture texture");
+            Ok(crate::scene::Texture {
+                frame: Frame { width: 1, height: 1, channels: 4, delay_ms: 0, pixels: vec![8, 16, 32, 128] },
+                sampling: crate::scene::Sampling { linear: false, wrap: [crate::scene::Wrap::Repeat, crate::scene::Wrap::Mirror] },
+            })
+        }
     }
     impl Gallery for DemoSceneGallery {
-        fn index(&self)->Vec<crate::engine::GalleryGroup>{vec![]}
-        fn variants(&self,_:&str)->Vec<(String,String)>{vec![]}
-        fn render(&self,_:&str,_:&str,_:&Task)->Result<Vec<Frame>>{Ok(vec![])}
-        fn export(&self,_:&[(String,String)],_:&Path,_:&Task)->Result<usize>{Ok(0)}
-        fn media(&self,_:&str,_:&str,_:&Task)->Result<Option<crate::engine::GalleryMedia>>{Ok(Some(crate::engine::GalleryMedia::Scene(crate::scene::Scene{size:[1280,720],fps:60,source:Arc::new(DemoScene)})))}
+        fn index(&self) -> Vec<crate::engine::GalleryGroup> {
+            vec![]
+        }
+        fn variants(&self, _: &str) -> Vec<(String, String)> {
+            vec![]
+        }
+        fn facets_with(&self, _: &str, selected: &BTreeMap<String, String>) -> Vec<Facet> {
+            let next = if selected.get("outfit").is_some_and(|v| v == "b") { "face_b" } else { "face_a" };
+            vec![
+                ("outfit".into(), "Outfit".into(), vec![("a".into(), "A".into()), ("b".into(), "B".into())]),
+                (next.into(), "Expression".into(), vec![("0".into(), "Default".into())]),
+            ]
+        }
+        fn render(&self, _: &str, _: &str, _: &Task) -> Result<Vec<Frame>> {
+            Ok(vec![])
+        }
+        fn export(&self, _: &[(String, String)], _: &Path, _: &Task) -> Result<usize> {
+            Ok(0)
+        }
+        fn media(&self, _: &str, _: &str, _: &Task) -> Result<Option<crate::engine::GalleryMedia>> {
+            Ok(Some(crate::engine::GalleryMedia::Scene(crate::scene::Scene { size: [1280, 720], fps: 60, source: Arc::new(DemoScene) })))
+        }
     }
     #[test]
-    fn procedural_scene_crosses_plugin_boundary_and_releases_source()->Result<()> {
-        let _guard=DEMO_LOCK.lock().unwrap();let engine=loopback(demo_entry)?;let task=Task::silent();
-        let game=engine.open(Path::new("fixture"))?;let gallery=game.gallery(&EngineSettings::new(),&task)?.unwrap();
-        let dropped=SCENE_DROPS.load(Ordering::SeqCst);
-        let Some(crate::engine::GalleryMedia::Scene(scene))=gallery.media("", "", &task)?else{panic!("scene missing")};
-        assert_eq!(scene.size,[1280,720]);assert_eq!(scene.fps,60);
-        let list=scene.source.sample(crate::scene::Request{time:0.5,seed:7},&task)?;assert_eq!(list.draws[0].matrix[4],0.5);
-        let t=scene.source.texture(&list.draws[0].texture,&task)?;assert_eq!(t.frame.pixels,vec![8,16,32,128]);assert!(!t.sampling.linear);assert_eq!(t.sampling.wrap,[crate::scene::Wrap::Repeat,crate::scene::Wrap::Mirror]);
-        assert!(scene.source.sample(crate::scene::Request{time:0.,seed:999},&task).unwrap_err().to_string().contains("fixture error"));
-        assert!(scene.source.texture("bad",&task).is_err());
-        let cancelled=Task::silent();cancelled.cancel();assert!(scene.source.sample(crate::scene::Request{time:0.,seed:7},&cancelled).is_err());
+    fn procedural_scene_crosses_plugin_boundary_and_releases_source() -> Result<()> {
+        let _guard = DEMO_LOCK.lock().unwrap();
+        let engine = loopback(demo_entry)?;
+        let task = Task::silent();
+        let game = engine.open(Path::new("fixture"))?;
+        let gallery = game.gallery(&EngineSettings::new(), &task)?.unwrap();
+        assert_eq!(gallery.facets_with("", &BTreeMap::new())[1].0, "face_a");
+        assert_eq!(gallery.facets_with("", &BTreeMap::from([("outfit".into(), "b".into())]))[1].0, "face_b");
+        let dropped = SCENE_DROPS.load(Ordering::SeqCst);
+        let Some(crate::engine::GalleryMedia::Scene(scene)) = gallery.media("", "", &task)? else { panic!("scene missing") };
+        assert_eq!(scene.size, [1280, 720]);
+        assert_eq!(scene.fps, 60);
+        let list = scene.source.sample(crate::scene::Request { time: 0.5, seed: 7 }, &task)?;
+        assert_eq!(list.draws[0].matrix[4], 0.5);
+        let t = scene.source.texture(&list.draws[0].texture, &task)?;
+        assert_eq!(t.frame.pixels, vec![8, 16, 32, 128]);
+        assert!(!t.sampling.linear);
+        assert_eq!(t.sampling.wrap, [crate::scene::Wrap::Repeat, crate::scene::Wrap::Mirror]);
+        assert!(scene.source.sample(crate::scene::Request { time: 0., seed: 999 }, &task).unwrap_err().to_string().contains("fixture error"));
+        assert!(scene.source.texture("bad", &task).is_err());
+        let cancelled = Task::silent();
+        cancelled.cancel();
+        assert!(scene.source.sample(crate::scene::Request { time: 0., seed: 7 }, &cancelled).is_err());
         drop(scene);
-        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(2);
-        while SCENE_DROPS.load(Ordering::SeqCst)==dropped && std::time::Instant::now()<deadline{std::thread::sleep(std::time::Duration::from_millis(5))}
-        assert_eq!(SCENE_DROPS.load(Ordering::SeqCst),dropped+1);Ok(())
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while SCENE_DROPS.load(Ordering::SeqCst) == dropped && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5))
+        }
+        assert_eq!(SCENE_DROPS.load(Ordering::SeqCst), dropped + 1);
+        Ok(())
     }
 
     /// 插件打开游戏时报的阶段、进度、细节隔着接口原样到宿主的任务；宿主取消了，插件在下一个检查点停下。

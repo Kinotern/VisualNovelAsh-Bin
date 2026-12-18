@@ -19,6 +19,7 @@ blowfish.workspace = true
 clap.workspace = true
 flate2.workspace = true
 jpeg-decoder.workspace = true
+image.workspace = true
 memmap2.workspace = true
 png.workspace = true
 rayon.workspace = true

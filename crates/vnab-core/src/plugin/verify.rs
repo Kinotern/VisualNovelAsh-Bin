@@ -270,6 +270,8 @@ impl Walk<'_> {
             let variants = x.variants(item);
             same("variants", &variants, &y.variants(item))?;
             same("facets", &x.facets(item), &y.facets(item))?;
+            let selected = x.facets(item).into_iter().filter_map(|(key, _, options)| options.last().map(|(value, _)| (key, value.clone()))).collect();
+            same("facets_with", &x.facets_with(item, &selected), &y.facets_with(item, &selected))?;
             let Some((v, _)) = variants.last() else { continue };
             match (x.render(item, v, &task), y.render(item, v, &task)) {
                 (Ok(a), Ok(b)) => same_frames(&a, &b)?,

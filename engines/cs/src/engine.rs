@@ -75,7 +75,7 @@ impl Engine for CsEngine {
         Support {
             archive: vec![".int", "head(\"KIF\\0\")"],
             audio: vec![".ogg", ".wav"],
-            image: vec![".hg3", "head(\"HG-3\")", ".hg2", "head(\"HG-2\")", ".anm", "head(\"ANM\\0\")", ".png"],
+            image: vec![".hg3", "head(\"HG-3\")", ".hg2", "head(\"HG-2\")", ".anm", "head(\"ANM\\0\")", ".png", ".psz", "head(\"PSZ\\0\")"],
             script: vec![
                 ".cst",
                 "head(\"CatScene\")",
@@ -90,6 +90,8 @@ impl Engine for CsEngine {
                 ".set",
                 ".csv",
                 ".dat",
+                ".lpb",
+                "head(\"LPD\\0\")",
                 "head(\"CSS\\0\")",
             ],
             video: vec![".mpg", ".wmv", ".avi", ".mp4", "<ffmpeg>"],

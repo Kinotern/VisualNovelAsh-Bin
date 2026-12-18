@@ -5,6 +5,7 @@
 //! 算上 update 之后）；关着时照磁盘上的样子列。
 
 pub mod content;
+mod evb;
 mod items;
 pub mod tree;
 pub mod vfs;
@@ -245,7 +246,8 @@ impl CsGame {
                     continue;
                 }
                 let tag = Tag::media(crate::refs::media_of(&name));
-                items.push(Item { name, kind: ItemKind::File, size: meta.len(), count: None, time, loc: Loc::Path(p), tag });
+                let kind = if evb::probe(&p) { ItemKind::Archive } else { ItemKind::File };
+                items.push(Item { name, kind, size: meta.len(), count: None, time, loc: Loc::Path(p), tag });
             }
         }
         items.sort_by(|a, b| {
@@ -373,6 +375,9 @@ impl Game for CsGame {
 
     /// 第一次列出时要打开全部 INT、建合并视图和引用表：报进度（每个类别、每个 INT 一格），能取消。
     fn children_task(&self, loc: &Loc, settings: &EngineSettings, task: &Task) -> Result<Vec<Item>> {
+        if evb::handles(loc) || matches!(loc,Loc::Path(p) if evb::probe(p)) {
+            return evb::children(loc, &self.root, task);
+        }
         match loc {
             Loc::Path(p) if *p == self.root && virtual_paths(settings) => self.virtual_root(task),
             Loc::Path(p) if p.is_dir() => {
@@ -402,10 +407,14 @@ impl Game for CsGame {
     }
 
     fn is_archive(&self, path: &Path) -> bool {
-        vfs::is_archive(path)
+        vfs::is_archive(path) || evb::probe(path)
     }
 
     fn load(&self, loc: &Loc, settings: &EngineSettings, task: &Task) -> Result<Content> {
+        if evb::handles(loc) {
+            task.check()?;
+            return evb::load(loc);
+        }
         // 游戏自己的文件：有没有 update、是不是别人的 update。
         let own = match loc {
             Loc::Path(p) => p.starts_with(&self.root) && !p.starts_with(&self.work),
@@ -539,7 +548,7 @@ impl Game for CsGame {
                 Vec::new()
             }
         };
-        if let Err(e) = crate::merged::patch_files(&archive_paths) {
+        if let Err(e) = crate::merged::patch_files_for(&self.root, &archive_paths) {
             warnings.push(format!("{e:#}"));
         }
 

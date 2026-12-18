@@ -7,7 +7,7 @@
 //! 输出     L 字节分成 4 个平面（各 L/4），平面 p 的第 j 字节存第 j 组 4 个差值各自的 2 位：
 //!          差值 k 的 8 位 = 平面0 第 2k..2k+1 位 · 平面1 … · 平面3（平面0 在最高两位）
 //! 差值     8 位按 zigzag 存（0,-1,1,-2…→0,1,2,3…）；首行按左边同通道像素预测，其余行按上一行同位置预测
-//! 像素     行跨度 = 行字节补齐到 4，BGR / BGRA，自下而上
+//! 像素     紧密行跨度 = 宽 × 通道数，BGR / BGRA，自下而上；仅整个平面缓冲补齐到 4
 //! ```
 //! gamma 是 Elias gamma：n 个 0、一个 1，再读 n 位（高位在前）接在 1 后面。
 //! L 一般等于像素字节数；引擎给小图分配至少 1024 字节，所以小图的 L 是 1024，平面起点按 L/4 算。
@@ -39,9 +39,9 @@ impl Encoded {
     }
 }
 
-/// 行字节补齐到 4 的跨度。
+/// 原生 HG 的紧密行跨度（RGB 行尾不补齐）。
 pub(super) fn stride(width: usize, channels: usize) -> usize {
-    (width * channels + 3) & !3
+    width * channels
 }
 
 /// 解压 zlib 流，长度必须正好是声明值、且输入刚好用完。
@@ -185,7 +185,7 @@ const SPREAD: [[u32; 256]; 4] = {
     t
 };
 
-/// 解出 `rows` 行，返回自下而上、每行 `stride` 字节的 BGR(A)（含行尾填充）。
+/// 解出 `rows` 行，返回自下而上、每行紧密排列的 BGR(A)。
 pub(super) fn decode(s: &Streams, width: usize, channels: usize, rows: usize) -> Result<Vec<u8>> {
     let row_bytes = width * channels;
     let stride = stride(width, channels);
@@ -219,8 +219,8 @@ pub(super) fn decode(s: &Streams, width: usize, channels: usize, rows: usize) ->
     ensure!(i == data.len(), "{}", tr!("行程结束后数据流还有剩余", "data stream has bytes left after the runs"));
 
     let q = len / 4;
-    let groups = pixel_len / 4;
-    let mut px = vec![0u8; pixel_len];
+    let groups = pixel_len.div_ceil(4);
+    let mut px = vec![0u8; groups * 4];
     let (p0, p1, p2, p3) = (&planes[..groups], &planes[q..q + groups], &planes[2 * q..2 * q + groups], &planes[3 * q..3 * q + groups]);
     for ((((out, &a), &b), &c), &d) in px.as_chunks_mut::<4>().0.iter_mut().zip(p0).zip(p1).zip(p2).zip(p3) {
         let v = SPREAD[0][a as usize] | SPREAD[1][b as usize] | SPREAD[2][c as usize] | SPREAD[3][d as usize];
@@ -228,6 +228,7 @@ pub(super) fn decode(s: &Streams, width: usize, channels: usize, rows: usize) ->
         *out = (((v >> 1) & 0x7F7F_7F7F) ^ ((v & 0x0101_0101) * 0xFF)).to_le_bytes();
     }
 
+    px.truncate(pixel_len);
     if rows > 0 {
         for i in channels..row_bytes {
             px[i] = px[i].wrapping_add(px[i - channels]);
@@ -259,6 +260,8 @@ pub(super) fn encode(mut px: Vec<u8>, width: usize, channels: usize, rows: usize
         }
     }
 
+    // Plane groups span row boundaries; only the entire byte buffer is padded.
+    px.resize(px.len().next_multiple_of(4), 0);
     let len = px.len().max(1024);
     let q = len / 4;
     let mut planes = vec![0u8; len];
@@ -297,7 +300,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        for (w, ch, rows) in [(7usize, 4usize, 5usize), (3, 3, 4), (100, 4, 30), (1, 3, 1)] {
+        for (w, ch, rows) in [(7usize, 4usize, 5usize), (3, 3, 4), (100, 4, 30), (1, 3, 1), (5, 3, 1), (533, 3, 900)] {
             let st = stride(w, ch);
             let mut px: Vec<u8> = (0..st * rows).map(|i| (i * 37 % 251) as u8).collect();
             for r in 0..rows {
@@ -306,9 +309,21 @@ mod tests {
             let e = encode(px.clone(), w, ch, rows).unwrap();
             let s = Streams { data: &e.data, data_size: e.data_size, cmd: &e.cmd, cmd_size: e.cmd_size };
             let back = decode(&s, w, ch, rows).unwrap();
-            // 行尾填充不参与首行预测，但参与纵向预测；全 0 的填充能原样回来。
+            // Tight RGB rows and partial final plane groups must round-trip too.
             assert_eq!(back, px);
         }
+    }
+
+    #[test]
+    fn native_tight_rgb_rows_cross_plane_groups_without_row_padding() {
+        // Native/GARbro layout: width=3, RGB, two rows; 18 bytes, not 24.
+        let data = [
+            120, 156, 99, 96, 24, 217, 32, 32, 244, 239, 127, 254, 129, 118, 196, 0, 2, 94, 134, 144, 80, 214, 129, 118, 196, 0, 130, 69, 171, 86, 173, 226,
+            26, 104, 71, 12, 32, 0, 0, 41, 77, 6, 22,
+        ];
+        let cmd = [120, 156, 99, 228, 96, 96, 96, 100, 0, 0, 0, 54, 0, 11];
+        let streams = Streams { data: &data, data_size: 1024, cmd: &cmd, cmd_size: 6 };
+        assert_eq!(decode(&streams, 3, 3, 2).unwrap(), [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48, 51, 54]);
     }
 
     #[test]

@@ -194,7 +194,7 @@ impl Vfs {
                 items.push(Item { name, kind: ItemKind::Dir, size: 0, count: None, time: mtime(&meta), loc: Loc::Path(path), tag: Tag::default() });
             } else {
                 let sniff = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("int"));
-                let kind = if sniff && is_archive(&path) { ItemKind::Archive } else { ItemKind::File };
+                let kind = if sniff && (is_archive(&path) || super::evb::probe(&path)) { ItemKind::Archive } else { ItemKind::File };
                 items.push(Item { name, kind, size: meta.len(), count: None, time: mtime(&meta), loc: Loc::Path(path), tag: Tag::default() });
             }
         }

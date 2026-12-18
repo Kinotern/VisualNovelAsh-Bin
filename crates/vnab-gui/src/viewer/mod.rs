@@ -280,6 +280,7 @@ pub struct Viewer {
     /// 从封包 PSB 预览进入时聚焦的文件名；用完整标签匹配，重复名称拒绝猜测。
     focus_file: Option<String>,
     motion_scroll: ScrollHandle,
+    facets_scroll: ScrollHandle,
     facets: Vec<Facet>,
     chosen: BTreeMap<String, String>,
     variants: Vec<(String, String)>,
@@ -540,6 +541,7 @@ impl Viewer {
             item: None,
             focus_file,
             motion_scroll: ScrollHandle::new(),
+            facets_scroll: ScrollHandle::new(),
             facets: Vec::new(),
             chosen: BTreeMap::new(),
             variants: Vec::new(),
@@ -1266,6 +1268,7 @@ impl Viewer {
         self.item = Some((c, i));
         self.motion_scroll = ScrollHandle::new();
         if !same {
+            self.facets_scroll = ScrollHandle::new();
             // 仅切换分组时重置缩放与平移；同组内切换变体保持当前视角。
             self.view = View::default();
         }
@@ -1283,7 +1286,7 @@ impl Viewer {
         }
         let memory = self.item_memory();
         self.settings.last_item.insert(memory, key.clone());
-        self.facets = g.facets(&key);
+        self.facets = g.facets_with(&key, &self.settings.facets);
         self.chosen = logic::resolve_facets(&self.facets, &self.settings.facets);
         // 无维度筛选覆盖时直接复用已缓存的详情列表，避免阻塞 UI 线程。
         let dynamic = self.cats.get(c).and_then(|cat| cat.items.get(i)).is_some_and(|entry| entry.count.is_none());

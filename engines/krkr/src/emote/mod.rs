@@ -7,6 +7,7 @@
 //! 求值在 [`eval`]，变量随时间的变化（时间线、眨眼、摇摆）在 [`control`]；两处都照 `emoteplayer.dll` 的静态分析。
 
 pub mod bundle;
+mod clip;
 pub mod control;
 pub mod eval;
 pub mod part;
@@ -76,11 +77,19 @@ fn optional(v: &Value, key: &str) -> Result<f64> {
     if v.get(key).is_some_and(|x| !x.is_nil()) { num(v, key) } else { Ok(0.0) }
 }
 
-/// 一段三次贝塞尔曲线（缓动）。
+/// 缓动：内嵌贝塞尔控制点，或 Windows/common 共享分段三次样条。
 #[derive(Debug, Clone, Default)]
 pub struct Curve {
     x: Vec<f64>,
     y: Vec<f64>,
+    spline: Vec<Spline>,
+}
+
+#[derive(Debug, Clone)]
+struct Spline {
+    x: Vec<f64>,
+    y: Vec<f64>,
+    p: Vec<f64>,
 }
 
 impl Curve {
@@ -90,10 +99,45 @@ impl Curve {
         let (x, y) = (numbers(v.get("x")), numbers(v.get("y")));
         let ok = x.len() >= 4 && x.len() == y.len() && (x.len() - 1) % 3 == 0;
         ensure!(ok, "{}", trf!("动作文件的缓动曲线点数不对（x {} 个、y {} 个）", "bad easing curve in the motion file ({} x, {} y)", x.len(), y.len()));
-        Ok(Some(Self { x, y }))
+        Ok(Some(Self { x, y, spline: Vec::new() }))
+    }
+
+    /// Windows/common files may store an index into the document's easing table.
+    fn read_with_table(v: Option<&Value>, easing: &[Value]) -> Result<Option<Self>> {
+        let Some(Value::Int(index, _)) = v else { return Self::read(v) };
+        let curve = usize::try_from(*index).ok().and_then(|i| easing.get(i)).with_context(|| trf!("缓动表没有 {index} 号曲线", "no easing curve #{index}"))?;
+        if curve.dict().is_some() {
+            return Self::read(Some(curve));
+        }
+        let sections = curve.list().context("shared easing curve is not a list")?;
+        ensure!(!sections.is_empty(), "empty shared easing curve #{index}");
+        let mut spline = Vec::with_capacity(sections.len());
+        for section in sections {
+            let (x, y, p) = (numbers(section.get("x")), numbers(section.get("y")), numbers(section.get("p")));
+            ensure!(x.len() >= 2 && x.len() == y.len() && x.len() == p.len(), "invalid spline point counts");
+            ensure!(x.iter().chain(&y).chain(&p).all(|v| v.is_finite()) && x.windows(2).all(|w| w[0] < w[1]), "invalid spline coordinates");
+            spline.push(Spline { x, y, p });
+        }
+        ensure!(spline.windows(2).all(|w| w[0].x.last() <= w[1].x.first()), "overlapping spline sections");
+        Ok(Some(Self { x: Vec::new(), y: Vec::new(), spline }))
     }
 
     pub fn value(&self, t: f64) -> f64 {
+        if let Some(section) = self.spline.iter().find(|s| t <= *s.x.last().unwrap()).or_else(|| self.spline.last()) {
+            if t <= section.x[0] {
+                return section.y[0];
+            }
+            let n = section.x.len();
+            if t >= section.x[n - 1] {
+                return section.y[n - 1];
+            }
+            let i = section.x.partition_point(|x| *x < t).saturating_sub(1);
+            let h = section.x[i + 1] - section.x[i];
+            let b = (t - section.x[i]) / h;
+            let a = 1.0 - b;
+            // Native SS emotedriver 0x1002A9D2..0x1002AA69; p is the second derivative.
+            return a * section.y[i] + b * section.y[i + 1] + ((a * a * a - a) * section.p[i] + (b * b * b - b) * section.p[i + 1]) * h * h / 6.0;
+        }
         let n = self.x.len();
         let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(0.0);
         if at(&self.x, 0) >= t {
@@ -138,6 +182,8 @@ pub enum Source {
     Layout,
     /// 形状（`shape/…`，点形状是摇摆的根，不画）。
     Shape,
+    /// Native 32-unit rectangular clipping source; never paints pixels.
+    Clip,
 }
 
 /// `Frame` 已知的 `content.mask` 标志位掩码（其余位视为未知位并在检视报告中告警）。
@@ -255,6 +301,7 @@ pub struct Icon {
     /// 资源（像素）。
     pixel: Value,
     compress: String,
+    palette: Option<Value>,
     atlas: Option<Atlas>,
     /// `icon` 字典中除标准字段（`pixel` / `width` / `height` / `originX` / `originY` / `compress`）之外的附加键值。
     pub extra: Vec<(String, Value)>,
@@ -274,6 +321,7 @@ struct Atlas {
 enum AtlasFormat {
     Rgba8,
     Dxt5,
+    Bc7,
     L8,
     A8L8,
 }
@@ -311,6 +359,7 @@ impl Model {
                     let format = match string(tex, "type")?.as_str() {
                         "RGBA8" => AtlasFormat::Rgba8,
                         "DXT5" => AtlasFormat::Dxt5,
+                        "BC7" => AtlasFormat::Bc7,
                         "L8" => AtlasFormat::L8,
                         "A8L8" => AtlasFormat::A8L8,
                         other => bail!("{}", trf!("图 {name} 的图集格式 {other} 暂不支持", "image {name} has unsupported atlas format {other}")),
@@ -338,17 +387,22 @@ impl Model {
                     origin: [num(v, "originX").with_context(at)?, num(v, "originY").with_context(at)?],
                     pixel,
                     compress: if v.get("compress").is_some_and(|c| !c.is_nil()) { string(v, "compress").with_context(at)? } else { String::new() },
+                    palette: v.get("pal").filter(|v| !v.is_nil()).cloned(),
                     atlas,
                     name,
                     extra,
                 });
             }
         }
+        let easing = match p.get("easing").filter(|v| !v.is_nil()) {
+            Some(value) => value.list().context("easing is not a list")?,
+            None => &[],
+        };
         let mut objects = BTreeMap::new();
         for (chara, o) in dict(need(&p.root, "object")?, "object")? {
             let mut motions = BTreeMap::new();
             for (n, m) in dict(need(o, "motion")?, "motion")? {
-                motions.insert(n.clone(), motion(m, &names).with_context(|| trf!("动作 {chara}/{n}", "motion {chara}/{n}"))?);
+                motions.insert(n.clone(), motion(m, &names, easing).with_context(|| trf!("动作 {chara}/{n}", "motion {chara}/{n}"))?);
             }
             objects.insert(chara.clone(), motions);
         }
@@ -408,11 +462,18 @@ impl Model {
         Ok((c, m))
     }
 
+    /// Puppet roots are driven by controller variables; standalone roots without
+    /// controller timelines may instead contain an ordinary frame animation.
+    fn motion_clock(&self, play: &Play) -> bool {
+        let Play::Motion(c, m) = play else { return false };
+        self.base.is_none() || (control::timelines(&self.metadata).is_empty() && self.motion(c, m).is_some_and(|motion| motion.parameter.is_none()))
+    }
+
     /// 放多少帧（1/60 秒）；静止的是 1。
     pub fn length(&self, play: &Play) -> usize {
         match play {
             Play::Timeline(i) => control::length(&self.metadata, *i).max(1.0) as usize,
-            Play::Motion(c, m) if self.base.is_none() => self.motion(c, m).map_or(1, |m| m.last.max(1.0) as usize),
+            Play::Motion(c, m) if self.motion_clock(play) => self.motion(c, m).map_or(1, |m| m.last.max(1.0) as usize),
             Play::Motion(..) => 1,
         }
     }
@@ -435,7 +496,19 @@ impl Icon {
         ensure!(w >= 1.0 && h >= 1.0 && w <= MAX_SIDE && h <= MAX_SIDE, "{}: {w}×{h}", self.name);
         let (width, height) = (w as u32, h as u32);
         let need = width as usize * height as usize * 4;
-        let mut px = if let Some(a) = self.atlas {
+        // Some RGBA models retain an unused pal field. Require a complete one-byte
+        // pixel stream before using it; do not infer CI8 from the field alone.
+        let indexed = self.indexed_pixels(b, need / 4);
+        let mut px = if let Some(indices) = indexed {
+            let palette = self.palette.as_ref().and_then(|v| p.resource(v)).context("missing E-mote palette resource")?;
+            ensure!(!palette.is_empty() && palette.len() <= 1024 && palette.len().is_multiple_of(4), "invalid E-mote palette size");
+            let mut out = Vec::with_capacity(need);
+            for i in indices {
+                let start = usize::from(i) * 4;
+                out.extend_from_slice(palette.get(start..start + 4).context("E-mote palette index out of bounds")?);
+            }
+            out
+        } else if let Some(a) = self.atlas {
             ensure!(
                 a.left + width as usize <= a.width && a.top + height as usize <= a.height,
                 "{}",
@@ -452,6 +525,7 @@ impl Icon {
                     out
                 }
                 AtlasFormat::Dxt5 => decode_dxt5_icon(b, a, width as usize, height as usize).with_context(|| self.name.clone())?,
+                AtlasFormat::Bc7 => decode_bc7_icon(b, a, width as usize, height as usize).with_context(|| self.name.clone())?,
                 AtlasFormat::L8 | AtlasFormat::A8L8 => decode_luminance_icon(b, a, width as usize, height as usize).with_context(|| self.name.clone())?,
             }
         } else {
@@ -466,6 +540,18 @@ impl Icon {
             px.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c.swap(0, 2));
         }
         Ok(texture::Image { width, height, rgba: px })
+    }
+
+    /// Detect CI8 only when the entire byte stream has the declared pixel count.
+    fn indexed_pixels(&self, data: &[u8], pixels: usize) -> Option<Vec<u8>> {
+        if self.atlas.is_some() || self.palette.is_none() {
+            return None;
+        }
+        match self.compress.as_str() {
+            "RL" => run_length_units(data, pixels, 1).ok(),
+            "" if data.len() == pixels => Some(data.to_vec()),
+            _ => None,
+        }
     }
 
     /// 将修改后的 RGBA 图片按原格式（未压缩 BGRA 或 `RL` 行程压缩）编码回 E-mote PSB 资源；
@@ -485,6 +571,11 @@ impl Icon {
         if was.rgba == img.rgba {
             return Ok(false);
         }
+        ensure!(
+            self.indexed_pixels(p.resource(&self.pixel).context("missing E-mote pixels")?, need / 4).is_none(),
+            "{}",
+            trf!("{}：索引色贴图暂不支持修改写回", "{}: editing indexed-color textures is not supported", self.name)
+        );
         let mut bgra = img.rgba.clone();
         bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c.swap(0, 2));
         if let Some(a) = self.atlas {
@@ -568,17 +659,49 @@ fn decode_dxt5_icon(data: &[u8], atlas: Atlas, width: usize, height: usize) -> R
     Ok(out)
 }
 
+/// 只解码与图标相交的 BC7 4×4 块。
+fn decode_bc7_icon(data: &[u8], atlas: Atlas, width: usize, height: usize) -> Result<Vec<u8>> {
+    let blocks_w = atlas.width.div_ceil(4);
+    let blocks_h = atlas.height.div_ceil(4);
+    let need = blocks_w.checked_mul(blocks_h).and_then(|n| n.checked_mul(16)).context("BC7 atlas size overflow")?;
+    ensure!(data.len() >= need, "{}", tr!("BC7 图集数据不完整", "truncated BC7 atlas"));
+    let mut out = vec![0u8; width.checked_mul(height).and_then(|n| n.checked_mul(4)).context("BC7 icon size overflow")?];
+    let mut rgba = [0u8; 64];
+    for by in atlas.top / 4..(atlas.top + height).div_ceil(4) {
+        for bx in atlas.left / 4..(atlas.left + width).div_ceil(4) {
+            let offset = (by * blocks_w + bx) * 16;
+            bcdec_rs::bc7(&data[offset..offset + 16], &mut rgba, 16);
+            for y in (by * 4).max(atlas.top)..((by + 1) * 4).min(atlas.top + height) {
+                for x in (bx * 4).max(atlas.left)..((bx + 1) * 4).min(atlas.left + width) {
+                    let src = ((y % 4) * 4 + x % 4) * 4;
+                    let dst = ((y - atlas.top) * width + x - atlas.left) * 4;
+                    out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// 按 4 字节一组的行程压缩：高位为 1 的重复后面一组（低 7 位 + 3 次），否则照抄（低 7 位 + 1 组）。
 fn run_length(b: &[u8], need: usize) -> Result<Vec<u8>> {
+    run_length_units(b, need, 4)
+}
+
+/// CI8 uses byte runs; BGRA uses four-byte runs. CI8 must consume the exact stream.
+fn run_length_units(b: &[u8], need: usize, unit: usize) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(need);
     let mut at = 0;
     while out.len() < need {
         let c = usize::from(*b.get(at).context(tr!("压缩的像素不完整", "truncated pixels"))?);
         at += 1;
-        let (from, times) = if c & 0x80 != 0 { (4, (c & 0x7F) + 3) } else { ((c + 1) * 4, 1) };
+        let (from, times) = if c & 0x80 != 0 { (unit, (c & 0x7F) + 3) } else { ((c + 1) * unit, 1) };
         let s = b.get(at..at + from).context(tr!("压缩的像素不完整", "truncated pixels"))?;
         (0..times).for_each(|_| out.extend_from_slice(s));
         at += from;
+    }
+    if unit == 1 {
+        ensure!(out.len() == need && at == b.len(), "indexed E-mote pixel length mismatch");
     }
     out.truncate(need);
     Ok(out)
@@ -617,10 +740,10 @@ fn encode_run_length(bgra: &[u8]) -> Vec<u8> {
     out
 }
 
-/// 支持的图层种类：0 图、1 形状、2 布局、3 动作、12 模板，和求值里照 emoteplayer.dll 做了的 6、10、11。
-const KINDS: [i64; 8] = [0, 1, 2, 3, 6, 10, 11, 12];
+/// 支持的图层种类：0 图、1 形状、2 布局、3 动作、7 裁剪、12 模板，以及原生语义已核对的 6、10、11。
+const KINDS: [i64; 9] = [0, 1, 2, 3, 6, 7, 10, 11, 12];
 
-fn motion(v: &Value, names: &HashMap<String, usize>) -> Result<Motion> {
+fn motion(v: &Value, names: &HashMap<String, usize>, easing: &[Value]) -> Result<Motion> {
     let mut layers = vec![Layer {
         label: String::new(),
         parent: 0,
@@ -640,7 +763,7 @@ fn motion(v: &Value, names: &HashMap<String, usize>) -> Result<Motion> {
         independent: false,
     }];
     for l in list(v, "layer")? {
-        layer(l, 0, names, &mut layers)?;
+        layer(l, 0, names, &mut layers, easing)?;
     }
     // 种类 0 的是空的一帧。
     let mut priority = Vec::new();
@@ -676,7 +799,7 @@ fn index(v: &Value) -> Result<Option<usize>> {
     n.map(Some).with_context(|| trf!("动作文件的编号不对：{}", "bad index in the motion file: {}", v.to_text()))
 }
 
-fn layer(v: &Value, parent: usize, names: &HashMap<String, usize>, out: &mut Vec<Layer>) -> Result<()> {
+fn layer(v: &Value, parent: usize, names: &HashMap<String, usize>, out: &mut Vec<Layer>, easing: &[Value]) -> Result<()> {
     let label = string(v, "label")?;
     let at = || trf!("图层 {label}", "layer {label}");
     let flag = |k: &str| num(v, k).map(|n| n != 0.0);
@@ -684,7 +807,8 @@ fn layer(v: &Value, parent: usize, names: &HashMap<String, usize>, out: &mut Vec
     ensure!(KINDS.contains(&kind), "{}", trf!("图层 {label} 的种类 {kind} 不支持", "layer {label} has unsupported type {kind}"));
     let order = numbers(Some(need(v, "transformOrder").with_context(at)?));
     ensure!(order.len() == 4, "{}", trf!("图层 {label} 的变换次序不是 4 项", "layer {label} transform order does not have 4 items"));
-    let frames = list(v, "frameList").with_context(at)?.iter().map(|f| frame(f, names, kind).with_context(at)).collect::<Result<Vec<_>>>()?;
+    let frames =
+        list(v, "frameList").with_context(at)?.iter().map(|f| frame_with_easing(f, names, kind, easing).with_context(at)).collect::<Result<Vec<_>>>()?;
     let composite = match v.get("stencilCompositeMaskLayerList").filter(|x| !x.is_nil()) {
         Some(x) => x.list().with_context(at)?.iter().map(|s| s.as_str().map(str::to_owned).with_context(at)).collect::<Result<Vec<_>>>()?,
         None => Vec::new(),
@@ -713,7 +837,7 @@ fn layer(v: &Value, parent: usize, names: &HashMap<String, usize>, out: &mut Vec
         label,
     });
     for c in list(v, "children")? {
-        layer(c, here, names, out)?;
+        layer(c, here, names, out, easing)?;
     }
     Ok(())
 }
@@ -752,6 +876,10 @@ fn frame_source(c: &Value, names: &HashMap<String, usize>, mask: i64, layer_kind
         }
     }
     let src = string(c, "src")?;
+    if src == "clip" {
+        ensure!(layer_kind == 7, "clip source requires layer type 7");
+        return Ok(Source::Clip);
+    }
     if mask & 0x80000 != 0 {
         if src.starts_with("motion/") {
             return source(&src, names);
@@ -802,7 +930,12 @@ fn empty(time: f64) -> Frame {
     }
 }
 
+#[cfg(test)]
 fn frame(v: &Value, names: &HashMap<String, usize>, layer_kind: i64) -> Result<Frame> {
+    frame_with_easing(v, names, layer_kind, &[])
+}
+
+fn frame_with_easing(v: &Value, names: &HashMap<String, usize>, layer_kind: i64, easing: &[Value]) -> Result<Frame> {
     let kind = num(v, "type")? as i64;
     let time = num(v, "time")?;
     let content = v.get("content").filter(|c| !c.is_nil());
@@ -829,7 +962,7 @@ fn frame(v: &Value, names: &HashMap<String, usize>, layer_kind: i64) -> Result<F
         [plain; 4]
     };
     let tween = kind == 3;
-    let curve = |m: i64, k: &str| if tween && has(m) { Curve::read(Some(need(c, k)?)) } else { Ok(None) };
+    let curve = |m: i64, k: &str| if tween && has(m) { Curve::read_with_table(Some(need(c, k)?), easing) } else { Ok(None) };
     let (patch, mesh_curve) = if has(0x200_0000) {
         let mesh = need(c, "mesh")?;
         let points = numbers(Some(need(mesh, "bp")?));
@@ -839,7 +972,7 @@ fn frame(v: &Value, names: &HashMap<String, usize>, layer_kind: i64) -> Result<F
             "{}",
             trf!("网格应当是 16 个点（写的是 {} 个数）", "a mesh needs 16 points ({} numbers given)", points.len())
         );
-        (points.as_chunks::<2>().0.to_vec(), Curve::read(mesh.get("cc"))?)
+        (points.as_chunks::<2>().0.to_vec(), Curve::read_with_table(mesh.get("cc"), easing)?)
     } else {
         (Vec::new(), None)
     };
@@ -968,10 +1101,11 @@ impl Package {
         let mut sim = control::Simulation::new(&self.model, play);
         sim.override_values(values);
         let mut out = Vec::with_capacity(count);
+        let motion_clock = self.model.motion_clock(play);
         for n in 0..count {
             task.check()?;
-            // E-mote 的总动作停在开头，动的是变量。
-            let time = if self.model.base.is_some() { 0.0 } else { (n * step) as f64 };
+            // Puppet roots stay at zero; standalone frame animations advance.
+            let time = if motion_clock { (n * step) as f64 } else { 0.0 };
             let scene = eval::evaluate(&self.model, chara, name, time, sim.variables())?;
             for _ in 0..step {
                 sim.step(&scene.shapes);
@@ -989,6 +1123,12 @@ impl Package {
     /// 游戏差分配置覆盖表情变量后的静止画面。
     pub fn still_with_values(&self, play: &Play, values: &BTreeMap<String, f64>, max: u32, task: &Task) -> Result<Image> {
         let mut list = self.draws_with_values(play, 1, 1, values, task)?;
+        if self.model.motion_clock(play) && self.model.length(play) > 1 && !list.iter().flatten().any(|draw| !draw.hidden && !draw.points.is_empty()) {
+            // A fade-in animation can intentionally have no geometry at tick zero.
+            // Pick a representative still; playback retains its original empty start.
+            let tick = (self.model.length(play).min(7200) - 1) / 2;
+            return self.sample_frames_with_values(play, values, max, &[tick], task)?.pop().context("animation still");
+        }
         let view = View::of(&list, max)?;
         let textures = self.model.textures(&self.psb, skip(view.scale))?;
         let (w, h) = view.size();
@@ -1020,8 +1160,56 @@ impl Package {
 
     fn frames_at(&self, play: &Play, values: &eval::Variables, max: u32, step: usize, count: usize, task: &Task) -> Result<(Vec<Image>, u32)> {
         let list = self.draws_with_values(play, step, count, values, task)?;
+        Ok((self.images_of_draws(list, max, task)?, (1000.0 * step as f64 / TICKS).round() as u32))
+    }
+
+    /// Render sorted, unique engine ticks while retaining only the requested scenes.
+    /// Requests must contain 1..=64 increasing ticks, each below 7200; `max` is 1..=8192.
+    /// Every intervening simulation tick is evaluated, including physics and variables.
+    pub fn sample_frames_with_values(&self, play: &Play, values: &BTreeMap<String, f64>, max: u32, ticks: &[usize], task: &Task) -> Result<Vec<Image>> {
+        ensure!((1..=8192).contains(&max), "invalid sample image size");
+        ensure!(!ticks.is_empty() && ticks.len() <= 64, "sample requires 1..=64 ticks");
+        ensure!(ticks.windows(2).all(|w| w[0] < w[1]) && ticks.last().is_some_and(|n| *n < 7200), "sample ticks must increase and be below 7200");
+        ensure!(values.values().all(|v| v.is_finite()), "non-finite sample variable");
+        let (chara, name) = self.model.root(play)?;
+        let mut sim = control::Simulation::new(&self.model, play);
+        sim.override_values(values);
+        let mut list = Vec::with_capacity(ticks.len());
+        let mut next = 0;
+        let motion_clock = self.model.motion_clock(play);
+        for tick in 0..=ticks[ticks.len() - 1] {
+            task.check()?;
+            let time = if motion_clock { tick as f64 } else { 0.0 };
+            let scene = eval::evaluate(&self.model, chara, name, time, sim.variables())?;
+            sim.step(&scene.shapes);
+            if tick == ticks[next] {
+                list.push(scene.draws);
+                next += 1;
+                if next == ticks.len() {
+                    break;
+                }
+            }
+        }
+        self.images_of_draws(list, max, task)
+    }
+
+    /// Render up to 64 independent initial variable states using one texture decode.
+    /// Images share the union view of the states, so their crop may differ from `still`.
+    pub fn stills_with_values(&self, play: &Play, states: &[BTreeMap<String, f64>], max: u32, task: &Task) -> Result<Vec<Image>> {
+        ensure!((1..=8192).contains(&max), "invalid batch image size");
+        ensure!(!states.is_empty() && states.len() <= 64, "batch requires 1..=64 states");
+        ensure!(states.iter().flat_map(BTreeMap::values).all(|v| v.is_finite()), "non-finite batch variable");
+        let mut list = Vec::with_capacity(states.len());
+        for values in states {
+            task.check()?;
+            list.extend(self.draws_with_values(play, 1, 1, values, task)?);
+        }
+        self.images_of_draws(list, max, task)
+    }
+
+    fn images_of_draws(&self, list: Vec<Vec<Draw>>, max: u32, task: &Task) -> Result<Vec<Image>> {
         let mut view = View::of(&list, max)?;
-        let bytes = view.width * view.scale * view.height * view.scale * 4.0 * count as f64;
+        let bytes = view.width * view.scale * view.height * view.scale * 4.0 * list.len() as f64;
         if bytes > f64::from(BUDGET) {
             view.scale *= (f64::from(BUDGET) / bytes).sqrt();
         }
@@ -1033,7 +1221,7 @@ impl Package {
             view.place(&mut draws);
             out.push(image(raster::render(w, h, &draws, &textures)?));
         }
-        Ok((out, (1000.0 * step as f64 / TICKS).round() as u32))
+        Ok(out)
     }
 
     /// 导出使用全部引擎帧（60 fps）。
@@ -1253,6 +1441,78 @@ pub mod tests {
     use super::*;
 
     #[test]
+    fn shared_splines_use_second_derivatives_and_select_sections() {
+        let table =
+            [Value::from_text("[{x: [0.0d, 0.5d, 1.0d], y: [0.0d, 0.25d, 1.0d], p: [2.0d, 2.0d, 2.0d]}, {x: [1.0d, 2.0d], y: [1.0d, 4.0d], p: [2.0d, 2.0d]}]")
+                .unwrap()];
+        let curve = Curve::read_with_table(Some(&Value::int(0)), &table).unwrap().unwrap();
+        for t in [0.0, 0.125, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0] {
+            assert!((curve.value(t) - t * t).abs() < 1e-12);
+        }
+        assert_eq!(curve.value(-1.0), 0.0);
+        assert_eq!(curve.value(3.0), 4.0);
+        for invalid in ["[]", "[{x: [0, 1], y: [0, 1], p: [0]}]", "[{x: [0, 0], y: [0, 1], p: [0, 0]}]"] {
+            assert!(Curve::read_with_table(Some(&Value::int(0)), &[Value::from_text(invalid).unwrap()]).is_err());
+        }
+    }
+
+    #[test]
+    fn shared_easing_indices_match_inline_curves_and_reject_invalid_references() {
+        let inline = Value::from_text("{ x: [0.0d, 0.25d, 0.75d, 1.0d], y: [0.0d, 0.0d, 1.0d, 1.0d] }").unwrap();
+        let table = [inline.clone()];
+        let indexed = Curve::read_with_table(Some(&Value::int(0)), &table).unwrap().unwrap();
+        let direct = Curve::read(Some(&inline)).unwrap().unwrap();
+        for t in [0.0, 0.2, 0.5, 0.8, 1.0] {
+            assert_eq!(indexed.value(t), direct.value(t));
+        }
+        for index in [-1, 1, i64::MAX] {
+            assert!(Curve::read_with_table(Some(&Value::int(index)), &table).is_err());
+        }
+        assert!(Curve::read_with_table(Some(&Value::int(0)), &[]).is_err());
+        assert!(Curve::read_with_table(Some(&Value::int(0)), &[Value::int(0)]).is_err());
+        assert!(Curve::read_with_table(Some(&Value::Null), &[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn batch_stills_share_textures_and_match_independent_identical_states() {
+        let p = Arc::new(sample());
+        let pack = Package { model: Model::open(&p).unwrap(), psb: p };
+        let task = Task::silent();
+        let play = Play::Timeline(0);
+        let state = BTreeMap::from([("x".into(), 3.0)]);
+        let independent = pack.still_with_values(&play, &state, 32, &task).unwrap();
+        let batch = pack.stills_with_values(&play, &[state.clone(), state], 32, &task).unwrap();
+        for image in batch {
+            assert_eq!((image.width, image.height, image.rgba), (independent.width, independent.height, independent.rgba.clone()));
+        }
+        assert!(pack.stills_with_values(&play, &[], 32, &task).is_err());
+        assert!(pack.stills_with_values(&play, &vec![BTreeMap::new(); 65], 32, &task).is_err());
+        assert!(pack.stills_with_values(&play, &[BTreeMap::new()], 8193, &task).is_err());
+        assert!(pack.stills_with_values(&play, &[BTreeMap::from([("x".into(), f64::INFINITY)])], 32, &task).is_err());
+    }
+
+    #[test]
+    fn sparse_samples_match_sequential_ticks_and_reject_unbounded_requests() {
+        let p = Arc::new(sample());
+        let pack = Package { model: Model::open(&p).unwrap(), psb: p };
+        let task = Task::silent();
+        let play = Play::Timeline(0);
+        let values = BTreeMap::new();
+        let ticks = [0, 10, 21];
+        let sparse = pack.sample_frames_with_values(&play, &values, 32, &ticks, &task).unwrap();
+        let (whole, _) = pack.frames_with_values(&play, &values, 32, &task).unwrap();
+        // Both views enclose the same first and last moving positions.
+        for (im, tick) in sparse.iter().zip(ticks) {
+            assert_eq!((im.width, im.height, &im.rgba), (whole[tick].width, whole[tick].height, &whole[tick].rgba));
+        }
+        for invalid in [vec![], vec![1, 1], vec![2, 1], vec![7200], (0..65).collect()] {
+            assert!(pack.sample_frames_with_values(&play, &values, 32, &invalid, &task).is_err());
+        }
+        assert!(pack.sample_frames_with_values(&play, &values, 0, &[0], &task).is_err());
+        assert!(pack.sample_frames_with_values(&play, &BTreeMap::from([("x".into(), f64::NAN)]), 32, &[0], &task).is_err());
+    }
+
+    #[test]
     fn luminance_atlas_preserves_crop_and_alpha() {
         let mut atlas = Atlas { width: 3, height: 2, left: 1, top: 1, format: AtlasFormat::L8 };
         assert_eq!(decode_luminance_icon(&[1, 2, 3, 4, 5, 6], atlas, 2, 1).unwrap(), [5, 5, 5, 255, 6, 6, 6, 255]);
@@ -1384,6 +1644,28 @@ pub mod tests {
     }
 
     #[test]
+    fn autonomous_base_animations_advance_and_keep_the_empty_first_frame() {
+        let psb = Arc::new(sample());
+        let mut model = Model::open(&psb).unwrap();
+        let (c, m) = model.base.clone().unwrap();
+        model.metadata = Value::Dict(Vec::new());
+        let root = model.objects.get_mut(&c).unwrap().get_mut(&m).unwrap();
+        root.last = 10.0;
+        let layer = root.layers.iter_mut().find(|layer| !layer.frames.is_empty()).unwrap();
+        let mut visible = layer.frames[0].clone();
+        visible.time = 1.0;
+        layer.frames = vec![empty(0.0), visible];
+        let pack = Package { psb, model };
+        let play = Play::Motion(c, m);
+        assert_eq!(pack.model.length(&play), 10);
+        let still = pack.still(&play, 32, &Task::silent()).unwrap();
+        assert!(still.rgba.chunks_exact(4).any(|p| p[3] != 0));
+        let frames = pack.sample_frames_with_values(&play, &BTreeMap::new(), 32, &[0, 1, 9], &Task::silent()).unwrap();
+        assert!(frames[0].rgba.chunks_exact(4).all(|p| p[3] == 0));
+        assert!(frames[1..].iter().all(|im| im.rgba.chunks_exact(4).any(|p| p[3] != 0)));
+    }
+
+    #[test]
     fn opens_and_draws() {
         let p = Arc::new(sample());
         let pack = Package { model: Model::open(&p).unwrap(), psb: p };
@@ -1400,6 +1682,51 @@ pub mod tests {
         assert_eq!((alpha(&list[0], 1), alpha(&list[0], 12)), (128, 0));
         assert_eq!((alpha(&list[20], 1), alpha(&list[20], 12)), (0, 128));
         assert!(!describe(&pack.model).is_empty());
+    }
+
+    #[test]
+    #[ignore = "real logo model via VNAB_EMOTE_LOGO; all actions and engine frames"]
+    fn sanoba_logo_all_frames() -> Result<()> {
+        let path = std::env::var_os("VNAB_EMOTE_LOGO").context("logo path")?;
+        let psb = Arc::new(Psb::parse(&std::fs::read(path)?)?);
+        let model = Model::open(&psb)?;
+        let clips = model.objects.values().flat_map(|v| v.values()).flat_map(|m| &m.layers).filter(|l| l.kind == 7).count();
+        ensure!(clips > 0, "no clipping layers checked");
+        let package = Package { model, psb };
+        let mut total = 0;
+        let mut opaque = 0;
+        let mut animated = 0;
+        let plays = package.model.plays();
+        ensure!(!plays.is_empty(), "no logo actions");
+        for (name, play) in &plays {
+            let still = package.still(play, 192, &Task::silent()).with_context(|| format!("logo still {name}"))?;
+            ensure!(still.rgba.len() == still.width as usize * still.height as usize * 4, "invalid logo still pixels");
+            let (frames, _) = package.frames(play, 192, &Task::silent())?;
+            ensure!(frames.len() == package.model.length(play), "logo frame sampling skipped engine ticks");
+            let mut hashes = std::collections::BTreeSet::new();
+            for frame in &frames {
+                ensure!(frame.rgba.len() == frame.width as usize * frame.height as usize * 4, "invalid logo pixels");
+                opaque += usize::from(frame.rgba.chunks_exact(4).any(|p| p[3] != 0));
+                hashes.insert(frame.rgba.iter().fold(0u64, |h, b| h.wrapping_mul(16777619) ^ u64::from(*b)));
+            }
+            animated += usize::from(hashes.len() > 1);
+            total += frames.len();
+            if let Some(dir) = std::env::var_os("VNAB_EMOTE_LOGO_OUT") {
+                let dir = std::path::PathBuf::from(dir);
+                std::fs::create_dir_all(&dir)?;
+                let safe_name = name.replace(['/', '\\', ':'], "_");
+                image::save_buffer(dir.join(format!("{safe_name}-still.png")), &still.rgba, still.width, still.height, image::ColorType::Rgba8)?;
+                for (label, index) in [("first", 0), ("middle", frames.len() / 2), ("last", frames.len() - 1)] {
+                    let frame = &frames[index];
+                    let name = name.replace(['/', '\\', ':'], "_");
+                    image::save_buffer(dir.join(format!("{name}-{label}.png")), &frame.rgba, frame.width, frame.height, image::ColorType::Rgba8)?;
+                }
+            }
+            println!("LOGO_ACTION {name} frames={} distinct={}", frames.len(), hashes.len());
+        }
+        ensure!(opaque > 0 && animated > 0, "logo never became visible/animated");
+        println!("LOGO_PASS actions={} clipping_layers={clips} frames={total} opaque={opaque} animated={animated}", plays.len());
+        Ok(())
     }
 
     /// 样本：都打得开、都有画面；时间线放得出来，画面在动。
@@ -1487,7 +1814,7 @@ pub mod tests {
     fn small_parts() {
         assert_eq!(run_length(&[0x80, 1, 2, 3, 4, 0, 5, 6, 7, 8], 16).unwrap(), [1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8]);
         assert!(run_length(&[0x80, 1], 16).is_err());
-        let c = Curve { x: vec![0.0, 0.25, 0.75, 1.0], y: vec![0.0, 0.0, 1.0, 1.0] };
+        let c = Curve { x: vec![0.0, 0.25, 0.75, 1.0], y: vec![0.0, 0.0, 1.0, 1.0], ..Curve::default() };
         assert!((c.value(0.5) - 0.5).abs() < 1e-6 && c.value(0.25) < 0.25 && c.value(2.0) == 1.0);
         let p = Parameter { id: String::new(), discrete: true, begin: -30.0, end: 30.0, division: 60.0 };
         assert_eq!((p.time(0.9), p.time(-99.0), p.time(99.0)), (30.0, 0.0, 60.0));
@@ -1523,19 +1850,19 @@ pub mod tests {
         let Value::Dict(fields) = &mut value else { panic!("layer must be a dictionary") };
         fields.retain(|(name, _)| name != "meshDivision");
         let mut layers = Vec::new();
-        layer(&value, 0, &HashMap::new(), &mut layers).unwrap();
+        layer(&value, 0, &HashMap::new(), &mut layers, &[]).unwrap();
         assert_eq!(layers[0].division, 10.0);
 
         let Value::Dict(fields) = &mut value else { unreachable!() };
         let Some((_, mesh)) = fields.iter_mut().find(|(name, _)| name == "meshTransform") else { panic!("meshTransform missing") };
         *mesh = Value::int(1);
-        assert!(format!("{:#}", layer(&value, 0, &HashMap::new(), &mut Vec::new()).unwrap_err()).contains("meshDivision"));
+        assert!(format!("{:#}", layer(&value, 0, &HashMap::new(), &mut Vec::new(), &[]).unwrap_err()).contains("meshDivision"));
 
         let Value::Dict(fields) = &mut value else { unreachable!() };
         let Some((_, mesh)) = fields.iter_mut().find(|(name, _)| name == "meshTransform") else { panic!("meshTransform missing") };
         *mesh = Value::int(0);
         fields.push(("meshDivision".into(), Value::str("bad")));
-        assert!(format!("{:#}", layer(&value, 0, &HashMap::new(), &mut Vec::new()).unwrap_err()).contains("meshDivision"));
+        assert!(format!("{:#}", layer(&value, 0, &HashMap::new(), &mut Vec::new(), &[]).unwrap_err()).contains("meshDivision"));
     }
 
     #[test]
@@ -1597,6 +1924,52 @@ pub mod tests {
                 .unwrap();
         assert_eq!(icon.source, Source::Icon(7));
         assert!(frame(&key(0.0, 2, &[("mask", Value::int(0)), ("src", Value::str("tex")), ("icon", Value::str("missing"))]), &names, 0).is_err());
+    }
+
+    #[test]
+    fn indexed_icons_decode_palette_alpha_and_reject_invalid_resources_or_edits() {
+        for compressed in [false, true] {
+            let mut psb = sample();
+            let mut icon = Model::open(&psb).unwrap().icons[0].clone();
+            icon.pixel = Value::Res(0);
+            icon.palette = Some(Value::Res(psb.resources.len() as u32));
+            icon.size = [4., 4.];
+            icon.atlas = None;
+            icon.compress = if compressed { "RL" } else { "" }.into();
+            psb.resources.push(vec![10, 20, 30, 0, 40, 50, 60, 200]);
+            psb.resources[0] = if compressed { vec![0x8d, 1] } else { vec![1; 16] };
+            let decoded = icon.decode(&psb).unwrap();
+            let mut img = Image { width: decoded.width, height: decoded.height, rgba: decoded.rgba };
+            assert_eq!(img.rgba, [60, 50, 40, 200].repeat(16));
+            assert!(!icon.encode_into(&mut psb, &img).unwrap());
+            let before = psb.resources.clone();
+            img.rgba[0] = 0;
+            assert!(icon.encode_into(&mut psb, &img).is_err());
+            assert_eq!(psb.resources, before);
+            let pal = psb.resources.last_mut().unwrap();
+            pal.truncate(4);
+            assert!(icon.decode(&psb).unwrap_err().to_string().contains("index out of bounds"));
+            psb.resources.last_mut().unwrap().push(1);
+            assert!(icon.decode(&psb).is_err());
+            psb.resources[0] = vec![0x8d];
+            assert!(icon.decode(&psb).is_err());
+        }
+        // Literal indices preserve alpha, including transparent palette entries.
+        let mut psb = sample();
+        let mut icon = Model::open(&psb).unwrap().icons[0].clone();
+        icon.pixel = Value::Res(0);
+        icon.palette = Some(Value::Res(psb.resources.len() as u32));
+        psb.resources.push(vec![10, 20, 30, 0, 40, 50, 60, 200]);
+        psb.resources[0] = std::iter::once(15).chain((0..16).map(|i| i % 2)).collect();
+        assert_eq!(&icon.decode(&psb).unwrap().rgba[..8], &[30, 20, 10, 0, 60, 50, 40, 200]);
+        // An unused palette on BGRA must not change existing RGBA rendering.
+        let plain = sample();
+        let mut rgba_icon = Model::open(&plain).unwrap().icons[0].clone();
+        let expected = rgba_icon.decode(&plain).unwrap();
+        rgba_icon.palette = Some(Value::Res(9999));
+        assert_eq!(rgba_icon.decode(&plain).unwrap(), expected);
+        assert!(run_length_units(&[0x8d, 1, 0], 16, 1).is_err());
+        assert!(run_length_units(&[0x8e, 1], 16, 1).is_err());
     }
 
     #[test]
@@ -1691,6 +2064,17 @@ pub mod tests {
         let cropped = decode_dxt5_icon(&data, atlas, 3, 4).unwrap();
         assert_eq!(cropped.len(), 3 * 4 * 4);
         assert!(cropped.as_chunks::<4>().0.iter().all(|pixel| *pixel == [255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn bc7_atlas_decodes_unaligned_edge_blocks_and_rejects_truncation() {
+        let block = vnab_model::bcn::bc7(&[[255, 0, 0, 255]; 16]);
+        let data = block.repeat(4);
+        let atlas = Atlas { width: 8, height: 8, left: 3, top: 2, format: AtlasFormat::Bc7 };
+        let cropped = decode_bc7_icon(&data, atlas, 3, 4).unwrap();
+        assert_eq!(cropped.len(), 3 * 4 * 4);
+        assert!(cropped.as_chunks::<4>().0.iter().all(|pixel| pixel[0] > 240 && pixel[1] < 8 && pixel[2] < 8 && pixel[3] > 240));
+        assert!(decode_bc7_icon(&data[..data.len() - 1], atlas, 3, 4).is_err());
     }
 
     #[test]

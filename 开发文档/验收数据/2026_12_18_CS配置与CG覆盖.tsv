@@ -1,0 +1,5 @@
+game	poses	psz_models_in_cases	psz_cases	hg_cases	available_cases	missing_cases	cg_groups	cg_composed	cg_missing_records	validation
+1+	18	282	8271	0	8271	0	144	1586	0	prior per-game render audit
+2	30	0	0	21336	21336	0	324	3942	0	HG binding only; 30 defaults rendered; supersedes incorrect 16890 mixed cases
+2+	30	618	54220	0	54220	0	392	5872	0	prior per-game render audit
+SS+	48	248	11736	6856	18592	248	416	4784	0	prior per-game render audit

@@ -851,6 +851,14 @@ int vm_next(MediaStream *v, double *pts) {
         }
         if (r < 0) return r;
         AVCodecContext *dec = v->pkt->stream_index == v->vi ? v->vdec : v->pkt->stream_index == v->ai ? v->adec : NULL;
+        /* Theora's zero-byte data packets repeat the previous picture. They
+           are not an end-of-stream flush packet (which is sent only below
+           av_read_frame EOF). FFmpeg's send API rejects empty non-null packets.
+           Keep the previous picture until the next container timestamp. */
+        if (dec && dec->codec_id == AV_CODEC_ID_THEORA && v->pkt->size == 0 && v->pkt->side_data_elems == 0) {
+            av_packet_unref(v->pkt);
+            continue;
+        }
         if (dec == v->vdec && v->wait_key) {
             if (!(v->pkt->flags & AV_PKT_FLAG_KEY)) dec = NULL;
             else v->wait_key = 0;

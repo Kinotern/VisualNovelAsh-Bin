@@ -14,7 +14,8 @@
 | --- | --- | --- |
 | **BGI / Ethornell** | `vnab_bgi.dll` | `.arc`（ARC1/ARC2/Hunex）、DSC/BSE/SDC；CBG v1/v2、`CompressedBG_MT`、`BF_Movie`；BW 音频；v1 编译脚本、`._bp`、`.gdb`、`._bsi` |
 | **BISHOP** | `vnab_bishop.dll` | `.bsa` / `.mod`（BSArc v1–v3，含 `.link` 别名）；`.bsg`（`BSS-Graphics` / `BSS-Composition`）；`bsxx.dat`（BSXScript 3.3）、`cg.dat`、`scene.dat`、`save/no*` |
-| **CatSystem2** | `vnab_cs.dll` | `.int`（KIF）；`.hg3` / `.hg2` / `.anm`；`.cst`（CatScene）、`.kcs`、`.fes`、`.qdb`、`.kx2`、`.dat` |
+| **CatSystem2** | `vnab_cs.dll` | `.int`（KIF）、独立 EVB 配置；`.hg3` / `.hg2` / `.anm` / `.psz`；`.cst`（CatScene）、`.kcs`、`.fes`、`.qdb`、`.kx2`、`.dat`、`.lpb` 口型数据、CHTABLE3 结构阅读 |
+| **Artemis** | `vnab_artemis.dll` | `pf6/pf8` PFS 与数字后缀分卷浏览、PNG/JPEG、OGG、OGV 流式播放、AST/Lua/IET/TBL 原文、ASB 命令阅读、IPT 差分与切片合成、PSB E-mote 动作图库（含 BC7） |
 | **BKEngine / Season of 12 Colors** | `vnab_bke.dll` | `.bkarc` v2.1 哈希封包；静态名称恢复、PNG/JPEG/BMP、MP3/Ogg/WAVE、字体、UTF-16/UTF-8 文本；按语言分开的 CG 鉴赏与素材图库；`.bkbin` 正文、对白、宏与类型参数阅读；完整表情差分、脚本定义组合与素材分类 |
 | **Ren’Py / FreshWomen Season 2、DDLC** | `vnab_renpy.dll` | RPA 2/3、RPY 原文、RPYC 静态 AST 阅读（含 Python 2）、静态 Composite 表情合成、CHR 魔数与 Base64 预览、PNG/JPEG/WebP/AVIF、Opus/Vorbis、WebM 流式播放；剧情引用与全部图像素材图库 |
 | **EAGLS** | `vnab_eagls.dll` | `.idx` / `.pak`；`.gr` / `.bmp`；`.dat` 脚本与存档状态块；脚本联动配乐视频 |

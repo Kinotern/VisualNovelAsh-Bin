@@ -1,0 +1,24 @@
+# Keep source and documentation consistent with rustfmt across platforms.
+.gitattributes text eol=lf
+*.rs text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.py text eol=lf
+*.hlsl text eol=lf
+
+# Windows command scripts require CRLF in the working tree.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Programmatic verification summaries.
+开发文档/验收数据/*.tsv text eol=lf
+
+# Preserve upstream license text verbatim, including original line endings/spaces.
+third_party/freemote/LICENSE -text
+third_party/freemote/FreeMote.LICENSE.txt -text -whitespace

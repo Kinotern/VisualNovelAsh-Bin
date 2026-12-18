@@ -197,3 +197,55 @@ fn movies_open() {
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+#[test]
+#[ignore = "installed Sanoba Witch via VNAB_KRKR_AUDIT_GAME; all stand definitions and portrait endpoints"]
+fn sanoba_stands_and_portraits() -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    let root = std::path::PathBuf::from(std::env::var_os("VNAB_KRKR_AUDIT_GAME").context("game")?);
+    let temp = samples::TempDir::new("sanoba-stand");
+    let game = open(&root, &temp);
+    let mut expected = std::collections::BTreeSet::new();
+    let mut definitions = 0;
+    let mut poses = 0;
+    for (name, (a, i)) in game.members() {
+        if crate::game::ext_of(name) != "stand" {
+            continue;
+        }
+        let bytes = game.archive(a)?.read(i)?;
+        let text = crate::text::decode(&bytes, game.encoding)?.text;
+        let entries = crate::sinfo::stand_entries(&text).with_context(|| name.to_owned())?;
+        expected.extend(entries.iter().map(|entry| entry.filename.clone()));
+        poses += entries.len();
+        definitions += 1;
+        println!("STAND {name} poses={}", entries.len());
+    }
+    ensure!(definitions >= 11, "incomplete Sanoba stand coverage");
+    let viewer = Viewer::new(&game)?;
+    let mut rendered = 0;
+    let mut characters = 0;
+    let mut visited = std::collections::BTreeSet::new();
+    for group in viewer.index().into_iter().filter(|g| g.shelf == vnab_core::engine::Shelf::Sprite) {
+        for item in group.items {
+            let base = item.label.split(" · ").next().unwrap_or_default().trim().trim_end_matches(".pimg").to_lowercase();
+            let Some(pose) = expected.iter().find(|pose| base.ends_with(pose.as_str())) else { continue };
+            visited.insert(pose.clone());
+            characters += 1;
+            let variants = viewer.variants(&item.key);
+            ensure!(!variants.is_empty(), "no variants for {}", item.label);
+            for (variant, _) in variants.first().into_iter().chain(variants.last()).collect::<std::collections::BTreeSet<_>>() {
+                let frame = match viewer.thumb(&item.key, variant, 256)? {
+                    Some(frame) => frame,
+                    None => viewer.render(&item.key, variant, &Task::silent())?.into_iter().next().context("empty portrait")?,
+                };
+                frame.check()?;
+                ensure!(frame.pixels.chunks_exact(4).any(|p| p[3] != 0), "empty portrait {} {variant}", item.label);
+                rendered += 1;
+            }
+        }
+    }
+    ensure!(rendered > 0, "no portraits rendered");
+    ensure!(visited == expected, "unvisited declared poses: {:?}", expected.difference(&visited).collect::<Vec<_>>());
+    println!("SAN OBA PASS definitions={definitions} poses={poses} items={characters} rendered={rendered}");
+    Ok(())
+}

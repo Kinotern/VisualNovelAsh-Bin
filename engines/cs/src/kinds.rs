@@ -20,6 +20,7 @@ pub enum Kind {
     Cst,
     Cstl,
     Lv,
+    Lpb,
     Tag,
     Psz,
     Kcs,
@@ -54,6 +55,8 @@ pub fn detect(name: &str, b: &[u8]) -> Kind {
         Kind::Cst
     } else if b.starts_with(b"CSTL") {
         Kind::Cstl
+    } else if b.starts_with(b"LPD\0") {
+        Kind::Lpb
     } else if b.starts_with(b"PSZ\0") {
         Kind::Psz
     } else if crate::kcs::is_kcs(b) {
@@ -104,6 +107,7 @@ pub fn describe(kind: Kind, b: &[u8]) -> &'static str {
         Kind::Cst => tr!("CatScene 剧本（CST）", "CatScene scene (CST)"),
         Kind::Cstl => tr!("CatScene 多语言台词（CSTL）", "CatScene multilingual dialogue (CSTL)"),
         Kind::Lv => tr!("语音口型曲线（LV）", "Voice lip-sync curve (LV)"),
+        Kind::Lpb => tr!("口型数据（LPB / LPD）", "Lip data (LPB / LPD)"),
         Kind::Tag => tr!("语音标签（TAG）", "Voice markers (TAG)"),
         Kind::Psz => tr!("PSZ 压缩的 PSB 模型", "PSZ-compressed PSB model"),
         Kind::Kcs if b.get(4..8) == Some(&2u32.to_le_bytes()) => tr!("KCS 字节码第 2 版", "KCS bytecode version 2"),

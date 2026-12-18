@@ -6843,6 +6843,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vnab-artemis"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "vnab-core",
+ "vnab-media",
+ "vnab-psb",
+]
+
+[[package]]
 name = "vnab-bgi"
 version = "0.1.0"
 dependencies = [
@@ -6944,6 +6955,7 @@ dependencies = [
  "blowfish",
  "clap",
  "flate2",
+ "image",
  "jpeg-decoder",
  "memmap2",
  "png 0.18.1",

@@ -60,7 +60,15 @@ pub fn parse(bytes: &[u8]) -> Result<Element> {
             None => (bytes, text::ENGINE),
         },
     };
-    let s = text::decode(body, cp);
+    let mut s = text::decode(body, cp);
+    if cp == Codepage::Cp932 {
+        // Win32 codepage 932 accepts these single-byte vendor characters.
+        // encoding_rs omits them; keep Windows XML behavior without changing
+        // the encoding of unrelated paths/voice names in a mixed patch file.
+        for (escaped, ch) in [("{\\x80}", '\u{0080}'), ("{\\xA0}", '\u{f8f0}'), ("{\\xFD}", '\u{f8f1}'), ("{\\xFE}", '\u{f8f2}'), ("{\\xFF}", '\u{f8f3}')] {
+            s = s.replace(escaped, &ch.to_string());
+        }
+    }
     if let Some(bad) = text::undecodable(&s, cp) {
         bail!("{}", trf!("有不是 {} 的字节 {bad}", "bytes {bad} are not valid {}", cp.name()));
     }
@@ -245,11 +253,17 @@ mod tests {
 
     #[test]
     fn bad_xml_is_an_error() {
-        for bad in
-            [&b"<a><b></a></b>"[..], b"<a>", b"</a>", b"<a x=1></a>", b"<a>&zz;</a>", b"<?xml encoding=\"nope\"?><a/>", b"<a>\xff\xff</a>", b"", b"<a/>tail"]
+        for bad in [&b"<a><b></a></b>"[..], b"<a>", b"</a>", b"<a x=1></a>", b"<a>&zz;</a>", b"<?xml encoding=\"nope\"?><a/>", b"<a>\x81</a>", b"", b"<a/>tail"]
         {
             assert!(parse(bad).is_err(), "{:?}", String::from_utf8_lossy(bad));
         }
         assert!(parse(b"<a><b>1</b><b>2</b></a>").unwrap().at(&["a", "b"]).is_err());
+    }
+
+    #[test]
+    fn cp932_windows_vendor_bytes_do_not_break_resource_paths() {
+        let doc = parse(b"<?xml encoding='Shift_JIS'?><document><APP>\x80\xa0\xfd\xfe\xff</APP><INT><name>image</name></INT></document>").unwrap();
+        assert_eq!(doc.need("APP").unwrap(), "\u{0080}\u{f8f0}\u{f8f1}\u{f8f2}\u{f8f3}");
+        assert_eq!(doc.at(&["INT", "name"]).unwrap().unwrap().text, "image");
     }
 }

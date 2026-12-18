@@ -512,6 +512,23 @@ pub fn load(
     };
 
     // 没有签名的 SET、CG 鉴赏表看脚本里写的位置；算不出来时只看签名，把原因写在说明里。
+    if name.to_ascii_lowercase().ends_with("charlist.cl") && b.starts_with(b"#_TOP_") {
+        let cp = enc.read.unwrap_or(crate::text::ENGINE);
+        let list = crate::charlist3::CharList::parse(b, cp)?;
+        let source = crate::text::decode(b, cp);
+        let mut rows = Vec::new();
+        for section in &list.sections {
+            for (n, row) in section.rows.iter().enumerate() {
+                rows.push((0, vec![section.resource.clone(), (n + 1).to_string(), row.picks.join(","), row.next.clone().unwrap_or_default()]));
+            }
+        }
+        let table = vnab_core::browse::Table::grid(
+            vec![tr!("资源", "Resource").into(), tr!("序号", "Index").into(), tr!("状态", "State").into(), tr!("后续资源", "Next resource").into()],
+            rows,
+        );
+        let roots = list.roots.iter().filter(|r| list.section(r).is_some()).count();
+        return Ok(mk(format!("CHTABLE3 · {roots} / {}", list.sections.len()), Body::text(source.lines().map(str::to_owned).collect(), Some(table))));
+    }
     let mut notes: Vec<String> = Vec::new();
     let kind = match kinds::detect(&name, shown) {
         Kind::Other => {
@@ -546,9 +563,9 @@ pub fn load(
     };
     match kind {
         Kind::Psz => {
-            use vnab_psb::{emote, psb::Psb};
+            use vnab_psb::emote;
 
-            let psb = Psb::parse(b).or_else(|_| Psb::parse_key(b, Some(742_877_301)))?;
+            let psb = crate::psb::parse(b)?;
             if let Some(secret) = psb.crypt {
                 notes.push(trf!(
                     "PSB xorshift128：密钥 0x{:08X}，文件头={}，正文={}",
@@ -632,6 +649,23 @@ pub fn load(
             );
             let info = info_line(kinds::describe(kind, b), "", &crypt, "", Some(b.len() as u64), &[crate::many(markers.len(), "个标记", "markers")]);
             return Ok(Content { notes, ..mk(info, Body::text(lines, Some(Table::new(TableKind::Script, rows)))) });
+        }
+        Kind::Lpb => {
+            let lip = crate::lip::Lip::parse(b)?;
+            let (lines, table) = lip.table();
+            let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
+            notes.push(trf!("配对语音：{stem}.ogg", "Matching voice: {stem}.ogg"));
+            notes.push(trf!("时间基准字段 {}；参考值 {}", "Time-base field {}; reference value {}", lip.time_base, lip.reference));
+            notes.push(tr!("P0–P5 为文件中的六个浮点参数，保留原编号", "P0–P5 are the six floating-point parameters, in file order").into());
+            let info = info_line(
+                kinds::describe(kind, b),
+                "u32 + u32 + 6×f32 LE",
+                &crypt,
+                "",
+                Some(b.len() as u64),
+                &[crate::many(lip.records.len(), "条记录", "records")],
+            );
+            return Ok(Content { notes, ..mk(info, Body::text(lines, Some(table))) });
         }
         Kind::Lv => {
             anyhow::ensure!(b.len().is_multiple_of(4), "{}", tr!("LV 浮点序列长度不是 4 的倍数", "LV float sequence length is not a multiple of four"));

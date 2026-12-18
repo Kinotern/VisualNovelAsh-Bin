@@ -279,6 +279,8 @@ pub struct Frame {
     pub transparent: bool,
     /// 文件里透明字段的原值（可能不是 0/1）；`transparent` 没改时照写它。
     transparent_raw: u32,
+    /// Original terminal link explicitly points to EOF rather than zero.
+    eof_link: bool,
     body: Body,
 }
 
@@ -355,6 +357,7 @@ impl Frame {
             origin_y,
             transparent: transparent_raw != 0,
             transparent_raw,
+            eof_link: false,
             body: Body::Hg3(tags),
         })
     }
@@ -376,6 +379,7 @@ impl Frame {
             origin_y: 0,
             transparent: bpp == 32,
             transparent_raw: u32::from(bpp == 32),
+            eof_link: false,
             body: Body::Hg2 { head: Vec::new(), data: Vec::new() },
         };
         let mut data_at = 0x24;
@@ -619,6 +623,7 @@ impl Frame {
             origin_y: 0,
             transparent: false,
             transparent_raw: 0,
+            eof_link: false,
             body,
         })
     }
@@ -773,8 +778,10 @@ impl Image {
                 Version::Hg3(_) => Frame::parse_hg3(b),
                 Version::Hg2(v) => Frame::parse_hg2(b, v),
             };
-            frames.push(frame.with_context(|| trf!("第 {} 帧（0x{at:X}）", "frame {} (0x{at:X})", frames.len()))?);
-            if next == 0 {
+            let mut frame = frame.with_context(|| trf!("第 {} 帧（0x{at:X}）", "frame {} (0x{at:X})", frames.len()))?;
+            frame.eof_link = next != 0 && end == bytes.len();
+            frames.push(frame);
+            if next == 0 || end == bytes.len() {
                 break;
             }
             at = end;
@@ -823,7 +830,7 @@ impl Image {
         for (i, f) in self.frames.iter().enumerate() {
             let mut b = f.bytes(self.version).with_context(|| trf!("生成第 {i} 帧", "building frame {i}"))?;
             if let Some(at) = link
-                && i + 1 < self.frames.len()
+                && (i + 1 < self.frames.len() || f.eof_link)
             {
                 let n = u32::try_from(b.len()).context(tr!("帧超过 4 GiB", "frame exceeds 4 GiB"))?;
                 b[at..at + 4].copy_from_slice(&n.to_le_bytes());

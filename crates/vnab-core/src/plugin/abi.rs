@@ -18,7 +18,7 @@ use crate::browse::Audio;
 use crate::task::{Cancelled, ItemError, is_cancelled};
 
 /// 插件 ABI 版本号：每次方法或消息变更均递增，版本不符的插件拒绝加载。
-pub const ABI: u32 = 14;
+pub const ABI: u32 = 15;
 /// 插件 DLL 导出的 C 入口符号名。
 pub const ENTRY: &[u8] = b"vnab_plugin\0";
 

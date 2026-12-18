@@ -200,6 +200,11 @@ pub fn read_evb(bytes: &[u8]) -> Result<Vec<EvbFile>> {
     Ok(Vec::new())
 }
 
+/// Read a standalone `EVB\0` virtual filesystem, without a host PE image.
+pub fn read_evb_container(bytes: &[u8]) -> Result<Vec<EvbFile>> {
+    evb::parse_evb_container(bytes)
+}
+
 /// 在内存中静态脱壳支持的壳；未识别时显式报错。
 pub fn unpack(bytes: &[u8]) -> Result<UnpackedExe> {
     unpack_with_task(bytes, &Task::silent())

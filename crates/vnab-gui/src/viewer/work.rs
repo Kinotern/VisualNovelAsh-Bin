@@ -848,7 +848,7 @@ pub fn export(job: ExportJob, task: Task, tx: Sender<Msg>) {
             items
                 .into_iter()
                 .flat_map(|(k, _)| {
-                    let chosen = logic::resolve_facets(&gallery.facets(&k), &facets);
+                    let chosen = logic::resolve_facets(&gallery.facets_with(&k, &facets), &facets);
                     gallery.variants_with(&k, &chosen).into_iter().map(move |(v, _)| (k.clone(), v))
                 })
                 .collect()

@@ -3,7 +3,7 @@
 
 use anyhow::{Result, bail};
 
-use crate::tjs::ast::{Expr, Unary, Value as Const};
+use crate::tjs::ast::{Binary, Expr, Unary, Value as Const};
 use crate::tjs::parser::expression;
 
 /// 求出来的值。
@@ -76,6 +76,19 @@ fn eval(e: &Expr) -> Result<Data> {
             };
             Data::Dict(list.iter().map(pair).collect::<Result<_>>()?)
         }
+        Expr::Binary(op @ (Binary::Add | Binary::Sub), left, right) => {
+            let (left, right) = (eval(left)?, eval(right)?);
+            match (left, right) {
+                (Data::Int(a), Data::Int(b)) => {
+                    let value = if *op == Binary::Add { a.checked_add(b) } else { a.checked_sub(b) };
+                    Data::Int(value.ok_or_else(|| anyhow::anyhow!("constant integer arithmetic overflow"))?)
+                }
+                (Data::Int(a), Data::Real(b)) => real_sum(*op, a as f64, b)?,
+                (Data::Real(a), Data::Int(b)) => real_sum(*op, a, b as f64)?,
+                (Data::Real(a), Data::Real(b)) => real_sum(*op, a, b)?,
+                _ => bail!("constant addition/subtraction requires numeric operands"),
+            }
+        }
         Expr::Unary(op, x) => {
             let v = eval(x)?;
             match (op, v) {
@@ -95,9 +108,24 @@ fn eval(e: &Expr) -> Result<Data> {
     })
 }
 
+fn real_sum(op: Binary, a: f64, b: f64) -> Result<Data> {
+    let result = if op == Binary::Add { a + b } else { a - b };
+    anyhow::ensure!(a.is_finite() && b.is_finite() && result.is_finite(), "non-finite constant arithmetic");
+    Ok(Data::Real(result))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_constant_offsets_preserve_stand_shape() {
+        assert_eq!(parse("%[leveloffset:[[0,-5],[0,0-15]]] ").unwrap(), parse("%[leveloffset:[[0,-5],[0,-15]]]").unwrap());
+        assert_eq!(parse("[10-(2+3),1+2,1.5-2,2+0.5]").unwrap(), Data::Array(vec![Data::Int(5), Data::Int(3), Data::Real(-0.5), Data::Real(2.5)]));
+        for unsafe_expr in ["[0-offset]", "[0-f()]", "[a=1]", "[a.x-1]", "[9223372036854775807+1]", "[1e308+1e308]"] {
+            assert!(parse(unsafe_expr).is_err(), "{unsafe_expr}");
+        }
+    }
 
     #[test]
     fn literals() {

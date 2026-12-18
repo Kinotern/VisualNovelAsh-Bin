@@ -241,6 +241,11 @@ pub trait Gallery: Send + Sync {
     fn facets(&self, _item: &str) -> Vec<Facet> {
         Vec::new()
     }
+    /// Rebuild dependent choices for the current selection. Independent galleries
+    /// retain their existing facets; callers pass saved choices before resolving defaults.
+    fn facets_with(&self, item: &str, _selected: &std::collections::BTreeMap<String, String>) -> Vec<Facet> {
+        self.facets(item)
+    }
     /// 按选定筛选条件（`键 → 值`）过滤 `item` 的差分列表；默认返回全部差分。
     fn variants_with(&self, item: &str, _facets: &std::collections::BTreeMap<String, String>) -> Vec<(String, String)> {
         self.variants(item)
