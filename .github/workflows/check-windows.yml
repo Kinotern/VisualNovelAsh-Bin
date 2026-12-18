@@ -1,0 +1,82 @@
+name: Windows 自动检查
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '开发文档/**'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '开发文档/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      VNAB_SKIP_PLUGINS: '1'
+
+    steps:
+      - name: 获取源码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 准备 Rust、MSVC 和 Windows SDK
+        run: ./scripts/ci-windows.ps1 -Task Setup
+
+      # 不缓存 target、解压后的 registry/src 或 Rust 工具链。
+      - name: 恢复依赖下载缓存
+        id: cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/git/db
+          key: Windows-cargo-downloads-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: Windows-cargo-downloads-v1-
+
+      - name: 检查全部工作区和测试目标
+        run: cargo check --workspace --all-targets --locked
+
+      - name: 核心、模型、HCA 和 PSB 单元测试
+        run: cargo test --locked --lib -p vnab-core -p vnab-model -p vnab-hca -p vnab-psb
+
+      # PR 只读取缓存；仅成功的 main 任务写入，超过 512 MiB 则跳过。
+      - name: 检查缓存大小
+        id: budget
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: ./scripts/ci-windows.ps1 -Task CacheBudget
+
+      - name: 保存依赖下载缓存
+        if: steps.budget.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/git/db
+          key: ${{ steps.cache.outputs.cache-primary-key }}

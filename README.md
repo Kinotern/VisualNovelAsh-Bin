@@ -187,6 +187,14 @@ vnab-cli plugins
 vnab-cli support
 ```
 
+### GitHub Actions
+
+公开仓库使用标准 `windows-2022` 运行器。向 `main` 推送代码或提交 PR 会自动检查全部工作区和测试目标，并运行核心、模型、HCA、PSB 单元测试；仅修改 Markdown 或开发文档时跳过。
+
+完整构建在 GitHub 的 **Actions → Windows 手动完整构建 → Run workflow** 中启动，可选择分支。完成后在该次运行的 **Artifacts** 下载 Windows x64 压缩包，包含 GUI、命令行入口、全部插件及许可证，保留 **1 天**，不会自动发布 Release。
+
+缓存只保留依赖下载，单条最多 512 MiB，不保存 `target`。手动构建每次最多上传一个 200 MiB 的压缩包，不含 PDB。缓存减少重复下载，完整编译仍需等待；历史缓存和多次运行的产物会累计占用存储。配置与验收范围见[开发日志](开发文档/2026_12_18_GitHub_Actions_Windows构建与存储控制.md)。
+
 ### 运行测试
 
 ```powershell

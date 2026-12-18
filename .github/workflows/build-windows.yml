@@ -1,0 +1,79 @@
+name: Windows 手动完整构建
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      # 只改变云端调试信息体积，保留 release 的 LTO 和优化设置。
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      VNAB_SKIP_PLUGINS: '1'
+
+    steps:
+      - name: 获取源码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 准备 Rust、MSVC 和 Windows SDK
+        run: ./scripts/ci-windows.ps1 -Task Setup
+
+      - name: 恢复依赖下载缓存
+        id: cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/git/db
+          key: Windows-cargo-downloads-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: Windows-cargo-downloads-v1-
+
+      - name: 编译全部入口、运行库和插件
+        run: cargo build --release --workspace --locked
+
+      - name: 收集发行文件并检查产物大小
+        run: ./scripts/ci-windows.ps1 -Task Package
+
+      - name: 上传 Windows x64 压缩包（保留 1 天）
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/vnab-windows-x64-*.zip
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: 检查缓存大小
+        id: budget
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: ./scripts/ci-windows.ps1 -Task CacheBudget
+
+      - name: 保存依赖下载缓存
+        if: steps.budget.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/git/db
+          key: ${{ steps.cache.outputs.cache-primary-key }}
