@@ -471,32 +471,50 @@ fn catboys_steam_gallery_and_cri() -> Result<()> {
             }
         }
     }
-    // Full-install banks are indexed too; do not assume preinst is the only
-    // playable CRI source. Metadata parsing stays bounded and only one track
-    // per bank is decoded in this regression.
+    // Full-install banks are indexed too; walk nested voice banks rather than
+    // only the top-level `snd` folder. Metadata parsing is cheap; decode only
+    // representative HCA tracks after every bank has passed its bounds checks.
+    let mut acbs = 0usize;
+    let mut awbs = 0usize;
+    let mut samples = Vec::new();
     for set in ["preinst", "fullinst"] {
-        let snd = data.join("StreamingAssets").join(set).join("snd");
-        if !snd.is_dir() {
+        let root = data.join("StreamingAssets").join(set).join("snd");
+        if !root.is_dir() {
             continue;
         }
-        for entry in std::fs::read_dir(&snd)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("acb")) {
-                assert!(disk.is_archive(&path), "ACB not recognized: {path:?}");
-                let c = disk.load(&Loc::Path(path.clone()), &settings, &task)?;
-                assert!(matches!(c.body, Body::Text { .. }), "ACB not readable: {path:?}");
-                assert!(!disk.children(&Loc::Path(path), &settings)?.is_empty());
-            } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("awb")) {
-                assert!(disk.is_archive(&path), "AWB not recognized: {path:?}");
-                let children = disk.children(&Loc::Path(path.clone()), &settings)?;
-                assert!(!children.is_empty(), "AWB has no entries: {path:?}");
-                let c = disk.load(&children[0].loc, &settings, &task)?;
-                if children[0].tag.media == vnab_core::browse::Media::Audio {
-                    let Body::Audio(a) = c.body else { anyhow::bail!("AWB HCA not decoded: {path:?}") };
-                    assert!(a.frames() > 100 && a.channels.iter().flatten().any(|v| v.abs() > 0.001));
+        let mut dirs = vec![root];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("acb")) {
+                    acbs += 1;
+                    assert!(disk.is_archive(&path), "ACB not recognized: {path:?}");
+                    let c = disk.load(&Loc::Path(path.clone()), &settings, &task)?;
+                    assert!(matches!(c.body, Body::Text { .. }), "ACB not readable: {path:?}");
+                    assert!(!disk.children(&Loc::Path(path), &settings)?.is_empty());
+                } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("awb")) {
+                    awbs += 1;
+                    assert!(disk.is_archive(&path), "AWB not recognized: {path:?}");
+                    let children = disk.children(&Loc::Path(path.clone()), &settings)?;
+                    assert!(!children.is_empty(), "AWB has no entries: {path:?}");
+                    let first = &children[0];
+                    assert!(first.loc.read()?.starts_with(b"HCA\0"), "AWB first track is not HCA: {path:?}");
+                    if first.tag.media == vnab_core::browse::Media::Audio {
+                        samples.push(first.loc.clone());
+                    }
                 }
             }
         }
+    }
+    assert_eq!((acbs, awbs), (3047, 3046));
+    for loc in samples.iter().take(2).chain(samples.last()) {
+        let c = disk.load(loc, &settings, &task)?;
+        let Body::Audio(a) = c.body else { anyhow::bail!("CRI HCA sample not decoded") };
+        assert!(a.frames() > 100 && a.channels.iter().flatten().any(|v| v.abs() > 0.001));
     }
     let sheet = Loc::Path(sound.join("se_mem.acb"));
     let c = disk.load(&sheet, &settings, &task)?;

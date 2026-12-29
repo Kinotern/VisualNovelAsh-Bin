@@ -39,3 +39,10 @@
 - 角色图库现按 `FileName + SubFileName` 选择单一 Dicing 声明，不再把互斥表情、服装或重复缩放行叠成一张图；`chara03_b1/b2` 中 Character 表写成 `？？？` 的行，只有同文件存在唯一的已知演员时才归并到该演员，仍保留原模式名称。回归结果为 16 个角色分组、134 个声明视图，0 项图库异常。
 - CRI 回归覆盖 `preinst` 与 `fullinst` 的 ACB/AWB：ACB 可读 `@UTF/CueNameTable`，AWB 按 AFS2 的 ID、偏移、对齐列出轨道，明文 HCA 使用 Rust 解码；非 HCA 轨道保持二进制诊断，不伪装成可播放音频。
 - `catboys_steam_gallery_and_cri` 通过：CG 13、背景 37、缩略图 9，Unity 内置对象 Texture2D 161、Sprite 119、AudioClip 1 均可解析；图库索引耗时约 0.3 秒，按需解码音频和图片。
+
+## 全量资源复查（2026-12-29）
+
+- [x] 复核 `StreamingAssets` 的全部图片来源：16 个角色 Dicing 资源包、10 个 cutin、18 个 manpu、9 个 CG 缩略图和 1 个剧情场景资源均被扫描；`fullinst/bg` 的 37 张背景与 `fullinst/event` 的 13 张 CG 全部进入图库，`preinst/bg` 的 7 张为已核实重复资源。
+- [x] 递归扫描 `preinst/snd` 与 `fullinst/snd`，包括 `fullinst/snd/voice` 的嵌套目录；实测识别 3047 个 ACB、3046 个 AWB。所有 AWB 首轨均通过 AFS2 边界检查并识别为 HCA，抽样轨道能输出非静音 PCM。
+- [x] 复查其他资源：cutin、manpu 和缩略图保持在“其他”或对应原始素材分组，逐项按需渲染无异常；音频银行不进入图片图库，仍可从文件树展开预览。
+- [x] 回归测试 `catboys_steam_gallery_and_cri` 已扩展为递归音频审计，避免只检查顶层 `snd` 而漏掉 voice 子目录。
