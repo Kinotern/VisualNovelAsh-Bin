@@ -17,8 +17,8 @@
 //! 变体里那两个 `u16` 是写盘工具留下的「值低 16 位」冗余副本，读时跳过。
 //! `self_off` 恒等于该字段自身的绝对偏移（可当断言用）。
 
-use std::path::Path;
 use std::io::{BufWriter, Seek, Write};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use memmap2::Mmap;
@@ -101,11 +101,7 @@ pub struct PacArchive {
 
 impl std::fmt::Debug for PacArchive {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PacArchive")
-            .field("variant", &self.variant)
-            .field("entries", &self.entries.len())
-            .field("size", &self.map.len())
-            .finish()
+        f.debug_struct("PacArchive").field("variant", &self.variant).field("entries", &self.entries.len()).field("size", &self.map.len()).finish()
     }
 }
 
@@ -115,8 +111,7 @@ impl PacArchive {
         let file = std::fs::File::open(path).with_context(|| path.display().to_string())?;
         // SAFETY: 只读映射；文件由调用方保证不被并发改写（游戏目录是只读的）。
         let map = unsafe { Mmap::map(&file) }.with_context(|| path.display().to_string())?;
-        let variant = detect(&map)?
-            .with_context(|| trf!("{} 不是 PAC VER-1.00 封包", "{} is not a PAC VER-1.00 archive", path.display()))?;
+        let variant = detect(&map)?.with_context(|| trf!("{} 不是 PAC VER-1.00 封包", "{} is not a PAC VER-1.00 archive", path.display()))?;
         let entries = parse(&map, variant)?;
         Ok(Self { map, variant, entries })
     }
@@ -146,19 +141,14 @@ impl PacArchive {
 
     /// 取第 `i` 个成员的负载（未解压、未解码）。
     pub fn payload(&self, i: usize) -> Result<&[u8]> {
-        let e = self
-            .entries
-            .get(i)
-            .with_context(|| trf!("成员下标越界：{i}", "member index out of bounds: {i}"))?;
+        let e = self.entries.get(i).with_context(|| trf!("成员下标越界：{i}", "member index out of bounds: {i}"))?;
         slice(&self.map, e.offset, e.length)
     }
 
     /// 按名字找成员下标（大小写不敏感，兼容引擎自身的 `ToUpper` 查表）。
     #[must_use]
     pub fn index_of(&self, name: &str) -> Option<usize> {
-        self.entries
-            .iter()
-            .position(|e| e.name.eq_ignore_ascii_case(name))
+        self.entries.iter().position(|e| e.name.eq_ignore_ascii_case(name))
     }
 
     /// 整链自检：末条负载结束位置 == 文件大小。
@@ -173,13 +163,18 @@ impl PacArchive {
     /// 将封包重写到新文件，可选择替换一个成员的原始负载。
     /// `replacement` 为 UnityFS / SPM 原件；原条目是 QLZ 容器时自动包成未压缩 QLZ。
     pub fn repack_one(&self, output: &Path, replacement: Option<(&str, &[u8])>) -> Result<()> {
-        if self.entries.is_empty() { anyhow::bail!("{}", tr!("PAC：空封包不可回封", "PAC: empty archive cannot be repacked")); }
+        if self.entries.is_empty() {
+            anyhow::bail!("{}", tr!("PAC：空封包不可回封", "PAC: empty archive cannot be repacked"));
+        }
         if let Some((name, _)) = replacement
             && self.index_of(name).is_none()
         {
             anyhow::bail!("{}", trf!("PAC：没有成员 {name}", "PAC: member {name} not found"));
         }
-        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(output)
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output)
             .with_context(|| trf!("回封输出必须是新文件：{}", "repack output must be a new file: {}", output.display()))?;
         let mut out = BufWriter::new(file);
         out.write_all(&self.map[..HEADER_LEN])?;
@@ -206,7 +201,10 @@ impl PacArchive {
             let self_off = at.checked_add(NAME_LEN as u64).context(tr!("PAC 偏移溢出", "PAC offset overflow"))?;
             let length = i64::try_from(payload.len()).context(tr!("PAC 成员过大", "PAC member too large"))?;
             let mut head = vec![0u8; hdr];
-            let old_head = usize::try_from(entry.offset).context(tr!("PAC 偏移过大", "PAC offset too large"))?.checked_sub(hdr).context(tr!("PAC 头偏移异常", "invalid PAC header offset"))?;
+            let old_head = usize::try_from(entry.offset)
+                .context(tr!("PAC 偏移过大", "PAC offset too large"))?
+                .checked_sub(hdr)
+                .context(tr!("PAC 头偏移异常", "invalid PAC header offset"))?;
             head[..NAME_LEN].copy_from_slice(self.map.get(old_head..old_head + NAME_LEN).context(tr!("PAC 原头越界", "original PAC header out of bounds"))?);
             head[NAME_LEN..NAME_LEN + 8].copy_from_slice(&i64::try_from(self_off)?.to_le_bytes());
             head[NAME_LEN + field..NAME_LEN + field + 8].copy_from_slice(&length.to_le_bytes());
@@ -227,8 +225,7 @@ fn slice(map: &[u8], off: u64, len: u64) -> Result<&[u8]> {
     let start = usize::try_from(off).context(tr!("偏移过大", "offset too large"))?;
     let n = usize::try_from(len).context(tr!("长度过大", "length too large"))?;
     let end = start.checked_add(n).context(tr!("偏移溢出", "offset overflow"))?;
-    map.get(start..end)
-        .with_context(|| trf!("负载越界：0x{start:X}+{n}", "payload out of bounds: 0x{start:X}+{n}"))
+    map.get(start..end).with_context(|| trf!("负载越界：0x{start:X}+{n}", "payload out of bounds: 0x{start:X}+{n}"))
 }
 
 /// 判定变体：能整链走到 EOF 且首条负载魔术对得上的那个。
@@ -268,7 +265,10 @@ fn parse(map: &[u8], variant: Variant) -> Result<Vec<Entry>> {
         let len_off = NAME_LEN + field;
         let length = i64::from_le_bytes(raw[len_off..len_off + 8].try_into().unwrap_or_default());
         if self_off < 0 || length <= 0 {
-            anyhow::bail!("{}", trf!("条目 {name:?} 字段非法：self_off={self_off} len={length}", "entry {name:?} has invalid fields: self_off={self_off} len={length}"));
+            anyhow::bail!(
+                "{}",
+                trf!("条目 {name:?} 字段非法：self_off={self_off} len={length}", "entry {name:?} has invalid fields: self_off={self_off} len={length}")
+            );
         }
         if self_off as u64 != pos + NAME_LEN as u64 {
             anyhow::bail!("{}", trf!("条目 {name:?} 自身偏移不符：{self_off}", "entry {name:?} has invalid self offset: {self_off}"));

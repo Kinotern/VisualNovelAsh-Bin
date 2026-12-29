@@ -101,12 +101,17 @@ fn weight(l: &Loaded) -> usize {
     let c = &l.content;
     let body = match &c.body {
         // 已解码像素帧加上 GPU 侧纹理副本。
-        Body::Image(f) | Body::Animation { frames: f, .. } => f.iter().map(|f| f.pixels.len() + f.width as usize * f.height as usize * 4).sum(),
+        Body::Image(f) => f.iter().map(|f| f.pixels.len() + f.width as usize * f.height as usize * 4).sum(),
+        Body::Animation { frames, anim } => {
+            frames.iter().map(|f| f.pixels.len() + f.width as usize * f.height as usize * 4).sum::<usize>()
+                + anim.audio.as_ref().map_or(0, |a| a.channels.iter().map(|ch| ch.len() * 4).sum())
+        }
         Body::Layered(l) => l.composite.pixels.len() * 2,
         Body::Audio(a) => a.channels.iter().map(|c| c.len() * 4).sum(),
         Body::Text { lines, .. } => lines.iter().map(|l| l.len() + 32).sum::<usize>() * 3,
         // 下方已计入 `c.bytes`，此处仅按 `l.bytes` 计一次，近似模型与纹理内存而避免 4× 虚高。
         Body::Live2d(l) => l.bytes.len(),
+        Body::Mesh(m) => m.byte_size(),
         Body::Video(_) | Body::Info(_) => 0,
     };
     c.bytes.len() + body + 4096

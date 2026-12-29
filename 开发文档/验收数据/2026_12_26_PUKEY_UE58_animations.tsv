@@ -1,0 +1,84 @@
+animation_data	kind	movie_or_back	front	fps_explicit	keyframes_back	keyframes_front	total_ticks_back	total_ticks_front	script_name_map_candidates
+Art/UI/Comic/Movie/DA_ComicMovie_Corrido.uasset	movie	Movie/Event/T_PRERENDER_CORRIDO.mp4							EventScript/Event/EVENT_END02/CS_EVENT_END02_00.uasset;EventScript/Event/EVENT_END03/CS_EVENT_END03_00.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_EV010_090.uasset	movie	Movie/Event/T_EVENT_010_090.mp4							EventScript/Event/EVENT_000/CS_EVENT_000_01.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_EV030_030.uasset	movie	Movie/Event/T_EVENT_030_030.mp4							EventScript/Event/EVENT_END02/CS_EVENT_END02_00.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_Painful.uasset	movie	Movie/Event/T_PRERENDER_PAINFUL.mp4							EventScript/Event/EVENT_200/CS_EVENT_200_00.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_PlayerBloodVomit.uasset	movie	Movie/Player/T_PLAYER_BLOODVOMIT_A.mp4							EventScript/Event/EVENT_END03/CS_EVENT_END03_00.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_PukeyCorrido.uasset	movie	Movie/Event/T_PRERENDER_PUKEY_CORRIDO.mp4							EventScript/Event/EVENT_END03/CS_EVENT_END03_00.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_SpecialArt000.uasset	movie	Movie/Event/T_SPECIALART_000.mp4							EventScript/Event/EVENT_END07/CS_EVENT_END07_00.uasset;EventScript/Search/Painting/CS_Search_Painting_FamRoom.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_SpecialArt010.uasset	movie	Movie/Event/T_SPECIALART_010.mp4							EventScript/Search/Painting/CS_Search_Painting_Toilet.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_SpecialArt020.uasset	movie	Movie/Event/T_SPECIALART_020.mp4							EventScript/Search/Painting/CS_Search_Painting_Bar.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_SpecialArt030.uasset	movie	Movie/Event/T_SPECIALART_030.mp4							EventScript/Event/EVENT_END07/CS_EVENT_END07_01.uasset
+Art/UI/Comic/Movie/DA_ComicMovie_Title.uasset	movie	Movie/Event/T_PRERENDER_TITLE.mp4							EventScript/Event/EVENT_END02/CS_EVENT_END02_00.uasset
+EventScript/Event/EVENT_010/DA_FamAnim_Event_010_00.uasset	flipbook	EventScript/Event/EVENT_010/PF_FAM_PUKE_A_02_BACK_Event_010_00.uasset	EventScript/Event/EVENT_010/PF_FAM_PUKE_A_02_FRONT_Event_010_00.uasset	24.0	1	1	1	1	EventScript/Event/EVENT_010/CS_EVENT_010_00.uasset;EventScript/Event/EVENT_110/CS_EVENT_110_00.uasset;EventScript/Event/EVENT_GoddessFragment/CS_EVENT_GoddessFragment_00.uasset
+EventScript/Event/EVENT_010/DA_FamAnim_Event_010_01.uasset	flipbook	EventScript/Event/EVENT_010/PF_FAM_PUKE_A_02_BACK_Event_010_01.uasset	EventScript/Event/EVENT_010/PF_FAM_PUKE_A_02_FRONT_Event_010_01.uasset	24.0	1	1	1	1	EventScript/Event/EVENT_010/CS_EVENT_010_00.uasset;EventScript/Event/EVENT_110/CS_EVENT_110_00.uasset;EventScript/Event/EVENT_GoddessFragment/CS_EVENT_GoddessFragment_00.uasset
+EventScript/Event/EVENT_010/DA_FamAnim_Event_010_02.uasset	flipbook	EventScript/Event/EVENT_010/PF_FAM_PUKE_A_02_BACK_Event_010_02.uasset	EventScript/Event/EVENT_010/PF_FAM_PUKE_A_02_FRONT_Event_010_02.uasset	24.0	27	27	27	27	EventScript/Event/EVENT_010/CS_EVENT_010_00.uasset;EventScript/Event/EVENT_110/CS_EVENT_110_03.uasset
+Gameplay/Character/Fam/Anim/Bow/DA_FamAnim_Bow_A_01.uasset	movie	Movie/Fam/T_FAM_BOW_A.mp4							
+Gameplay/Character/Fam/Anim/Cheer/DA_FamAnim_Cheer_A_00.uasset	movie	Movie/Fam/T_FAM_CHEERS_A_TYPEA.mp4							
+Gameplay/Character/Fam/Anim/Cheer/DA_FamAnim_Cheer_A_00_1frame.uasset	movie	Movie/Fam/T_FAM_CHEERS_A_TYPEA_Still.mp4							
+Gameplay/Character/Fam/Anim/Cheer/DA_FamAnim_Cheer_B_00.uasset	movie	Movie/Fam/T_FAM_CHEERS_A_TYPEB.mp4							
+Gameplay/Character/Fam/Anim/Cheer/DA_FamAnim_Cheer_C_00.uasset	movie	Movie/Fam/T_FAM_CHEERS_A_TYPEC_01.mp4							
+Gameplay/Character/Fam/Anim/Cheer/DA_FamAnim_Cheer_C_01.uasset	movie	Movie/Fam/T_FAM_CHEERS_A_TYPEC_02.mp4							
+Gameplay/Character/Fam/Anim/Drink/DA_FamAnim_Drink_A_Key.uasset	movie	Movie/Fam/T_FAM_DRINK_A_KEY.mp4							EventScript/Event/EVENT_060/CS_EVENT_060_01.uasset
+Gameplay/Character/Fam/Anim/Drink/DA_FamAnim_Drink_Final_C_00.uasset	movie	Movie/Fam/T_FAM_DRINK_A_TYPEC_02.mp4							
+Gameplay/Character/Fam/Anim/Drink/DA_FamAnim_Drink_Strong_A_00.uasset	movie	Movie/Fam/T_FAM_DRINK_A_TYPEA_02.mp4							
+Gameplay/Character/Fam/Anim/Drink/DA_FamAnim_Drink_Strong_B_00.uasset	movie	Movie/Fam/T_FAM_DRINK_B_TYPEA_02.mp4							
+Gameplay/Character/Fam/Anim/Drink/DA_FamAnim_Drink_Strong_C_00.uasset	movie	Movie/Fam/T_FAM_DRINK_A_TYPEC_02.mp4							
+Gameplay/Character/Fam/Anim/Drink/DA_FamAnim_Drink_Weak_A_00.uasset	movie	Movie/Fam/T_FAM_DRINK_A_TYPEA_01.mp4							
+Gameplay/Character/Fam/Anim/Drink/DA_FamAnim_Drink_Weak_A_00_NoVoice.uasset	movie	Movie/Fam/T_FAM_DRINK_A_TYPEA_01.mp4							EventScript/Event/EVENT_000/CS_EVENT_000_01.uasset
+Gameplay/Character/Fam/Anim/Drink/DA_FamAnim_Drink_Weak_B_00.uasset	movie	Movie/Fam/T_FAM_DRINK_B_TYPEA_01.mp4							
+Gameplay/Character/Fam/Anim/Drink/DA_FamAnim_Drink_Weak_C_00.uasset	movie	Movie/Fam/T_FAM_DRINK_A_TYPEC_01.mp4							
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_A_00.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_01/T_FAM_STANDBY_A_TYPEA_01.mp4							
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_A_01.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_02/T_FAM_STANDBY_A_TYPEA_02.mp4							
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_A_02.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_03/T_FAM_STANDBY_A_TYPEA_03.mp4							EventScript/Event/EVENT_030/CS_EVENT_030_00.uasset;EventScript/Search/CS_Search_BarDrinkTalk.uasset;EventScript/Search/CS_Search_DoorToBar.uasset;EventScript/Search/CS_Serach_ConfirmFinishSearch.uasset
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_A_03.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_04/T_FAM_STANDBY_A_TYPEA_04.mp4							EventScript/Battle/CS_Battle_Draw.uasset;EventScript/Event/EVENT_010/CS_EVENT_010_00.uasset
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_A_04.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_05/T_FAM_STANDBY_A_TYPEA_05.mp4							
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_B_00.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEB.mp4							
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_B_01.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEB_02.mp4							
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_C_01.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEC_01.mp4							
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_C_02.uasset	flipbook	Art/Character/Fam/Animation/PF_FAM_STANDBY_A_TYPEC_02/PF_FAM_STANDBY_A_TYPEC_02_BACK.uasset	Art/Character/Fam/Animation/PF_FAM_STANDBY_A_TYPEC_02/PF_FAM_STANDBY_A_TYPEC_02_FRONT.uasset		6	6	6	6	
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_C_03.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEC_03.mp4							EventScript/Event/EVENT_220/CS_EVENT_220_00.uasset;EventScript/Event/EVENT_220/CS_EVENT_220_01.uasset
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_C_04.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEC_04.mp4							EventScript/Event/EVENT_230/CS_EVENT_230_00.uasset;EventScript/Event/EVENT_CHALLENGE_100/CS_EVENT_CHALLENGE_100_00.uasset
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_C_05.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEC_05.mp4							
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_C_06.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEC_06.mp4							
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_C_06_Loop.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEC_06.mp4							EventScript/Battle/CS_Battle_FamRule_CutIn.uasset
+Gameplay/Character/Fam/Anim/Idle/DA_FamAnim_Idle_C_07.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4							
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_01.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_01/T_FAM_STANDBY_A_TYPEA_01.mp4							EventScript/Event/EVENT_090/CS_EVENT_090_01.uasset;EventScript/Search/CS_Search_BarDrinkTalk.uasset
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_02.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_02/T_FAM_STANDBY_A_TYPEA_02.mp4							EventScript/Event/EVENT_000/CS_EVENT_000_01.uasset;EventScript/Event/EVENT_030/CS_EVENT_030_00.uasset;EventScript/Event/EVENT_040/CS_EVENT_040_00.uasset;EventScript/Search/CS_Search_BarDrinkTalk.uasset;EventScript/Search/CS_Search_DoorToBar.uasset
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_03.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_03/T_FAM_STANDBY_A_TYPEA_03.mp4							EventScript/Event/EVENT_000/CS_EVENT_000_01.uasset;EventScript/Event/EVENT_030/CS_EVENT_030_00.uasset;EventScript/Event/EVENT_090/CS_EVENT_090_01.uasset;EventScript/Event/EVENT_120/CS_EVENT_120_00.uasset;EventScript/Search/CS_Search_BarDrinkTalk.uasset;EventScript/Search/CS_Search_DoorToBar.uasset
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_04.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_04/T_FAM_STANDBY_A_TYPEA_04.mp4							EventScript/Battle/CS_Battle_Win.uasset;EventScript/Event/EVENT_010/CS_EVENT_010_00.uasset;EventScript/Event/EVENT_040/CS_EVENT_040_00.uasset;EventScript/Event/EVENT_040/CS_EVENT_040_01.uasset;EventScript/Event/EVENT_050/CS_EVENT_050_00.uasset;EventScript/Event/EVENT_060/CS_EVENT_060_01.uasset;EventScript/Event/EVENT_070/CS_EVENT_070_00.uasset;EventScript/Event/EVENT_070/CS_EVENT_070_01.uasset;EventScript/Event/EVENT_080/CS_EVENT_080_00.uasset;EventScript/Event/EVENT_110/CS_EVENT_110_01.uasset;EventScript/Event/EVENT_END07/CS_EVENT_END07_01.uasset;EventScript/Search/CS_Search_BarDrinkTalk.uasset
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_05.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_05/T_FAM_STANDBY_A_TYPEA_05.mp4							EventScript/Event/EVENT_030/CS_EVENT_030_00.uasset;EventScript/Search/CS_Search_BarDrinkTalk.uasset;EventScript/Search/CS_Search_DoorToBar.uasset
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_06.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_06/T_FAM_STANDBY_A_TYPEA_06.mp4							EventScript/Event/EVENT_030/CS_EVENT_030_00.uasset;EventScript/Event/EVENT_040/CS_EVENT_040_00.uasset;EventScript/Event/EVENT_050/CS_EVENT_050_00.uasset;EventScript/Event/EVENT_120/CS_EVENT_120_00.uasset;EventScript/Event/EVENT_220/CS_EVENT_220_00.uasset;EventScript/Search/CS_Search_BarDrinkTalk.uasset
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_07.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_07/T_FAM_STANDBY_A_TYPEA_07.mp4							EventScript/Event/EVENT_110/CS_EVENT_110_01.uasset;EventScript/Event/EVENT_220/CS_EVENT_220_00.uasset
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_08.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_08/T_FAM_STANDBY_A_TYPEA_08.mp4							EventScript/Event/EVENT_110/CS_EVENT_110_01.uasset;EventScript/Event/EVENT_220/CS_EVENT_220_00.uasset;EventScript/Event/EVENT_230/CS_EVENT_230_00.uasset;EventScript/Search/CS_Search_BarDrinkTalk.uasset
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_09.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_09/T_FAM_STANDBY_A_TYPEA_09.mp4							EventScript/Event/EVENT_030/CS_EVENT_030_00.uasset;EventScript/Event/EVENT_110/CS_EVENT_110_01.uasset;EventScript/Event/EVENT_120/CS_EVENT_120_00.uasset;EventScript/Event/EVENT_220/CS_EVENT_220_00.uasset;EventScript/Event/EVENT_END07/CS_EVENT_END07_01.uasset;EventScript/Search/CS_Search_BarDrinkTalk.uasset
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_10.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_10/T_FAM_STANDBY_A_TYPEA_10.mp4							
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_11.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_11/T_FAM_STANDBY_A_TYPEA_11.mp4							
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_12.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_12/T_FAM_STANDBY_A_TYPEA_12.mp4							
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_13.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_13/T_FAM_STANDBY_A_TYPEA_13.mp4							
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_14.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_14/T_FAM_STANDBY_A_TYPEA_14.mp4							
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_15.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_15/T_FAM_STANDBY_A_TYPEA_15.mp4							
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_CLOSE.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_CLOSED/T_FAM_STANDBY_A_TYPEA_CLOSE.mp4							
+Gameplay/Character/Fam/Anim/Idle/Standby/DA_FamAnim_STANDBY_A_TYPEA_MABATAKI.uasset	movie	Movie/Fam/STANDBY_A_TYPEA_20261014/T_FAM_STANDBY_A_TYPEA_MABATAKI/T_FAM_STANDBY_A_TYPEA_MABATAKI.mp4							
+Gameplay/Character/Fam/Anim/Puke/DA_FamAnim_Puke_00.uasset	flipbook	Art/Character/Fam/Animation/PF_FAM_PUKE_A_01/PF_FAM_PUKE_A_01_BACK.uasset	Art/Character/Fam/Animation/PF_FAM_PUKE_A_01/PF_FAM_PUKE_A_01_FRONT.uasset	24.0	33	33	33	33	
+Gameplay/Character/Fam/Anim/Puke/DA_FamAnim_Puke_01.uasset	flipbook	Art/Character/Fam/Animation/PF_FAM_PUKE_A_02/PF_FAM_PUKE_A_02_BACK.uasset	Art/Character/Fam/Animation/PF_FAM_PUKE_A_02/PF_FAM_PUKE_A_02_FRONT.uasset	24.0	37	37	37	37	
+Gameplay/Character/Fam/Anim/Puke/DA_FamAnim_Puke_02.uasset	movie	Movie/Fam/T_FAM_PUKE_A_03.mp4							
+Gameplay/Character/Fam/Anim/Puke/DA_FamAnim_Puke_03.uasset	movie	Movie/Fam/T_FAM_PUKE_A_04.mp4							EventScript/Battle/CS_Battle_Win.uasset;EventScript/Event/EVENT_110/CS_EVENT_110_00.uasset
+Gameplay/Character/Fam/Anim/Puke/DA_FamAnim_Puke_04.uasset	movie	Movie/Fam/T_FAM_PUKE_A_05.mp4							
+Gameplay/Character/Fam/Anim/Puke/DA_FamAnim_Puke_05.uasset	movie	Movie/Fam/T_FAM_PUKE_A_06.mp4							EventScript/Battle/CS_Battle_Win.uasset;EventScript/Event/EVENT_230/CS_EVENT_230_00.uasset;EventScript/Event/EVENT_CHALLENGE_100/CS_EVENT_CHALLENGE_100_00.uasset
+Gameplay/Character/Fam/Anim/Result/DA_FamAnim_Result_A_00.uasset	movie	Movie/Fam/T_FAM_RESULT_A_TYPEA_02.mp4							
+Gameplay/Character/Fam/Anim/Result/DA_FamAnim_Result_A_01.uasset	flipbook	Art/Character/Fam/Animation/FP_FAM_RESULT_A_TYPEA_01_BACK.uasset	Art/Character/Fam/Animation/FP_FAM_RESULT_A_TYPEA_01_FRONT.uasset	24.0	20	20	20	20	
+Gameplay/Character/Fam/Anim/Result/DA_FamAnim_Result_B_00.uasset	movie	Movie/Fam/T_FAM_RESULT_A_TYPEB_02.mp4							
+Gameplay/Character/Fam/Anim/Result/DA_FamAnim_Result_B_01.uasset	flipbook	Art/Character/Fam/Animation/FP_FAM_RESULT_A_TYPEB_01_BACK.uasset	Art/Character/Fam/Animation/FP_FAM_RESULT_A_TYPEB_01_FRONT.uasset		20	20	20	20	
+Gameplay/Character/Fam/Anim/Result/DA_FamAnim_Result_C_00.uasset	movie	Movie/Fam/T_FAM_RESULT_A_TYPEC.mp4							
+Gameplay/Character/Fam/Anim/Result/DA_FamAnim_Result_C_01.uasset	flipbook	Art/Character/Fam/Animation/FP_FAM_RESULT_A_TYPEC_01_BACK.uasset	Art/Character/Fam/Animation/FP_FAM_RESULT_A_TYPEC_01_FRONT.uasset		4	4	4	4	
+Gameplay/Character/Fam/Anim/Result/DA_FamAnim_Result_Final_C_00.uasset	movie	Movie/Fam/T_FAM_STANDBY_A_TYPEC_07.mp4							
+Gameplay/Character/Fam/Anim/Shuffle/DA_FamAnim_Shuffle_A_00.uasset	movie	Movie/Fam/T_FAM_SHUFFLE_A_TYPEB.mp4							
+Gameplay/Character/Fam/Anim/Suggest/DA_FamAnim_Suggest_A_00.uasset	movie	Movie/Fam/T_FAM_SUGGEST_A_TYPEA.mp4							
+Gameplay/Character/Fam/Anim/Suggest/DA_FamAnim_Suggest_B_00.uasset	movie	Movie/Fam/T_FAM_SUGGEST_A_TYPEB.mp4							
+Gameplay/Character/Fam/Anim/Suggest/DA_FamAnim_Suggest_C_00.uasset	movie	Movie/Fam/T_FAM_SUGGEST_A_TYPEC.mp4							
+Gameplay/Character/Fam/Anim/Suggest/DA_FamAnim_Suggest_Yes_A_00.uasset	movie	Movie/Fam/T_FAM_YES_A_TYPEA.mp4							
+Gameplay/Character/Fam/Anim/Suggest/DA_FamAnim_Suggest_Yes_B_00.uasset	movie	Movie/Fam/T_FAM_YES_A_TYPEB.mp4							
+Gameplay/Character/Fam/Anim/Suggest/DA_FamAnim_Suggest_Yes_C_00.uasset	movie	Movie/Fam/T_FAM_YES_A_TYPEC.mp4							
+Gameplay/Character/Fam/Anim/Win/DA_FamAnim_Win_00.uasset	flipbook	Art/Character/Fam/Animation/PF_FAM_WIN_A_TYPEA/PF_FAM_WIN_A_TYPEA_BACK.uasset	Art/Character/Fam/Animation/PF_FAM_WIN_A_TYPEA/PF_FAM_WIN_A_TYPEA_FRONT.uasset	24.0	32	32	32	32	
+Gameplay/Character/Fam/Anim/Win/DA_FamAnim_Win_01.uasset	movie	Movie/Fam/T_FAM_WIN_A_TYPEB.mp4							

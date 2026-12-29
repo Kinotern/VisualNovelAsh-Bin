@@ -60,10 +60,10 @@ impl Member {
         let (path, suffix) = match &self.source {
             Source::Packed { archive, index } => (&archive.path, format!("pack:{index}")),
             Source::Loose { path, fallback } => {
-                if std::fs::File::open(path).is_err() {
-                    if let Some((archive, index)) = fallback {
-                        return Self::packed(archive.clone(), *index).stamp();
-                    }
+                if std::fs::File::open(path).is_err()
+                    && let Some((archive, index)) = fallback
+                {
+                    return Self::packed(archive.clone(), *index).stamp();
                 }
                 (path, "loose".to_owned())
             }
@@ -123,11 +123,12 @@ impl Catalog {
         let mut ordinary = Vec::new();
         for p in paths {
             let n = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-            if let Some((base, suf)) = n.rsplit_once('.') {
-                if suf.len() == 3 && suf.bytes().all(|b| b.is_ascii_digit()) {
-                    numbered.push((base.to_lowercase(), suf.parse::<u16>().unwrap_or(0), p));
-                    continue;
-                }
+            if let Some((base, suf)) = n.rsplit_once('.')
+                && suf.len() == 3
+                && suf.bytes().all(|b| b.is_ascii_digit())
+            {
+                numbered.push((base.to_lowercase(), suf.parse::<u16>().unwrap_or(0), p));
+                continue;
             }
             ordinary.push(p);
         }
@@ -145,7 +146,7 @@ impl Catalog {
         }
         // Orphan numbered archives have no established base relationship; retain them last.
         for x in numbered {
-            if !ordered.iter().any(|p| p.file_name().unwrap_or_default().to_string_lossy().to_lowercase() == format!("{}", x.0)) {
+            if !ordered.iter().any(|p| p.file_name().unwrap_or_default().to_string_lossy().to_lowercase() == x.0) {
                 ordered.push(x.2);
             }
         }
@@ -237,19 +238,7 @@ impl Catalog {
         task.check()?;
         anyhow::ensure!(stack.len() < 32, "IPT reference nesting exceeds 32: {name}");
         let parent = stack.last().and_then(|p| p.rsplit_once('/').map(|x| x.0)).unwrap_or("");
-        let candidate = if name.contains('/') || name.contains('\\') || parent.is_empty() { name.replace('\\', "/") } else { format!("{parent}/{name}") };
-        let member = if Path::new(&candidate).extension().is_some() {
-            self.resolve(&candidate)?
-        } else {
-            let mut found = None;
-            for ext in ["png", "jpg", "ipt"] {
-                if let Ok(m) = self.resolve(&format!("{candidate}.{ext}")) {
-                    found = Some(m);
-                    break;
-                }
-            }
-            found.with_context(|| format!("resource not found (tried .png/.jpg/.ipt): {candidate}"))?
-        };
+        let member = self.image_member(name, parent)?;
         let id = key(&member.name);
         anyhow::ensure!(!stack.contains(&id), "cyclic IPT reference: {} -> {}", stack.join(" -> "), member.name);
         let ext = Path::new(&member.name).extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
@@ -266,9 +255,48 @@ impl Catalog {
         stack.pop();
         result
     }
+    pub(crate) fn image_member(&self, name: &str, parent: &str) -> Result<Member> {
+        let relative = name.replace('\\', "/");
+        let candidate = if parent.is_empty() || relative.starts_with("image/") { relative } else { format!("{parent}/{relative}") };
+        let member = if Path::new(&candidate).extension().is_some() {
+            self.resolve(&candidate)?
+        } else {
+            let mut found = None;
+            for ext in ["png", "jpg", "ipt"] {
+                if let Ok(m) = self.resolve(&format!("{candidate}.{ext}")) {
+                    found = Some(m);
+                    break;
+                }
+            }
+            found.with_context(|| format!("resource not found (tried .png/.jpg/.ipt): {candidate}"))?
+        };
+        Ok(member)
+    }
+    /// Validate dependency paths without loading or composing image buffers.
+    pub fn check_image_sources(&self, name: &str, task: &Task) -> Result<()> {
+        self.check_sources_inner(name, task, &mut Vec::new())
+    }
+    fn check_sources_inner(&self, name: &str, task: &Task, stack: &mut Vec<String>) -> Result<()> {
+        task.check()?;
+        anyhow::ensure!(stack.len() < 32, "IPT references too deep");
+        let parent = stack.last().and_then(|p| p.rsplit_once('/').map(|x| x.0)).unwrap_or("");
+        let member = self.image_member(name, parent)?;
+        let id = key(&member.name);
+        anyhow::ensure!(!stack.contains(&id), "cyclic IPT reference: {}", member.name);
+        if crate::game::extension(&member.name) != "ipt" {
+            return Ok(());
+        }
+        let sources = crate::ipt::sources(&self.read(&member.name, task)?)?;
+        stack.push(id);
+        for source in sources {
+            self.check_sources_inner(&source, task, stack)?;
+        }
+        stack.pop();
+        Ok(())
+    }
     pub fn stamp(&self) -> Option<String> {
         use vnab_core::cache::{Scope, Stamp, kind};
-        let mut stamp = Stamp::for_scope(Scope::engine("artemis", kind::GALLERY), 4);
+        let mut stamp = Stamp::for_scope(Scope::engine("artemis", kind::GALLERY), 7);
         stamp.path(&self.root);
         stamp.module();
         for pack in &self.packs {
@@ -280,10 +308,10 @@ impl Catalog {
         loose.sort_by(|a, b| a.name.cmp(&b.name));
         for member in loose {
             stamp.str(&member.name);
-            if let Source::Loose { path, .. } = &member.source {
-                if !stamp.file(path) {
-                    return None;
-                }
+            if let Source::Loose { path, .. } = &member.source
+                && !stamp.file(path)
+            {
+                return None;
             }
         }
         Some(stamp.finish_hex())

@@ -557,7 +557,7 @@ impl scene::Source for Source {
             node.post_render(matrix, &mut post)?
         }
         draws.extend(post);
-        let result = Sample { draws };
+        let result = Sample { opaque: false, wait: None, draws };
         result.check()?;
         Ok(result)
     }
@@ -576,7 +576,7 @@ impl scene::Source for Source {
     }
 }
 pub(super) fn reference(scene: &scene::Scene, time: f64, max: Option<u32>, task: &Task) -> Result<Frame> {
-    let list = scene.source.sample(scene::Request { time, seed: 1 }, task)?;
+    let list = scene.source.sample(scene::Request { inputs: Vec::new(), time, seed: 1 }, task)?;
     let mut textures = HashMap::new();
     let mut bytes = 0usize;
     for d in &list.draws {

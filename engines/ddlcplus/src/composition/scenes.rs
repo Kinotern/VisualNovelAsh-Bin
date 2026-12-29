@@ -132,17 +132,11 @@ fn show(visual: &mut Visual, value: &Value, defs: &mut Definitions) -> Result<()
         let dummy = Definition { plan: Arc::new(Plan { size: [1280, 720], parts: vec![] }), delta: Placement::default(), notes: vec![] };
         let initial = visual.layers.get(&tag).cloned().unwrap_or_default();
         let transform = if transform.is_empty() { "resetlayer" } else { transform };
-        let (delta, _) =
-            defs.transform(transform, array(value, "TransformCallParameters"), &dummy, "main")?;
+        let (delta, _) = defs.transform(transform, array(value, "TransformCallParameters"), &dummy, "main")?;
         visual.layers.entry(tag.clone()).or_default().apply(&delta);
         visual.layer_specs.insert(
             tag.clone(),
-            super::runtime::layer::Spec {
-                name: tag,
-                transform: transform.to_owned(),
-                args: array(value, "TransformCallParameters").to_vec(),
-                initial,
-            },
+            super::runtime::layer::Spec { name: tag, transform: transform.to_owned(), args: array(value, "TransformCallParameters").to_vec(), initial },
         );
         return Ok(());
     }

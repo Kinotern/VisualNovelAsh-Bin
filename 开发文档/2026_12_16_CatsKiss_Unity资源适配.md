@@ -47,11 +47,13 @@
 复现时将`VNAB_CATSKISS_GAME`设为游戏根目录；类型树研究输出可用`VNAB_CATSKISS_TYPES_JSON`指定到临时目录。
 
 ```text
-cargo test --release -p vnab-nvlunity -p vnab-unity --lib --offline --locked
-cargo test --release -p vnab-nvlunity --lib --offline --locked collect_catskiss -- --ignored --nocapture
-cargo test --release -p vnab-nvlunity --lib --offline --locked catskiss_media_payloads -- --ignored --nocapture
-cargo test --release -p vnab-nvlunity --lib --offline --locked catskiss_gallery_pixels -- --ignored --nocapture
-cargo test --release -p vnab-nvlunity --lib --offline --locked catskiss_png_export -- --ignored --nocapture
+cargo test --release -p vnab-catskiss -p vnab-unity --lib --offline --locked
+cargo test --release -p vnab-catskiss --lib --offline --locked collect_catskiss -- --ignored --nocapture
+cargo test --release -p vnab-catskiss --lib --offline --locked catskiss_media_payloads -- --ignored --nocapture
+cargo test --release -p vnab-catskiss --lib --offline --locked catskiss_gallery_pixels -- --ignored --nocapture
+cargo test --release -p vnab-catskiss --lib --offline --locked catskiss_png_export -- --ignored --nocapture
 ```
 
 逐项出图测试需另外设`VNAB_CATSKISS_ALL_PIXELS=1`；未设置时只渲染每组首个样本。尚待用户构建后核对GUI的显示、播放和批量导出操作，未将自动化像素可解码等同于游戏画面逐像素一致。
+
+2026-12-19 后续：已拆分为独立 `vnab-catskiss` 适配器，上方复现命令同步改为该包。此页的旧分类与逐图验收记录属于初次实现；最新资源流单击、ResourceManager 分类、角色表分组及已知边界见 [CatsKiss 图库与资源单击预览修复](2026_12_19_CatsKiss图库与资源单击预览修复.md)。

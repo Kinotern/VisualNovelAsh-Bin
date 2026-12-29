@@ -47,6 +47,16 @@ impl Engine for KrkrEngine {
         Ok(arc.map(|p| trf!("封包 {}（XP3）", "the archive {} (XP3)", game::file_name(&p))))
     }
 
+    fn local_layout_evidence(&self, dir: &Path) -> Result<Option<String>> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() && crate::xp3::is_xp3(&entry.path()) {
+                return Ok(Some(trf!("本层 XP3 封包 {}", "local XP3 archive {}", game::file_name(&entry.path()))));
+            }
+        }
+        Ok(None)
+    }
+
     fn open(&self, root: &Path) -> Result<Arc<dyn Game>> {
         Ok(Arc::new(KrkrGame::open(root)?))
     }
@@ -101,7 +111,25 @@ mod tests {
         let probe = [7u8; 100];
         crate::xp3::tests::create(&[("a.bin", &probe, false)], &crate::keys::Scheme::Plain, &t.0.join("arc").join("x.dat"));
         assert!(KrkrEngine.layout_evidence(&t.0).unwrap().is_some());
+        assert!(KrkrEngine.local_layout_evidence(&t.0).unwrap().is_none());
+        std::fs::copy(t.0.join("arc/x.dat"), t.0.join("data.xp3")).unwrap();
+        assert!(KrkrEngine.local_layout_evidence(&t.0).unwrap().is_some());
         assert!(vnab_core::engine::by_id("krkr").is_some());
+    }
+
+    #[test]
+    #[ignore = "requires mixed Tricolour installation (VNAB_TRICOLOUR)"]
+    fn tricolour_parent_keeps_its_own_archives() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var("VNAB_TRICOLOUR")?);
+        let id = vnab_core::engine::identify(&root, &Task::silent())?.ok_or_else(|| anyhow::anyhow!("KiriKiri root missing"))?;
+        assert_eq!(id.root, root);
+        assert_eq!(id.engine.id(), "krkr");
+        assert!(KrkrEngine.local_layout_evidence(&root)?.is_some());
+        let files = game::archives(&root, &root.join("workplace"))?;
+        assert!(!files.is_empty());
+        assert!(files.iter().all(|p| !p.starts_with(root.join("TricolourLovestoryCE")) && !p.starts_with(root.join("TricolourLovestoryFuturo"))));
+        println!("Tricolour KiriKiri root: {} archives, no Unity child resources", files.len());
+        Ok(())
     }
 
     #[test]

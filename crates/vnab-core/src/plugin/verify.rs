@@ -126,11 +126,20 @@ fn same_layered(a: &Layered, b: &Layered) -> Result<()> {
     Ok(())
 }
 
+fn same_animation(a: &crate::browse::Animation, b: &crate::browse::Animation) -> Result<()> {
+    same("animation", &shown(a), &shown(b))?;
+    match (&a.audio, &b.audio) {
+        (Some(x), Some(y)) => same_audio(x, y),
+        (None, None) => Ok(()),
+        _ => anyhow::bail!("animation audio presence differs"),
+    }
+}
+
 fn same_body(a: &Body, b: &Body) -> Result<()> {
     match (a, b) {
         (Body::Image(x), Body::Image(y)) => same_frames(x, y),
         (Body::Animation { frames: x, anim: p }, Body::Animation { frames: y, anim: q }) => {
-            same("animation", &shown(p), &shown(q))?;
+            same_animation(p, q)?;
             same_frames(x, y)
         }
         (Body::Layered(x), Body::Layered(y)) => same_layered(x, y),
@@ -149,6 +158,10 @@ fn same_body(a: &Body, b: &Body) -> Result<()> {
             Ok(())
         }
         (Body::Video(x), Body::Video(y)) => same_movie(x, y),
+        (Body::Mesh(x), Body::Mesh(y)) => {
+            ensure!(x == y, "different mesh");
+            Ok(())
+        }
         (Body::Info(x), Body::Info(y)) => same("info", x, y),
         _ => anyhow::bail!("different kinds of preview"),
     }
@@ -295,8 +308,8 @@ impl Walk<'_> {
                         (GM::Scene(x), GM::Scene(y)) => {
                             same("scene metadata", &(x.size, x.fps), &(y.size, y.fps))?;
                             for time in [0., 0.5, 2., 0.25] {
-                                let request = crate::scene::Request { time, seed: 1 };
-                                let a = x.source.sample(request, &task)?;
+                                let request = crate::scene::Request { inputs: Vec::new(), time, seed: 1 };
+                                let a = x.source.sample(request.clone(), &task)?;
                                 let b = y.source.sample(request, &task)?;
                                 same("scene sample", &shown(&a), &shown(&b))?;
                                 for d in &a.draws {
@@ -319,7 +332,7 @@ impl Walk<'_> {
                             ensure!(x.bytes == y.bytes, "gallery live2d bytes differ");
                         }
                         (GM::Animation { frames: fx, anim: ax }, GM::Animation { frames: fy, anim: ay }) => {
-                            same("gallery_anim", &shown(&ax), &shown(&ay))?;
+                            same_animation(&ax, &ay)?;
                             same_frames(&fx, &fy)?;
                         }
                         (GM::Video(vx), GM::Video(vy)) => same_movie(&vx, &vy)?,
@@ -344,6 +357,7 @@ pub fn verify(direct: &'static dyn Engine, entry: Entry, root: &Path, limits: Li
     same("settings", &shown(&direct.settings()), &shown(&far.settings()))?;
     same("support", &shown(&direct.support()), &shown(&far.support()))?;
     same("layout", &direct.layout_evidence(root).ok(), &far.layout_evidence(root).ok())?;
+    same("local layout", &direct.local_layout_evidence(root).ok(), &far.local_layout_evidence(root).ok())?;
     let (a, b) = (direct.open(root)?, far.open(root)?);
     same("game", &(a.root(), a.work(), a.engine().id()), &(b.root(), b.work(), b.engine().id()))?;
     let mut w = Walk { a: &*a, b: &*b, s: EngineSettings::new(), limits, n: Compared::default() };

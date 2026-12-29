@@ -517,12 +517,57 @@ fn live2d_in(l: super::wire::Live2dOut, b: &dyn Blobs) -> Result<Live2d> {
     })
 }
 
+fn native_word(row: &[u8], j: usize) -> u32 {
+    let i = j * 4;
+    u32::from_ne_bytes([row[i], row[i + 1], row[i + 2], row[i + 3]])
+}
+
 fn body_in(remote: Remote, body: BodyOut, b: &dyn Blobs) -> Result<Body> {
     Ok(match body {
+        BodyOut::Mesh(m) => {
+            use crate::browse::mesh::{Albedo, Mesh};
+            let (vertices, extra) = b.blob(m.vertices)?.as_chunks::<20>();
+            let (faces, extra_faces) = b.blob(m.faces)?.as_chunks::<12>();
+            let factor = if m.scene { 3 } else { 1 };
+            ensure!(
+                extra.is_empty()
+                    && extra_faces.is_empty()
+                    && vertices.len() <= Mesh::MAX_VERTICES * factor
+                    && faces.len() <= Mesh::MAX_FACES * factor
+                    && m.textures.len() <= 256
+            );
+            let mut budget = Mesh::MAX_TEX_BYTES;
+            let textures = m
+                .textures
+                .into_iter()
+                .map(|(name, f)| {
+                    let size = b.blob(f.pixels)?.len();
+                    ensure!(size <= budget && f.channels == 4);
+                    budget -= size;
+                    let frame = f.get(b)?;
+                    Ok(Albedo { name, width: frame.width, height: frame.height, rgba: frame.pixels })
+                })
+                .collect::<Result<_>>()?;
+            let mesh = Mesh {
+                vertices: vertices.iter().map(|row| std::array::from_fn(|j| f32::from_bits(native_word(row, j)))).collect(),
+                faces: faces.iter().map(|row| std::array::from_fn(|j| native_word(row, j))).collect(),
+                textures,
+                sections: m.sections,
+                scene: m.scene,
+                environment: m.environment,
+                viewpoints: m.viewpoints,
+                layout: m.layout,
+            };
+            mesh.check()?;
+            Body::Mesh(Arc::new(mesh))
+        }
         BodyOut::Image(f) => Body::Image(frames_in(f, b)?),
         BodyOut::Layered(l) => Body::Layered(layered_in(remote, l, b)?),
         BodyOut::Live2d(l) => Body::Live2d(live2d_in(l, b)?),
-        BodyOut::Animation { frames, anim } => Body::Animation { frames: frames_in(frames, b)?, anim },
+        BodyOut::Animation { frames, mut anim, audio } => {
+            anim.audio = audio.map(|a| a.get(b).map(Arc::new)).transpose()?;
+            Body::Animation { frames: frames_in(frames, b)?, anim }
+        }
         BodyOut::Audio(a) => Body::Audio(Arc::new(a.get(b)?)),
         BodyOut::Text { lines, table, tree, syntax } => Body::Text { lines, table, tree: tree.map(Arc::new), syntax },
         BodyOut::Video(m) => Body::Video(movie_in(remote, m, b)?),
@@ -539,7 +584,10 @@ fn gallery_media_in(remote: Remote, m: super::wire::GalleryMediaOut, b: &dyn Blo
         }
         super::wire::GalleryMediaOut::Layered(l) => crate::engine::GalleryMedia::Layered(layered_in(remote, l, b)?),
         super::wire::GalleryMediaOut::Live2d { live2d, motion } => crate::engine::GalleryMedia::Live2d { live2d: live2d_in(live2d, b)?, motion },
-        super::wire::GalleryMediaOut::Animation { frames, anim } => crate::engine::GalleryMedia::Animation { frames: frames_in(frames, b)?, anim },
+        super::wire::GalleryMediaOut::Animation { frames, mut anim, audio } => {
+            anim.audio = audio.map(|a| a.get(b).map(Arc::new)).transpose()?;
+            crate::engine::GalleryMedia::Animation { frames: frames_in(frames, b)?, anim }
+        }
         super::wire::GalleryMediaOut::Video(v) => crate::engine::GalleryMedia::Video(movie_in(remote, v, b)?),
     })
 }
@@ -742,6 +790,10 @@ impl Engine for FarEngine {
 
     fn layout_evidence(&self, dir: &Path) -> Result<Option<String>> {
         self.ask(method::LAYOUT, &dir)
+    }
+
+    fn local_layout_evidence(&self, dir: &Path) -> Result<Option<String>> {
+        self.ask(method::LOCAL_LAYOUT, &dir)
     }
 
     fn subdirs(&self) -> &'static [&'static str] {
@@ -1219,6 +1271,9 @@ mod tests {
         fn layout_evidence(&self, _: &Path) -> Result<Option<String>> {
             Ok(None)
         }
+        fn local_layout_evidence(&self, dir: &Path) -> Result<Option<String>> {
+            Ok(Some(format!("local {}", dir.display())))
+        }
         fn open(&self, root: &Path) -> Result<Arc<dyn Game>> {
             Ok(Arc::new(DemoGame(root.to_path_buf())))
         }
@@ -1284,7 +1339,39 @@ mod tests {
         fn is_archive(&self, _: &Path) -> bool {
             false
         }
-        fn load(&self, _: &Loc, _: &EngineSettings, _: &Task) -> Result<Content> {
+        fn load(&self, loc: &Loc, _: &EngineSettings, _: &Task) -> Result<Content> {
+            if loc.name() == "animation-with-audio" {
+                let mut c = self.load(&Loc::Path("r".into()), &EngineSettings::new(), &Task::silent())?;
+                let crate::engine::GalleryMedia::Animation { frames, anim } = demo_sound_anim() else { unreachable!() };
+                c.body = Body::Animation { frames, anim };
+                return Ok(c);
+            }
+            if loc.name() == "mesh" {
+                let mut model = self.load(&Loc::Path("r".into()), &EngineSettings::new(), &Task::silent())?;
+                model.body = Body::Mesh(Arc::new(crate::browse::mesh::Mesh {
+                    vertices: vec![[0.; 5], [1., 0., 0., 1., 0.], [0., 0., 1., 0., 1.]],
+                    faces: vec![[0, 1, 2]],
+                    textures: vec![crate::browse::mesh::Albedo { name: "base".into(), width: 1, height: 1, rgba: vec![23, 42, 68, 255] }],
+                    sections: vec![crate::browse::mesh::Section { end: 1, texture: Some(0), surface: crate::browse::mesh::Surface::Masked }],
+                    scene: true,
+                    environment: crate::browse::mesh::Environment {
+                        lights: vec![],
+                        fog: Some(crate::browse::mesh::Fog { height: 40., half_height: 35., distance: 800., color: [1.; 3] }),
+                    },
+                    layout: Some(crate::browse::mesh::LayoutSelect {
+                        setting: "layout".into(),
+                        selected: "base".into(),
+                        options: vec![("base".into(), "Base".into())],
+                    }),
+                    viewpoints: vec![crate::browse::mesh::Viewpoint {
+                        name: "test camera".into(),
+                        position: [0.; 3],
+                        axes: [[0., 1., 0.], [0., 0., -1.], [1., 0., 0.]],
+                        fov: 80.,
+                    }],
+                }));
+                return Ok(model);
+            }
             Ok(Content {
                 key: "live2d".into(),
                 name: "model.moc3".into(),
@@ -1362,6 +1449,8 @@ mod tests {
             r.check()?;
             ensure!(r.seed != 999, "sample fixture error");
             Ok(crate::scene::Sample {
+                opaque: false,
+                wait: None,
                 draws: vec![crate::scene::Draw {
                     texture: "fixture".into(),
                     matrix: [1., 0., 0., 1., r.time as f32, 0.],
@@ -1380,6 +1469,17 @@ mod tests {
             })
         }
     }
+    fn demo_sound_anim() -> crate::engine::GalleryMedia {
+        let frames = vec![Frame { width: 1, height: 1, channels: 4, pixels: vec![1, 2, 3, 255], delay_ms: 0 }];
+        let anim = crate::browse::Animation {
+            steps: vec![crate::browse::AnimStep { frame: Some(0), ticks: 2 }],
+            ticks_per_second: 48000.,
+            audio: Some(Arc::new(Audio { rate: 48000, channels: vec![vec![0.25, 0.75], vec![-0.25, -0.75]], loop_range: None })),
+            ..Default::default()
+        };
+        crate::engine::GalleryMedia::Animation { frames, anim }
+    }
+
     impl Gallery for DemoSceneGallery {
         fn index(&self) -> Vec<crate::engine::GalleryGroup> {
             vec![]
@@ -1400,7 +1500,10 @@ mod tests {
         fn export(&self, _: &[(String, String)], _: &Path, _: &Task) -> Result<usize> {
             Ok(0)
         }
-        fn media(&self, _: &str, _: &str, _: &Task) -> Result<Option<crate::engine::GalleryMedia>> {
+        fn media(&self, key: &str, _: &str, _: &Task) -> Result<Option<crate::engine::GalleryMedia>> {
+            if key == "animation-with-audio" {
+                return Ok(Some(demo_sound_anim()));
+            }
             Ok(Some(crate::engine::GalleryMedia::Scene(crate::scene::Scene { size: [1280, 720], fps: 60, source: Arc::new(DemoScene) })))
         }
     }
@@ -1417,17 +1520,19 @@ mod tests {
         let Some(crate::engine::GalleryMedia::Scene(scene)) = gallery.media("", "", &task)? else { panic!("scene missing") };
         assert_eq!(scene.size, [1280, 720]);
         assert_eq!(scene.fps, 60);
-        let list = scene.source.sample(crate::scene::Request { time: 0.5, seed: 7 }, &task)?;
+        let list = scene.source.sample(crate::scene::Request { inputs: Vec::new(), time: 0.5, seed: 7 }, &task)?;
         assert_eq!(list.draws[0].matrix[4], 0.5);
         let t = scene.source.texture(&list.draws[0].texture, &task)?;
         assert_eq!(t.frame.pixels, vec![8, 16, 32, 128]);
         assert!(!t.sampling.linear);
         assert_eq!(t.sampling.wrap, [crate::scene::Wrap::Repeat, crate::scene::Wrap::Mirror]);
-        assert!(scene.source.sample(crate::scene::Request { time: 0., seed: 999 }, &task).unwrap_err().to_string().contains("fixture error"));
+        assert!(
+            scene.source.sample(crate::scene::Request { inputs: Vec::new(), time: 0., seed: 999 }, &task).unwrap_err().to_string().contains("fixture error")
+        );
         assert!(scene.source.texture("bad", &task).is_err());
         let cancelled = Task::silent();
         cancelled.cancel();
-        assert!(scene.source.sample(crate::scene::Request { time: 0., seed: 7 }, &cancelled).is_err());
+        assert!(scene.source.sample(crate::scene::Request { inputs: Vec::new(), time: 0., seed: 7 }, &cancelled).is_err());
         drop(scene);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while SCENE_DROPS.load(Ordering::SeqCst) == dropped && std::time::Instant::now() < deadline {
@@ -1443,6 +1548,7 @@ mod tests {
         let _lock = DEMO_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let far = loopback(demo_entry).unwrap();
         let root = std::env::temp_dir().join(format!("vnab-open-task-{}", std::process::id()));
+        assert_eq!(far.local_layout_evidence(&root).unwrap(), Some(format!("local {}", root.display())));
         let (task, steps) = step_task();
         let g = far.open_task(&root, &task).unwrap();
         assert_eq!(g.root(), root);
@@ -1502,6 +1608,47 @@ mod tests {
         // SAFETY: static `SMALL` pointer.
         let p = unsafe { crate::plugin::guest::entry(&Demo, "0", &raw const SMALL, 1) };
         assert!(p.is_null());
+    }
+
+    #[test]
+    fn animation_audio_roundtrip() -> Result<()> {
+        let _lock = DEMO_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let far = loopback(demo_entry)?;
+        let game = far.open(Path::new("r"))?;
+        let task = Task::silent();
+        let settings = EngineSettings::new();
+        let key = "animation-with-audio";
+        let c = game.load(&Loc::Path(key.into()), &settings, &task)?;
+        let Body::Animation { anim, .. } = c.body else { panic!("missing animation") };
+        let lib = game.gallery(&settings, &task)?.context("demo gallery")?;
+        let Some(crate::engine::GalleryMedia::Animation { anim: media, .. }) = lib.media(key, key, &task)? else { panic!("missing gallery animation") };
+        let a = anim.audio.context("body audio")?;
+        let b = media.audio.context("gallery audio")?;
+        assert_eq!(a.rate, 48000);
+        assert_eq!(a.channels, [vec![0.25, 0.75], vec![-0.25, -0.75]]);
+        assert_eq!(a.channels, b.channels);
+        Ok(())
+    }
+
+    #[test]
+    fn abi20_mesh_roundtrip() -> Result<()> {
+        let _lock = DEMO_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let far = loopback(demo_entry)?;
+        let game = far.open(Path::new("r"))?;
+        let preview = game.load(&Loc::Path("mesh".into()), &EngineSettings::new(), &Task::silent())?;
+        let Body::Mesh(mesh) = preview.body else { panic!("expected mesh") };
+        assert_eq!(mesh.vertices[2], [0., 0., 1., 0., 1.]);
+        assert_eq!(mesh.faces, [[0, 1, 2]]);
+        assert_eq!(mesh.textures[0].rgba, [23, 42, 68, 255]);
+        assert_eq!(mesh.sections[0].texture, Some(0));
+        assert!(mesh.scene);
+        assert_eq!(mesh.viewpoints[0].fov, 80.);
+        assert_eq!(mesh.environment.fog.as_ref().unwrap().height, 40.);
+        assert_eq!(mesh.sections[0].surface, crate::browse::mesh::Surface::Masked);
+        assert_eq!(mesh.layout.as_ref().map(|v| v.selected.as_str()), Some("base"));
+        assert_eq!(*preview.bytes, [1, 2, 3, 4]);
+        assert!(preview.merged.is_some());
+        Ok(())
     }
 
     #[test]

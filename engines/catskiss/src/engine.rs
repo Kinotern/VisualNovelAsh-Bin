@@ -23,7 +23,7 @@ pub(crate) static ADAPTER: Adapter = Adapter {
     classify,
     crypto: &PROFILES,
     compiled_text: None,
-    gallery: vnab_unity_browser::gallery::create,
+    gallery: crate::gallery::create,
     include_textures: true,
 };
 fn gallery_paths(root: &Path, task: &Task) -> Result<Vec<PathBuf>> {
@@ -32,8 +32,7 @@ fn gallery_paths(root: &Path, task: &Task) -> Result<Vec<PathBuf>> {
     out.retain(|p| vnab_unity_browser::game::is_serialized(p) || p.to_string_lossy().replace('\\', "/").contains("/texture/"));
     Ok(out)
 }
-#[allow(unused_variables)]
-fn classify(title: &str, dir: &Path, path: &Path, name: &str, class_id: i32) -> (Shelf, String) {
+pub(crate) fn classify(_title: &str, dir: &Path, path: &Path, _name: &str, class_id: i32) -> (Shelf, String) {
     let rel = path.strip_prefix(dir).unwrap_or(path).to_string_lossy().replace('\\', "/").to_ascii_lowercase();
     if rel.contains("/texture/bg/") {
         (Shelf::Other, "backgrounds".into())
@@ -41,6 +40,8 @@ fn classify(title: &str, dir: &Path, path: &Path, name: &str, class_id: i32) -> 
         (Shelf::Cg, "CG".into())
     } else if rel.contains("/texture/character/") || rel.contains("/texture/stand/") {
         (Shelf::Sprite, "characters".into())
+    } else if rel.contains("/texture/thumbnail/") {
+        (Shelf::Other, "thumbnails".into())
     } else {
         (Shelf::Other, format!("{} · {}", vnab_unity::class_id::label(class_id), path.file_name().unwrap_or_default().to_string_lossy()))
     }
@@ -60,6 +61,12 @@ impl Engine for CatsKissEngine {
     }
     fn layout_evidence(&self, root: &Path) -> Result<Option<String>> {
         Ok(resource_dir(root).map(|(title, _)| format!("{title} · Unity")))
+    }
+    fn local_layout_evidence(&self, root: &Path) -> Result<Option<String>> {
+        self.layout_evidence(root)
+    }
+    fn supersedes(&self) -> Option<&'static str> {
+        Some("unity")
     }
     fn subdirs(&self) -> &'static [&'static str] {
         &["catkiss_data"]

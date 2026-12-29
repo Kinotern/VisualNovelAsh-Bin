@@ -77,7 +77,13 @@ pub trait Engine: Send + Sync + 'static {
     /// 目录结构证据（仅当没有任何可执行文件命中任一引擎时检查）：若 `dir` 符合本引擎目录特征
     /// 则返回简短理由。仅允许读取文件名或小文件头，禁止解析封包内容来猜测。
     fn layout_evidence(&self, dir: &Path) -> anyhow::Result<Option<String>>;
-    /// 资源子目录名列表（小写，支持 `parent/leaf`）：选中这些子目录时向上归一化到其父目录识别。
+    /// 严格属于本层游戏的布局证据（不包含其他游戏目录里的资源）。
+    /// 默认未知；命中时本层身份优先于子游戏发现。只读文件名或小文件头。
+    fn local_layout_evidence(&self, _dir: &Path) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+    /// 资源子目录名列表（小写，支持 `parent/leaf` 和单层后缀 `*_data`）：
+    /// 选中这些目录时向上归一化，其父目录仍须通过独立识别。
     fn subdirs(&self) -> &'static [&'static str] {
         &[]
     }
@@ -524,6 +530,17 @@ pub fn normalize_root(dir: &Path) -> PathBuf {
 
 fn normalize_with(all: &[&'static dyn Engine], dir: &Path) -> PathBuf {
     let name_is = |p: &Path, s: &str| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(s));
+    let leaf_matches = |p: &Path, s: &str| {
+        s.strip_prefix('*').filter(|suffix| !suffix.is_empty()).map_or_else(
+            || name_is(p, s),
+            |suffix| {
+                p.file_name().is_some_and(|n| {
+                    let n = n.to_string_lossy();
+                    n.len() > suffix.len() && n.to_ascii_lowercase().ends_with(&suffix.to_ascii_lowercase())
+                })
+            },
+        )
+    };
     let declared: Vec<&'static str> = all.iter().flat_map(|e| e.subdirs().iter().copied()).collect();
     for sub in &declared {
         if let Some((parent, leaf)) = sub.split_once('/')
@@ -534,7 +551,7 @@ fn normalize_with(all: &[&'static dyn Engine], dir: &Path) -> PathBuf {
             return grand.to_path_buf();
         }
     }
-    if declared.iter().filter(|s| !s.contains('/')).any(|s| name_is(dir, s))
+    if declared.iter().filter(|s| !s.contains('/')).any(|s| leaf_matches(dir, s))
         && let Some(parent) = dir.parent()
     {
         return parent.to_path_buf();
@@ -568,7 +585,7 @@ pub fn identify(path: &Path, task: &crate::Task) -> anyhow::Result<Option<Identi
 ///
 /// 先检查目录自身；若无证据且属于某插件声明的资源子目录，则检查其父目录（[`normalize_root`]，
 /// 父目录亦须具独立证据）。单目录判定流程（沿袭 vnlens）：优先可执行文件证据；仅当无可执行文件命中时
-/// 才回退目录结构证据，且前提是无子目录自身凭可执行文件识别为游戏（否则返回 [`Folder::Games`]）；
+/// 才回退目录结构证据；本层布局拥有独立证据时保留本层身份，否则检查子游戏（返回 [`Folder::Games`]）；
 /// 按 `supersedes` 剔除被取代的旧引擎，若仍存在多重命中则报冲突错误。不从封包内容猜测，不启用兜底引擎。
 /// 路径不可读、可执行文件无法扫描，或在无命中情况下遇到损坏/截断的可执行文件，均返回错误。
 pub fn identify_folder(path: &Path, task: &crate::Task) -> anyhow::Result<Folder> {
@@ -829,10 +846,19 @@ fn identify_in(all: &[&'static dyn Engine], root: &Path, task: &crate::Task) -> 
         anyhow::bail!("{}", undecided(&doubts));
     }
     if hits.is_empty() {
-        for e in all {
+        for engine in all {
             task.check()?;
-            if let Some(reason) = e.layout_evidence(root)? {
-                hits.push((*e, reason));
+            if let Some(reason) = engine.local_layout_evidence(root)? {
+                hits.push((*engine, reason));
+            }
+        }
+        if !hits.is_empty() {
+            return Ok(decide(root, hits)?.map_or(Folder::Unknown, Folder::Game));
+        }
+        for engine in all {
+            task.check()?;
+            if let Some(reason) = engine.layout_evidence(root)? {
+                hits.push((*engine, reason));
             }
         }
         if !hits.is_empty() {
@@ -870,6 +896,9 @@ mod tests {
             let fak = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x == "fak"));
             let below = std::fs::read_dir(dir)?.flatten().any(|e| e.path().is_dir() && fak(&e.path()));
             Ok((fak(dir) || below).then(|| "fak".to_owned()))
+        }
+        fn local_layout_evidence(&self, dir: &Path) -> anyhow::Result<Option<String>> {
+            Ok(std::fs::read_dir(dir)?.flatten().any(|e| e.path().extension().is_some_and(|x| x == "fak")).then(|| "local fak".to_owned()))
         }
         fn open(&self, _root: &Path) -> anyhow::Result<Arc<dyn Game>> {
             anyhow::bail!("not for opening")
@@ -937,6 +966,7 @@ mod tests {
             t.put(&format!("{g}/data.fak"), b"x");
         }
         t.put("notes/readme.txt", b"x");
+        t.put("launcher.exe", &pe_with(b"UNRELATED-LAUNCHER"));
         let all: Vec<&'static dyn Engine> = vec![&FAKE];
         let task = Task::silent();
         let Folder::Games(games) = identify_with(&all, &t.0, &task).unwrap() else { panic!("a folder of games") };
@@ -968,6 +998,78 @@ mod tests {
     }
 
     #[test]
+    fn local_layout_keeps_its_game_even_with_independent_children() {
+        let t = Temp::new("local-with-children");
+        t.put("data.fak", b"x");
+        for child in ["CE", "Futuro"] {
+            t.put(&format!("{child}/game.exe"), &pe_with(b"FAKE-ENGINE"));
+            t.put(&format!("{child}/data.fak"), b"x");
+        }
+        let all: Vec<&'static dyn Engine> = vec![&FAKE];
+        let task = Task::silent();
+        assert!(matches!(identify_with(&all, &t.0, &task).unwrap(), Folder::Game(g) if g.root == t.0));
+        for child in ["CE", "Futuro"] {
+            let selected = t.0.join(child);
+            assert!(matches!(identify_with(&all, &selected, &task).unwrap(), Folder::Game(g) if g.root == selected));
+        }
+    }
+
+    struct LayoutEngine {
+        id: &'static str,
+        local: bool,
+        replaces: Option<&'static str>,
+    }
+    impl Engine for LayoutEngine {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn name(&self) -> &'static str {
+            self.id
+        }
+        fn description(&self) -> String {
+            String::new()
+        }
+        fn layout_evidence(&self, dir: &Path) -> anyhow::Result<Option<String>> {
+            FAKE.layout_evidence(dir)
+        }
+        fn local_layout_evidence(&self, dir: &Path) -> anyhow::Result<Option<String>> {
+            if self.local { FAKE.local_layout_evidence(dir) } else { Ok(None) }
+        }
+        fn supersedes(&self) -> Option<&'static str> {
+            self.replaces
+        }
+        fn open(&self, root: &Path) -> anyhow::Result<Arc<dyn Game>> {
+            FAKE.open(root)
+        }
+        fn support(&self) -> Support {
+            Support::default()
+        }
+        fn run(&self, _: &[String], _: &Task) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn help(&self) -> String {
+            String::new()
+        }
+        fn menu(&self) -> Vec<MenuEntry> {
+            vec![]
+        }
+    }
+
+    #[test]
+    fn local_evidence_excludes_descendant_hits_and_preserves_specializations() {
+        static DESCENDANT: LayoutEngine = LayoutEngine { id: "descendant", local: false, replaces: None };
+        static GENERIC: LayoutEngine = LayoutEngine { id: "generic", local: true, replaces: None };
+        static SPECIAL: LayoutEngine = LayoutEngine { id: "specialized", local: true, replaces: Some("generic") };
+        let t = Temp::new("mixed-local");
+        t.put("data.fak", b"x");
+        t.put("CE/child.fak", b"x");
+        let task = Task::silent();
+        assert!(matches!(identify_with(&[&FAKE, &DESCENDANT], &t.0, &task).unwrap(), Folder::Game(g) if g.engine.id() == "fake"));
+        assert!(matches!(identify_with(&[&GENERIC, &SPECIAL, &DESCENDANT], &t.0, &task).unwrap(), Folder::Game(g) if g.engine.id() == "specialized"));
+        assert!(identify_with(&[&FAKE, &GENERIC], &t.0, &task).is_err(), "two genuine local engines must still conflict");
+    }
+
+    #[test]
     fn normalize_two_level_subdir_steps_up_two_levels() {
         struct Nested;
         impl Engine for Nested {
@@ -984,7 +1086,7 @@ mod tests {
                 Ok(None)
             }
             fn subdirs(&self) -> &'static [&'static str] {
-                &["data/cg", "movie"]
+                &["data/cg", "movie", "*_data"]
             }
             fn open(&self, _: &Path) -> anyhow::Result<Arc<dyn Game>> {
                 anyhow::bail!("unused")
@@ -1007,6 +1109,9 @@ mod tests {
         assert_eq!(normalize_with(&all, &root.join("data").join("cg")), root);
         assert_eq!(normalize_with(&all, &root.join("DATA").join("CG")), root);
         assert_eq!(normalize_with(&all, &root.join("movie")), root);
+        assert_eq!(normalize_with(&all, &root.join("Example_DATA")), root);
+        assert_eq!(normalize_with(&all, &root.join("_data")), root.join("_data"));
+        assert_eq!(normalize_with(&all, &root.join("Example_data").join("Nested")), root.join("Example_data").join("Nested"));
         assert_eq!(normalize_with(&all, &root.join("other").join("cg")), root.join("other").join("cg"));
     }
 

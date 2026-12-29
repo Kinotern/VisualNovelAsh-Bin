@@ -14,12 +14,7 @@ fn main() {
     let shim = root.join("src").join("shim.c");
     println!("cargo:rerun-if-changed={}", shim.display());
     println!("cargo:rerun-if-changed={}", ff.join("lib").display());
-    cc::Build::new()
-        .file(&shim)
-        .include(ff.join("include"))
-        .flag_if_supported("/utf-8")
-        .warnings(false)
-        .compile("vnab_video");
+    cc::Build::new().file(&shim).include(ff.join("include")).flag_if_supported("/utf-8").warnings(false).compile("vnab_video");
     println!("cargo:rustc-link-search=native={}", ff.join("lib").display());
     for lib in ["avformat", "avcodec", "swscale", "swresample", "avutil"] {
         println!("cargo:rustc-link-lib=static={lib}");

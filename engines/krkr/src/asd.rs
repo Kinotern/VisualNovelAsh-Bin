@@ -596,10 +596,10 @@ pub fn render(parsed: &ParsedAsd, base: &Image, cell: Option<&Image>) -> Result<
 
     let total_ticks: u64 = steps.iter().map(|s| u64::from(s.ticks)).sum();
     let anim = if total_ticks > 0 {
-        Animation { steps, ticks_per_second: 1000.0, looping: parsed.looping, loop_from: parsed.loop_from }
+        Animation { audio: None, steps, ticks_per_second: 1000.0, looping: parsed.looping, loop_from: parsed.loop_from }
     } else {
         let fallback_steps = steps.into_iter().map(|s| AnimStep { frame: s.frame, ticks: 500 }).collect();
-        Animation { steps: fallback_steps, ticks_per_second: 1000.0, looping: false, loop_from: 0 }
+        Animation { audio: None, steps: fallback_steps, ticks_per_second: 1000.0, looping: false, loop_from: 0 }
     };
 
     let mut rep = InspectReport::default();

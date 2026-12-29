@@ -894,6 +894,35 @@ impl Viewer {
     /// 动画控制条：播放、帧步进与帧率——默认使用引擎自带时长（“原生”），
     /// 用户手动调节后切为“手动”，切换新分组时恢复原生。
     fn anim_controls(&self, n: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(c) = &self.anim
+            && c.synced()
+        {
+            return div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px(px(10.))
+                .py(px(6.))
+                .child(button("play", if c.playing { tr!("暂停", "Pause") } else { tr!("播放", "Play") }, false, true).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if let Some(clock) = &mut this.anim {
+                            clock.toggle();
+                            this.settings.playing = clock.playing;
+                            this.frame = clock.frame;
+                            this.last_tick = std::time::Instant::now();
+                        }
+                        cx.notify();
+                    },
+                )))
+                .child(slider(self, SliderKind::Frame, c.timeline_position(), 220., cx))
+                .child(muted(format!("{:.2} / {:.2} s", c.time(), c.duration())))
+                .child(chip("anim-loop", tr!("循环", "Loop"), self.settings.anim_loop).on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.anim_loop = !this.settings.anim_loop;
+                    cx.notify();
+                })))
+                .children(c.problem.as_deref().map(|s| muted(s.to_owned())));
+        }
         let frame_frac = if n > 1 { self.frame as f32 / (n - 1) as f32 } else { 0. };
         let delays = self.preview.as_ref().map(|p| p.delays.clone()).unwrap_or_default();
         let native = logic::native_fps(&delays);
@@ -978,6 +1007,7 @@ impl Viewer {
     fn scene_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let time = self.scene.as_ref().map_or(0., |s| s.time);
         let speed = self.scene.as_ref().map_or(1., |s| s.speed);
+        let wait = self.scene.as_ref().and_then(|s| s.wait.clone());
         div()
             .flex()
             .flex_wrap()
@@ -1007,7 +1037,7 @@ impl Viewer {
             })))
             .child(button("scene-reset", tr!("重置", "Reset"), false, true).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(s) = &mut this.scene {
-                    s.seek(0.)
+                    s.restart()
                 }
                 this.preview_err = None;
                 this.last_tick = std::time::Instant::now();
@@ -1020,7 +1050,7 @@ impl Viewer {
                 this.preview_err = None;
                 cx.notify()
             })))
-            .child(button("scene-speed", &format!("{speed}×"), false, true).on_click(cx.listener(|this, _, _, cx| {
+            .child(button("scene-speed", format!("{speed}×"), false, true).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(s) = &mut this.scene {
                     s.speed = if s.speed == 1. {
                         0.5
@@ -1032,6 +1062,24 @@ impl Viewer {
                 }
                 cx.notify()
             })))
+            .children(wait.into_iter().map(|w| {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().id("scene-dialogue").max_h(px(96.)).overflow_y_scroll().text_sm().child(w.label))
+                    .child(div().flex().flex_wrap().gap_2().children(w.choices.into_iter().enumerate().map(|(index, label)| {
+                        button(("scene-choice", index), &label, false, true).on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(scene) = &mut this.scene {
+                                scene.advance(index as u32);
+                            }
+                            this.last_tick = std::time::Instant::now();
+                            cx.notify();
+                        }))
+                    })))
+            }))
     }
 
     /// 流式视频舞台与紧凑播放控制栏（复用 `VideoState` 的无缝循环与 GPU 短循环缓存）。

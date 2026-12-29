@@ -7,8 +7,7 @@ use std::sync::{Arc, OnceLock};
 use anyhow::{Context, Result};
 use vnab_core::Task;
 use vnab_core::browse::{
-    Body, Content, Edit, EngineLoc, EngineSettings, Frame, Item, ItemKind, Loc, Media, MovieSource, Origin, Refs, Table, Tag,
-    prop, prop_hint,
+    Body, Content, Edit, EngineLoc, EngineSettings, Frame, Item, ItemKind, Loc, Media, MovieSource, Origin, Refs, Table, Tag, prop, prop_hint,
 };
 use vnab_core::engine::{Engine, Game};
 use vnab_core::log::Cat;
@@ -84,10 +83,7 @@ impl EngineLoc for Gx4Loc {
     fn cache_key(&self) -> String {
         let meta = std::fs::metadata(&self.path).ok();
         let len = meta.as_ref().map_or(0, std::fs::Metadata::len);
-        let t = meta
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos());
+        let t = meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
         format!("{}@{len}@{t}", self.make_key())
     }
 
@@ -197,11 +193,8 @@ impl Gx4Game {
         if upd.is_dir()
             && let Ok(rd) = std::fs::read_dir(&upd)
         {
-            let mut list: Vec<PathBuf> = rd
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pac")))
-                .collect();
+            let mut list: Vec<PathBuf> =
+                rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pac"))).collect();
             list.sort();
             for p in list {
                 let label = p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -223,12 +216,7 @@ impl Gx4Game {
                 }
             };
             let stem = Path::new(&label).file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-            let index = pac
-                .entries()
-                .iter()
-                .enumerate()
-                .map(|(i, e)| (e.name.to_ascii_lowercase(), i))
-                .collect();
+            let index = pac.entries().iter().enumerate().map(|(i, e)| (e.name.to_ascii_lowercase(), i)).collect();
             archives.push(Archive { path, label, stem, is_update, pac, index });
             task.advance(1);
         }
@@ -286,7 +274,8 @@ impl Gx4Game {
         out.push(format!("{}: {total}", tr!("条目合计", "Entries")));
         for a in &self.archives {
             out.push(trf!(
-                "  {:<26} {:>6} 条  {:>10}  {}{}", "  {:<26} {:>6} entries  {:>10}  {}{}",
+                "  {:<26} {:>6} 条  {:>10}  {}{}",
+                "  {:<26} {:>6} entries  {:>10}  {}{}",
                 a.label,
                 a.pac.len(),
                 vnab_core::log::size(a.pac.file_size()),
@@ -338,8 +327,7 @@ impl Gx4Game {
     }
 
     fn archive_items(&self, path: &Path) -> Result<Vec<Item>> {
-        let ai = self.archives.iter().position(|a| a.path == path)
-            .with_context(|| trf!("封包未索引：{}", "archive not indexed: {}", path.display()))?;
+        let ai = self.archives.iter().position(|a| a.path == path).with_context(|| trf!("封包未索引：{}", "archive not indexed: {}", path.display()))?;
         let mut items = Vec::with_capacity(self.archives[ai].pac.len());
         for ei in 0..self.archives[ai].pac.len() {
             if let Some(item) = self.member_item(ai, ei) {
@@ -388,11 +376,16 @@ impl Gx4Game {
         }
         let stem = name.rsplit(['/', '\\']).next().unwrap_or(name).trim_end_matches(".png");
         let key = stem.to_ascii_lowercase();
-        let ai = self.order.iter().copied().find(|&i| {
-            let archive = &self.archives[i];
-            let kind = archive.stem.to_ascii_lowercase();
-            !kind.contains("spm") && !kind.contains("voice") && archive.index.contains_key(&key)
-        }).with_context(|| trf!("图集 {name} 不在 resources.assets 或图像 PAC 中", "atlas {name} not found in resources.assets or image PAC"))?;
+        let ai = self
+            .order
+            .iter()
+            .copied()
+            .find(|&i| {
+                let archive = &self.archives[i];
+                let kind = archive.stem.to_ascii_lowercase();
+                !kind.contains("spm") && !kind.contains("voice") && archive.index.contains_key(&key)
+            })
+            .with_context(|| trf!("图集 {name} 不在 resources.assets 或图像 PAC 中", "atlas {name} not found in resources.assets or image PAC"))?;
         let a = &self.archives[ai];
         render_member_frame(&self.root, &a.label, stem)
     }
@@ -413,30 +406,14 @@ impl Gx4Game {
             let p = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
             if p.is_dir() {
-                items.push(Item {
-                    name,
-                    kind: ItemKind::Dir,
-                    size: 0,
-                    count: None,
-                    time: 0,
-                    loc: Loc::Path(p),
-                    tag: Tag::default(),
-                });
+                items.push(Item { name, kind: ItemKind::Dir, size: 0, count: None, time: 0, loc: Loc::Path(p), tag: Tag::default() });
                 continue;
             }
             let size = e.metadata().map_or(0, |m| m.len());
             let is_pac = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pac"));
             if is_pac && crate::head16(&p).is_some_and(|h| pac::probe_head(&h)) {
                 let count = PacArchive::open(&p).ok().map(|a| a.len());
-                items.push(Item {
-                    name,
-                    kind: ItemKind::Archive,
-                    size,
-                    count,
-                    time: 0,
-                    loc: Loc::Path(p),
-                    tag: Tag::default(),
-                });
+                items.push(Item { name, kind: ItemKind::Archive, size, count, time: 0, loc: Loc::Path(p), tag: Tag::default() });
                 continue;
             }
             let video = crate::head16(&p).is_some_and(|h| h.starts_with(unity::BUNDLE_MAGIC));
@@ -455,18 +432,10 @@ impl Gx4Game {
     }
 
     fn load_member(&self, arc: &Archive, name: &str, page_override: Option<usize>, task: &Task) -> Result<Content> {
-        let ei = arc
-            .index
-            .get(&name.to_ascii_lowercase())
-            .copied()
-            .with_context(|| trf!("{} 里没有 {name}", "{} has no member {name}", arc.label))?;
+        let ei = arc.index.get(&name.to_ascii_lowercase()).copied().with_context(|| trf!("{} 里没有 {name}", "{} has no member {name}", arc.label))?;
         let entry = &arc.pac.entries()[ei];
         let raw = arc.pac.payload(ei)?;
-        let (bytes, container) = if qlz::is_qlz(raw) {
-            (qlz::decompress(raw)?, "QuickLZ")
-        } else {
-            (raw.to_vec(), "")
-        };
+        let (bytes, container) = if qlz::is_qlz(raw) { (qlz::decompress(raw)?, "QuickLZ") } else { (raw.to_vec(), "") };
         task.check()?;
 
         let key = format!("gx4:{}::{name}{}", arc.path.display(), page_override.map_or_else(String::new, |i| format!("::page:{i}")));
@@ -476,7 +445,11 @@ impl Gx4Game {
             prop(tr!("长度", "Length"), vnab_core::log::size(entry.length)),
         ];
         if !container.is_empty() {
-            notes.push(prop_hint(tr!("容器", "Container"), container, tr!("GX4 QLZ 9 字节头（0x5F = QuickLZ level 1）", "GX4 QLZ 9-byte header (0x5F = QuickLZ level 1)")));
+            notes.push(prop_hint(
+                tr!("容器", "Container"),
+                container,
+                tr!("GX4 QLZ 9 字节头（0x5F = QuickLZ level 1）", "GX4 QLZ 9-byte header (0x5F = QuickLZ level 1)"),
+            ));
         }
         if arc.is_update {
             notes.push(prop(tr!("来源", "Origin"), tr!("Update 覆盖包", "Update overlay")));
@@ -490,10 +463,7 @@ impl Gx4Game {
                 .filter(|candidate| visual.index.contains_key(&candidate.to_ascii_lowercase()))
                 .collect();
             if !sources.is_empty() {
-                notes.push(prop(
-                    tr!("高清原图", "Full-resolution source"),
-                    format!("Visual.pac → {}", sources.join(" / ")),
-                ));
+                notes.push(prop(tr!("高清原图", "Full-resolution source"), format!("Visual.pac → {}", sources.join(" / "))));
             }
         }
 
@@ -503,10 +473,7 @@ impl Gx4Game {
                 let s = spm::parse(&bytes).context(tr!("SPM 解析失败", "SPM parse failed"))?;
                 notes.push(prop("SPM", s.version.clone()));
                 let chips: i32 = s.pages.iter().map(|p| p.chips.max(0)).sum();
-                notes.push(prop(
-                    tr!("页 / 切片 / 动画", "Pages / chips / anims"),
-                    format!("{} / {chips} / {}", s.pages.len(), s.anims.len()),
-                ));
+                notes.push(prop(tr!("页 / 切片 / 动画", "Pages / chips / anims"), format!("{} / {chips} / {}", s.pages.len(), s.anims.len())));
                 let lines = s.summary();
                 let rows: Vec<(usize, Vec<String>)> = s.rows().into_iter().enumerate().collect();
                 let table = Table::grid(
@@ -567,7 +534,8 @@ impl Gx4Game {
         notes.push(prop(
             tr!("束", "Bundle"),
             trf!(
-                "UnityFS v{} · {} · {} 块 · {} 节点", "UnityFS v{} · {} · {} blocks · {} nodes",
+                "UnityFS v{} · {} · {} 块 · {} 节点",
+                "UnityFS v{} · {} · {} blocks · {} nodes",
                 bundle.version,
                 bundle.revision,
                 bundle.blocks.len(),
@@ -584,11 +552,7 @@ impl Gx4Game {
             .or_else(|| pick(unity::class_id::SPRITE))
             .or_else(|| pick(unity::class_id::AUDIO_CLIP))
             .or_else(|| pick(unity::class_id::VIDEO_CLIP))
-            .or_else(|| {
-                ser.objects
-                    .iter()
-                    .find(|o| ser.type_of(o).is_some_and(|t| t.class_id != unity::class_id::ASSET_BUNDLE))
-            });
+            .or_else(|| ser.objects.iter().find(|o| ser.type_of(o).is_some_and(|t| t.class_id != unity::class_id::ASSET_BUNDLE)));
 
         let Some(obj) = chosen else {
             notes.push(prop(tr!("对象", "Objects"), ser.objects.len()));
@@ -606,10 +570,7 @@ impl Gx4Game {
             });
         };
         let ser_type = ser.type_of(obj).context(tr!("对象类型缺失", "object type missing"))?;
-        notes.push(prop(
-            tr!("对象", "Object"),
-            format!("{} #{}", unity::class_id::label(ser_type.class_id), obj.path_id),
-        ));
+        notes.push(prop(tr!("对象", "Object"), format!("{} #{}", unity::class_id::label(ser_type.class_id), obj.path_id)));
         let Some(node) = &ser_type.node else {
             notes.push(prop(tr!("类型树", "Type tree"), tr!("缺失（只列对象）", "missing (listing only)")));
             return Ok(Content {
@@ -762,15 +723,9 @@ pub(crate) fn render_pac_member_frame(arc: &PacArchive, name: &str) -> Result<Fr
     let ser_bytes = bundle.serialized()?;
     let ser = unity::Serialized::parse(ser_bytes)?;
     let stream = bundle.stream().map(|(_, d)| d);
-    let pick = |want: i32| {
-        ser.objects
-            .iter()
-            .find(|o| ser.type_of(o).is_some_and(|t| t.class_id == want))
-    };
+    let pick = |want: i32| ser.objects.iter().find(|o| ser.type_of(o).is_some_and(|t| t.class_id == want));
     // 优先 Texture2D：Sprite 只有名字与矩形，没有像素尺寸
-    let obj = pick(unity::class_id::TEXTURE2D)
-        .or_else(|| pick(unity::class_id::SPRITE))
-        .context(tr!("束里没有贴图对象", "bundle has no texture object"))?;
+    let obj = pick(unity::class_id::TEXTURE2D).or_else(|| pick(unity::class_id::SPRITE)).context(tr!("束里没有贴图对象", "bundle has no texture object"))?;
     let node = ser.type_of(obj).and_then(|t| t.node.as_ref()).context(tr!("类型树缺失", "type tree missing"))?;
     let value = unity::read_object(node, ser.object_bytes(ser_bytes, obj)?)?;
     let tex = unity::texture(&value, stream)?;
@@ -808,17 +763,26 @@ impl Game for Gx4Game {
                     }
                     let bytes = gx.read()?;
                     let spm = spm::parse(&bytes)?;
-                    return Ok(spm.pages.iter().enumerate().map(|(i, page)| Item {
-                        name: trf!("第 {i:03} 页 · {}×{} · {} 切片", "page {i:03} · {}×{} · {} chips", page.width, page.height, page.chip_rows.len()),
-                        kind: ItemKind::File,
-                        size: 0,
-                        count: None,
-                        time: 0,
-                        loc: Loc::Engine(Arc::new(Gx4Loc {
-                            root: self.root.clone(), path: gx.path.clone(), member: Some(name.clone()), page: Some(i), label: gx.label.clone(),
-                        })),
-                        tag: Tag::media(Media::Image),
-                    }).collect());
+                    return Ok(spm
+                        .pages
+                        .iter()
+                        .enumerate()
+                        .map(|(i, page)| Item {
+                            name: trf!("第 {i:03} 页 · {}×{} · {} 切片", "page {i:03} · {}×{} · {} chips", page.width, page.height, page.chip_rows.len()),
+                            kind: ItemKind::File,
+                            size: 0,
+                            count: None,
+                            time: 0,
+                            loc: Loc::Engine(Arc::new(Gx4Loc {
+                                root: self.root.clone(),
+                                path: gx.path.clone(),
+                                member: Some(name.clone()),
+                                page: Some(i),
+                                label: gx.label.clone(),
+                            })),
+                            tag: Tag::media(Media::Image),
+                        })
+                        .collect());
                 }
                 self.archive_items(&gx.path)
             }
@@ -833,8 +797,7 @@ impl Game for Gx4Game {
     }
 
     fn is_archive(&self, path: &Path) -> bool {
-        path.extension().is_some_and(|x| x.eq_ignore_ascii_case("pac"))
-            && crate::head16(path).is_some_and(|h| pac::probe_head(&h))
+        path.extension().is_some_and(|x| x.eq_ignore_ascii_case("pac")) && crate::head16(path).is_some_and(|h| pac::probe_head(&h))
     }
 
     fn load(&self, loc: &Loc, _settings: &EngineSettings, task: &Task) -> Result<Content> {
@@ -889,25 +852,12 @@ impl Game for Gx4Game {
         let base = self.archives.iter().filter(|a| !a.is_update).count();
         let upd = self.archives.iter().filter(|a| a.is_update).count();
         let entries: usize = self.archives.iter().map(|a| a.pac.len()).sum();
-        let overridden = self
-            .archives
-            .iter()
-            .filter(|a| !a.is_update)
-            .flat_map(|a| a.pac.entries().iter())
-            .filter(|e| self.is_overridden(&e.name))
-            .count();
+        let overridden = self.archives.iter().filter(|a| !a.is_update).flat_map(|a| a.pac.entries().iter()).filter(|e| self.is_overridden(&e.name)).count();
         vec![
             (tr!("封包", "Archives").to_owned(), format!("{base} + {upd} update")),
             (tr!("条目", "Entries").to_owned(), entries.to_string()),
             (tr!("被 Update 覆盖", "Overridden by Update").to_owned(), overridden.to_string()),
-            (
-                tr!("索引顺序", "Lookup order").to_owned(),
-                self.order
-                    .iter()
-                    .map(|&i| self.archives[i].label.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" → "),
-            ),
+            (tr!("索引顺序", "Lookup order").to_owned(), self.order.iter().map(|&i| self.archives[i].label.as_str()).collect::<Vec<_>>().join(" → ")),
         ]
     }
 
@@ -918,34 +868,23 @@ impl Game for Gx4Game {
             && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dat"))
         {
             let relative = path.strip_prefix(&self.root).unwrap_or(path).to_string_lossy().replace('/', "\\");
-            return vec![Tool::new(
-                tr!("导出影片", "Export movie"), "→ workplace\\gx4\\movie",
-                vec!["movie".into(), "--name".into(), relative],
-            ).produces(Produces::Original)];
+            return vec![
+                Tool::new(tr!("导出影片", "Export movie"), "→ workplace\\gx4\\movie", vec!["movie".into(), "--name".into(), relative])
+                    .produces(Produces::Original),
+            ];
         }
         let Loc::Engine(dyn_loc) = &item.loc else { return Vec::new() };
         let Some(gx) = dyn_loc.as_any().downcast_ref::<Gx4Loc>() else {
             return Vec::new();
         };
         let Some(member) = &gx.member else { return Vec::new() };
-        let mut base = vec![
-            "extract".to_owned(),
-            gx.label.clone(),
-            "--name".to_owned(),
-            member.clone(),
-        ];
+        let mut base = vec!["extract".to_owned(), gx.label.clone(), "--name".to_owned(), member.clone()];
         let mut raw = base.clone();
         raw.push("--raw".into());
-        let mut out = vec![
-            Tool::new(tr!("导出原件", "Export raw member"), "→ workplace\\gx4", raw)
-                .produces(Produces::Original),
-        ];
+        let mut out = vec![Tool::new(tr!("导出原件", "Export raw member"), "→ workplace\\gx4", raw).produces(Produces::Original)];
         if matches!(item.tag.media, Media::Image) {
             base.push("--png".into());
-            out.push(
-                Tool::new(tr!("导出 PNG", "Export as PNG"), "→ workplace\\gx4", base)
-                    .produces(Produces::Png),
-            );
+            out.push(Tool::new(tr!("导出 PNG", "Export as PNG"), "→ workplace\\gx4", base).produces(Produces::Png));
         }
         if matches!(item.tag.media, Media::Audio) {
             let mut args = vec!["extract".to_owned(), gx.label.clone(), "--name".to_owned(), member.clone()];
@@ -958,34 +897,18 @@ impl Game for Gx4Game {
     fn tools(&self, _settings: &EngineSettings) -> Vec<vnab_core::browse::Tool> {
         use vnab_core::browse::{Produces, Tool};
         vec![
-            Tool::new(
-                tr!("导出全部成员（原件）", "Export all members (raw)"),
-                "→ workplace\\gx4",
-                vec!["extract".into(), "--raw".into()],
-            )
-            .group(tr!("导出", "Export"))
-            .produces(Produces::Original),
-            Tool::new(
-                tr!("导出全部贴图（PNG）", "Export all textures (PNG)"),
-                "→ workplace\\gx4",
-                vec!["extract".into(), "--png".into()],
-            )
-            .group(tr!("导出", "Export"))
-            .produces(Produces::Png),
-            Tool::new(
-                tr!("导出全部语音（WAV）", "Export all voices (WAV)"),
-                "→ workplace\\gx4",
-                vec!["extract".into(), "--wav".into()],
-            )
-            .group(tr!("导出", "Export"))
-            .produces(Produces::Wav),
-            Tool::new(
-                tr!("自检封包", "Verify archives"),
-                tr!("条目链、块表、对象表", "Entry chain, block & object tables"),
-                vec!["verify".into()],
-            )
-            .group(tr!("信息", "Info"))
-            .info(),
+            Tool::new(tr!("导出全部成员（原件）", "Export all members (raw)"), "→ workplace\\gx4", vec!["extract".into(), "--raw".into()])
+                .group(tr!("导出", "Export"))
+                .produces(Produces::Original),
+            Tool::new(tr!("导出全部贴图（PNG）", "Export all textures (PNG)"), "→ workplace\\gx4", vec!["extract".into(), "--png".into()])
+                .group(tr!("导出", "Export"))
+                .produces(Produces::Png),
+            Tool::new(tr!("导出全部语音（WAV）", "Export all voices (WAV)"), "→ workplace\\gx4", vec!["extract".into(), "--wav".into()])
+                .group(tr!("导出", "Export"))
+                .produces(Produces::Wav),
+            Tool::new(tr!("自检封包", "Verify archives"), tr!("条目链、块表、对象表", "Entry chain, block & object tables"), vec!["verify".into()])
+                .group(tr!("信息", "Info"))
+                .info(),
         ]
     }
 
@@ -993,7 +916,3 @@ impl Game for Gx4Game {
         anyhow::bail!("{}", tr!("GX4 封包暂不支持回编", "GX4 archives do not support rebuilding yet"))
     }
 }
-
-
-
-

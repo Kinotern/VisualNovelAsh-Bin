@@ -1,6 +1,6 @@
 //! 立绘 / CG 查看器的数据部分（界面由 vnab 的 GUI 画）。分类只用引擎框架和游戏自身的数据：
 //!
-//! * KAG 框架资源目录（`fgimage`、`evimage`、`bgimage`、`face`）与自动搜索路径挂载的同名封包；
+//! * KAG 框架资源目录（`fgimage` / `stimage`、`evimage`、`bgimage`、`face`）与自动搜索路径挂载的同名封包；
 //! * 游戏配置表与立绘定义：`cglist*`、`movielist*`、`charlist`、`imagemulti`、`.stand`、`.sinfo`、`envinit.tjs`；
 //! * 其余未登记的图按所在目录/封包原样归入“其他”，不按文件名前缀/后缀猜测分类或拆组。
 
@@ -21,6 +21,9 @@ use crate::images::{self, Image};
 use crate::sinfo::{Sinfo, stand_entries};
 use crate::{emote, fsx, live2d, sheet, text};
 
+mod face_controls;
+mod ousama;
+
 /// 动作的画面一边最大多少像素。
 const MOTION_SIDE: u32 = 1280;
 /// 动作文件至少多大。
@@ -29,6 +32,7 @@ const MOTION_BYTES: u64 = 64 << 10;
 /// 一张图。
 #[derive(Debug, Clone)]
 enum Shape {
+    CharacterComposite(ousama::State),
     /// 一个成员。
     Member(usize, usize),
     /// KAG 身体图和同目录的脸部差分 PNG。
@@ -142,7 +146,7 @@ impl Kind {
     fn of(top: &str) -> Self {
         let t = top.to_lowercase();
         let is = |n: &str| t == n || t.strip_prefix(n).is_some_and(|r| r.starts_with('_'));
-        if is("fgimage") {
+        if is("fgimage") || is("stimage") {
             Kind::Stand
         } else if is("evimage") {
             Kind::Event
@@ -177,6 +181,16 @@ impl Kind {
             Kind::MovieOther => tr!("影片", "Videos").to_owned(),
             Kind::Other => tr!("其他", "Other").to_owned(),
         }
+    }
+}
+
+/// A declared framework directory wins; otherwise use the source archive role.
+/// Numbered character subdirectories (for example stimage.xp3>0/) keep their scope.
+fn storage_place(archive: &str, name: &str) -> (Kind, String) {
+    let dir = name.rsplit_once('/').map_or("", |x| x.0);
+    match name.split_once('/').map(|(first, _)| (first, Kind::of(first))) {
+        Some((first, kind)) if kind != Kind::Other => (kind, dir.get(first.len() + 1..).unwrap_or_default().to_owned()),
+        _ => (Kind::of(archive), dir.to_owned()),
     }
 }
 
@@ -573,7 +587,8 @@ impl Stands {
     pub fn info(&self, game: &Game, name: &str) -> Result<Option<(Sinfo, String)>> {
         let Some((file, base)) = self.resolve(game, name) else { return Ok(None) };
         let at = game.find(&file).with_context(|| trf!("找不到 {file}", "{file} not found"))?;
-        let s = Sinfo::parse(&read_text(game, at)?).with_context(|| file.clone())?;
+        let mut s = Sinfo::parse(&read_text(game, at)?).with_context(|| file.clone())?;
+        s.init_action_defaults(&stand_action_defaults(game)?);
         Ok((!s.is_empty()).then_some((s, base)))
     }
 
@@ -618,6 +633,53 @@ fn motion_alts(game: &Game) -> Result<HashMap<String, Vec<String>>> {
     Ok(out)
 }
 
+/// Static rest values declared by native FlipAction/RandomFlipAction patterns.
+fn stand_action_defaults(game: &Game) -> Result<BTreeMap<String, i64>> {
+    use crate::tjs::ast::{Expr, Stmt, Value as V};
+    fn walk(e: &Expr, out: &mut BTreeMap<String, Option<i64>>) {
+        let Some(items) = crate::port::items(e) else { return };
+        for (key, value) in items {
+            if let Some(name) = key.as_deref().and_then(|s| s.strip_prefix('$'))
+                && let Some(fields) = crate::port::items(value)
+            {
+                let text = |key: &str| {
+                    fields.iter().rev().find(|(k, _)| k.as_deref() == Some(key)).and_then(|(_, v)| match v {
+                        Expr::Const(V::Str(s)) => Some(s.as_str()),
+                        _ => None,
+                    })
+                };
+                if matches!(text("handler"), Some("FlipAction" | "RandomFlipAction")) {
+                    let rest = match text("pattern") {
+                        Some("eye") => Some(2),
+                        Some("lip") => Some(0),
+                        Some(s) if s.contains(',') => s.rsplit(',').next().and_then(|s| s.trim().parse().ok()),
+                        _ => None,
+                    };
+                    if let Some(rest) = rest {
+                        out.entry(name.to_owned())
+                            .and_modify(|old| {
+                                if *old != Some(rest) {
+                                    *old = None
+                                }
+                            })
+                            .or_insert(Some(rest));
+                    }
+                }
+            }
+            walk(value, out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    if let Some(code) = crate::port::tjs(game, "envinit.tjs", true)? {
+        for stmt in &code {
+            if let Stmt::Expr(e) | Stmt::Return(Some(e)) = stmt {
+                walk(e, &mut out);
+            }
+        }
+    }
+    Ok(out.into_iter().filter_map(|(k, v)| v.map(|v| (k, v))).collect())
+}
+
 /// 其他图按封包和目录列。
 fn other_dir(game: &Game, a: usize, name: &str) -> String {
     let arc = game.archives.get(a).map(|x| stem(&x.path)).unwrap_or_default();
@@ -627,10 +689,11 @@ fn other_dir(game: &Game, a: usize, name: &str) -> String {
 /// 一个类别里的图：（类别里的子目录, 名字, 成员）。
 type Listed = (String, String, (usize, usize));
 
-const GALLERY_CACHE_MAGIC: &[u8] = b"VGAL0013";
+const GALLERY_CACHE_MAGIC: &[u8] = b"VGAL0016";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum CachedShape {
+    CharacterComposite(ousama::State),
     Member(usize, usize),
     FaceComposite { body: (usize, usize), face: (usize, usize) },
     Stand { at: (usize, usize), sinfo_idx: usize, dress: String, diff: String, face: String },
@@ -702,6 +765,7 @@ impl ViewerCache {
                             .map(|p| CachedPicture {
                                 name: p.name.clone(),
                                 shape: match &p.shape {
+                                    Shape::CharacterComposite(state) => CachedShape::CharacterComposite(state.clone()),
                                     Shape::Member(a, i) => CachedShape::Member(*a, *i),
                                     Shape::FaceComposite { body, face } => CachedShape::FaceComposite { body: *body, face: *face },
                                     Shape::Stand { at, sinfo, dress, diff, face } => {
@@ -745,6 +809,7 @@ impl ViewerCache {
                 let mut pictures = Vec::with_capacity(it.pictures.len());
                 for p in it.pictures {
                     let shape = match p.shape {
+                        CachedShape::CharacterComposite(state) => Shape::CharacterComposite(state),
                         CachedShape::Member(a, i) => Shape::Member(a, i),
                         CachedShape::FaceComposite { body, face } => Shape::FaceComposite { body, face },
                         CachedShape::Stand { at, sinfo_idx, dress, diff, face } => {
@@ -788,7 +853,7 @@ impl ViewerCache {
 }
 
 fn gallery_cache_key(game: &Game) -> String {
-    let mut stamp = vnab_core::cache::Stamp::new("krkr-gallery", 12);
+    let mut stamp = vnab_core::cache::Stamp::new("krkr-gallery", 16);
     stamp.path(&game.root);
     stamp.str(vnab_core::i18n::lang_code());
     stamp.str(game.encoding.map_or("none", vnab_core::encoding::Codepage::name));
@@ -869,10 +934,7 @@ impl Viewer {
                     }
                 }
             }
-            match first.map(|f| (f, Kind::of(f))) {
-                Some((f, kind)) if kind != Kind::Other => (kind, dir.get(f.len() + 1..).unwrap_or_default().to_owned()),
-                _ => (Kind::of(&arc), dir.to_owned()),
-            }
+            storage_place(&arc, name)
         };
         let mut place: HashMap<String, (Kind, String)> = HashMap::new();
         for (a, arc) in game.archives.iter().enumerate() {
@@ -952,6 +1014,7 @@ impl Viewer {
         let index = Stands::load_task(game, task)?;
         let cg_movies = load_movie_cg_names(game);
         let cg_index = load_cg_index(game);
+        let (character_groups, character_raw) = ousama::groups(game, task)?;
         let fmt_prio = |ext: &str| -> u8 {
             match ext {
                 "pimg" => 4,
@@ -1026,7 +1089,9 @@ impl Viewer {
                 let got = top_of(oa, orig);
                 (got.0 != Kind::Other).then_some(got)
             };
-            let (kind, dir) = if event_images.contains(&at) {
+            let (kind, dir) = if character_raw.contains(&at) {
+                (Kind::Other, String::new())
+            } else if event_images.contains(&at) {
                 (Kind::Event, String::new())
             } else if (ext == "pimg" || table) && index.has_stand_entry(&name) {
                 (Kind::Stand, String::new())
@@ -1051,6 +1116,7 @@ impl Viewer {
         }
         task.check()?;
         let mut groups = defined_groups;
+        groups.extend(character_groups);
         for (kind, list) in kinds {
             task.check()?;
             let title = kind.title();
@@ -1110,6 +1176,9 @@ impl Viewer {
     }
 
     fn picture(&self, item: &str, variant: &str) -> Result<(&Group, &Item, Picture)> {
+        if variant.starts_with("sinfo:") || variant.starts_with("sinfo-preset:") {
+            return self.face_picture(item, variant);
+        }
         let n = variant.parse::<usize>().ok();
         let found = self.item(item).and_then(|(g, i)| {
             let one = i.pictures.get(n?).cloned();
@@ -1141,6 +1210,7 @@ impl Viewer {
                 anyhow::bail!("{}", p.name)
             }
             Shape::Member(a, i) => compose::plan(&self.game, &self.cache, *a, *i)?.with_context(|| trf!("{} 不是图", "{} is not a picture", p.name)),
+            Shape::CharacterComposite(state) => state.plan(&self.game),
             Shape::FaceComposite { body, face } => compose::face_plan(&self.game, *body, *face),
             Shape::Stand { at, sinfo, dress, diff, face } => {
                 let sheet = sheet::open(&self.game, &self.cache, at.0, at.1)?.with_context(|| trf!("{} 不是图", "{} is not a picture", p.name))?;
@@ -1420,6 +1490,7 @@ fn stands(
         return Ok((groups, used));
     }
     let files_vec: Vec<String> = unique_files.into_iter().collect();
+    let action_defaults = stand_action_defaults(game)?;
     let zh = vnab_core::i18n::zh();
     task.stage(tr!("读取表情与服装", "Reading expressions and outfits"), files_vec.len() as u64);
     let parsed_list: Vec<(String, Option<Arc<Sinfo>>)> = files_vec
@@ -1428,7 +1499,8 @@ fn stands(
             task.check()?;
             let found = vnab_core::i18n::with_zh(zh, || {
                 let at = game.find(file).with_context(|| trf!("找不到 {file}", "{file} not found"))?;
-                let s = Sinfo::parse(&read_text(game, at)?).with_context(|| file.clone())?;
+                let mut s = Sinfo::parse(&read_text(game, at)?).with_context(|| file.clone())?;
+                s.init_action_defaults(&action_defaults);
                 Ok((file.clone(), (!s.is_empty()).then(|| Arc::new(s))))
             });
             task.advance(1);
@@ -1442,12 +1514,22 @@ fn stands(
         used.insert(at);
         let who = if flat_group { String::new() } else { index.people.get(&base).or_else(|| index.files.get(&base)).cloned().unwrap_or_else(|| base.clone()) };
         for (dress, diff) in sinfo.dresses() {
-            let faces = match sinfo.faces(&dress, &diff) {
-                f if f.is_empty() => vec![String::new()],
-                f => f,
+            let grouped = sinfo.default_grouped_face();
+            let faces = match &grouped {
+                Some(face) => vec![face.clone()],
+                None => match sinfo.faces(&dress, &diff) {
+                    f if f.is_empty() => vec![String::new()],
+                    f => f,
+                },
             };
             let pictures = faces.iter().map(|face| Picture {
-                name: if face.is_empty() { name.to_owned() } else { face.clone() },
+                name: if grouped.is_some() {
+                    tr!("默认组合", "Default combination").to_owned()
+                } else if face.is_empty() {
+                    name.to_owned()
+                } else {
+                    face.clone()
+                },
                 shape: Shape::Stand { at, sinfo: sinfo.clone(), dress: dress.clone(), diff: diff.clone(), face: face.clone() },
             });
             let parts = [name, &dress, &diff];
@@ -1946,7 +2028,7 @@ impl Gallery for Viewer {
     /// 图库照封包与 `pic\new` 建：各封包的路径、大小、修改时间、`--orig` 开关与 `pic\new` 下全部文件，加上插件的版本。
     fn stamp(&self) -> Option<String> {
         let orig = vnab_core::workplace::originals_only();
-        let mut s = format!("krkr-gallery-v12 {} orig={}", env!("CARGO_PKG_VERSION"), u8::from(orig));
+        let mut s = format!("krkr-gallery-v14 {} orig={}", env!("CARGO_PKG_VERSION"), u8::from(orig));
         for a in &self.game.archives {
             let m = std::fs::metadata(&a.path).ok()?;
             let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
@@ -1998,7 +2080,7 @@ impl Gallery for Viewer {
                 let (list, delay) = scene.render(&self.game, &self.cache, MOTION_SIDE, true, task)?;
                 let frames: Vec<_> = list.into_iter().map(|i| Frame { delay_ms: delay, ..frame(i) }).collect();
                 let steps = (0..frames.len()).map(|index| AnimStep { frame: Some(index), ticks: delay.max(1) }).collect();
-                Ok(Some(GalleryMedia::Animation { frames, anim: Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }))
+                Ok(Some(GalleryMedia::Animation { frames, anim: Animation { audio: None, steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }))
             }
             Shape::MotionSet(state) if state.has_timeline() => {
                 let package = state.package(&self.game, &self.cache, task)?;
@@ -2006,7 +2088,7 @@ impl Gallery for Viewer {
                 let (list, delay) = package.preview_frames_with_values(&play, &state.values, MOTION_SIDE, task)?;
                 let frames: Vec<_> = list.into_iter().map(|image| Frame { delay_ms: delay, ..frame(image) }).collect();
                 let steps = (0..frames.len()).map(|index| AnimStep { frame: Some(index), ticks: delay.max(1) }).collect();
-                Ok(Some(GalleryMedia::Animation { frames, anim: Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }))
+                Ok(Some(GalleryMedia::Animation { frames, anim: Animation { audio: None, steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }))
             }
             Shape::Model { at, motion } => {
                 let pkg = self.package(*at)?;
@@ -2032,7 +2114,7 @@ impl Gallery for Viewer {
                 let (list, delay) = self.motion_file(*at)?.preview_frames(play, MOTION_SIDE, task)?;
                 let frames: Vec<Frame> = list.into_iter().map(|i| Frame { delay_ms: delay, ..frame(i) }).collect();
                 let steps: Vec<AnimStep> = (0..frames.len()).map(|idx| AnimStep { frame: Some(idx), ticks: delay.max(1) }).collect();
-                let anim = Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 };
+                let anim = Animation { audio: None, steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 };
                 Ok(Some(GalleryMedia::Animation { frames, anim }))
             }
             Shape::Member(a, i) if matches!(member_ext(&self.game, (*a, *i)).as_str(), "gif" | "webp" | "png" | "apng") => {
@@ -2040,7 +2122,7 @@ impl Gallery for Viewer {
                 let frames = images::decode_frames(&raw)?;
                 if frames.len() > 1 {
                     let steps: Vec<AnimStep> = frames.iter().enumerate().map(|(idx, f)| AnimStep { frame: Some(idx), ticks: f.delay_ms.max(1) }).collect();
-                    let anim = Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 };
+                    let anim = Animation { audio: None, steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 };
                     return Ok(Some(GalleryMedia::Animation { frames, anim }));
                 }
                 Ok(self.layered(item, variant)?.map(GalleryMedia::Layered))
@@ -2083,6 +2165,9 @@ impl Gallery for Viewer {
     }
 
     fn variants(&self, item: &str) -> Vec<(String, String)> {
+        if self.face_source(item).is_some() {
+            return self.face_variants(item, &BTreeMap::new());
+        }
         let list = self.item(item).map(|(_, i)| self.pictures(i)).unwrap_or_default();
         list.iter()
             .enumerate()
@@ -2101,6 +2186,18 @@ impl Gallery for Viewer {
             })
             .map(|(i, p)| (i.to_string(), p.name.clone()))
             .collect()
+    }
+
+    fn facets(&self, item: &str) -> Vec<vnab_core::engine::Facet> {
+        self.face_facets(item, &BTreeMap::new())
+    }
+
+    fn facets_with(&self, item: &str, selected: &BTreeMap<String, String>) -> Vec<vnab_core::engine::Facet> {
+        self.face_facets(item, selected)
+    }
+
+    fn variants_with(&self, item: &str, facets: &BTreeMap<String, String>) -> Vec<(String, String)> {
+        if self.face_source(item).is_some() { self.face_variants(item, facets) } else { self.variants(item) }
     }
 
     fn render(&self, item: &str, variant: &str, task: &Task) -> Result<Vec<Frame>> {
@@ -2250,7 +2347,8 @@ impl Gallery for Viewer {
                 source: compose::source(&self.game, x),
             }
         });
-        let problem = plan.parts.is_empty().then(|| {
+        let empty_selection = matches!(&p.shape, Shape::Stand { sinfo, .. } if sinfo.default_grouped_face().is_some());
+        let problem = (plan.parts.is_empty() && !empty_selection).then(|| {
             tr!(
                 "没有可显示的像素：显示着的层都是占位图层（文件里只有位置和大小，没有像素），由游戏运行时在这些位置绘制",
                 "Nothing to show: every visible layer is a placeholder (only a position and a size, no pixels); the game draws into them at run time"
@@ -2323,6 +2421,42 @@ impl Gallery for Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standing_storage_aliases_preserve_source_scope_and_explicit_categories() {
+        for (archive, path, expected) in [
+            ("stimage", "0/st10_s0_1_1.tlg", (Kind::Stand, "0")),
+            ("STIMAGE_2", "1/pose.tlg", (Kind::Stand, "1")),
+            ("patch", "stimage/0/pose.tlg", (Kind::Stand, "0")),
+            ("patch", "StImage_1/hero/pose.tlg", (Kind::Stand, "hero")),
+            ("fgimage", "pose.png", (Kind::Stand, "")),
+            ("stimage", "bgimage/room.png", (Kind::Back, "")),
+            ("stimage", "evimage/scene.png", (Kind::Event, "")),
+            ("patch", "pose.tlg", (Kind::Other, "")),
+            ("stimages", "0/pose.tlg", (Kind::Other, "0")),
+            ("stimagebackup", "pose.tlg", (Kind::Other, "")),
+        ] {
+            let got = storage_place(archive, path);
+            assert_eq!(got, (expected.0, expected.1.to_owned()), "{archive}>{path}");
+        }
+        assert_eq!(Kind::of("stimage").shelf(), Shelf::Sprite);
+        assert_eq!(Kind::of("bgimage").shelf(), Shelf::Other);
+    }
+
+    #[test]
+    fn animation_rest_defaults_follow_declared_patterns_and_skip_conflicts() {
+        let dir = crate::samples::TempDir::new("stand-rest-defaults");
+        let source = br#"%["actions"=>%[
+            "a"=>%["$eyeb"=>%["handler"=>"RandomFlipAction","pattern"=>"eye"]],
+            "b"=>%["$mouth"=>%["handler"=>"FlipAction","pattern"=>"lip"]],
+            "c"=>%["$conflict"=>%["handler"=>"FlipAction","pattern"=>"eye"]],
+            "d"=>%["$conflict"=>%["handler"=>"FlipAction","pattern"=>"lip"]],
+            "e"=>%["$fixed"=>%["handler"=>"FlipAction","pattern"=>"2,2,2"]]
+        ]]"#;
+        crate::xp3::tests::create(&[("envinit.tjs", source, false)], &crate::keys::Scheme::Plain, &dir.0.join("data.xp3"));
+        let game = Game::open(Some(dir.0.clone()), None).unwrap();
+        assert_eq!(stand_action_defaults(&game).unwrap(), BTreeMap::from([("eyeb".into(), 2), ("mouth".into(), 0), ("fixed".into(), 2)]));
+    }
 
     #[test]
     fn full_scene_cache_preserves_shared_layout_and_exclusive_choices() {
@@ -2721,3 +2855,7 @@ mod samples {
 #[cfg(test)]
 #[path = "../test/samples_cafestella.rs"]
 mod cafestella_tests;
+
+#[cfg(test)]
+#[path = "../test/samples_kugayama.rs"]
+mod samples_kugayama;

@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 vnab-core.workspace = true
+vnab-scene.workspace = true
 vnab-unity.workspace = true
 anyhow.workspace = true
 vnab-unity-browser.workspace = true

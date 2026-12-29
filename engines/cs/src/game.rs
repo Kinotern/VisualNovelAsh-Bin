@@ -474,8 +474,11 @@ impl Game {
         }
         // 用这个上下文打开的封包：成员显示的名字一致。
         let mut list = Vec::new();
-        let archives=self.archives()?;
-        let names=match self.root.as_deref(){Some(root)=>crate::merged::patch_files_for(root,&archives)?,None=>crate::merged::patch_files(&archives)?};
+        let archives = self.archives()?;
+        let names = match self.root.as_deref() {
+            Some(root) => crate::merged::patch_files_for(root, &archives)?,
+            None => crate::merged::patch_files(&archives)?,
+        };
         for name in names {
             list.push(self.open(&name)?);
         }

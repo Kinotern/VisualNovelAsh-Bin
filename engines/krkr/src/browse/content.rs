@@ -507,13 +507,21 @@ pub fn load(g: &Arc<Game>, cache: &Cache, loc: &Loc, read: Option<Codepage>, tas
                             let play = state.play(&package)?;
                             let image = package.still_with_values(&play, &state.values, 2048, task)?;
                             let info = line("E-mote", "", "", "", &[title.clone(), format!("{}×{}", image.width, image.height)]);
-                            let mut content = mk(bytes, info, Body::Image(vec![Frame { width: image.width, height: image.height, channels: 4, pixels: image.rgba, delay_ms: 0 }]));
+                            let mut content = mk(
+                                bytes,
+                                info,
+                                Body::Image(vec![Frame { width: image.width, height: image.height, channels: 4, pixels: image.rgba, delay_ms: 0 }]),
+                            );
                             let (text, tree, _) = psb.to_text_tree_and_lines(TABLE_MAX, &[]);
                             content.merged = Some(Box::new(vnab_core::browse::Merged {
-                                info: tr!("原始 PSB 结构", "Original PSB structure").into(), notes: Vec::new(),
+                                info: tr!("原始 PSB 结构", "Original PSB structure").into(),
+                                notes: Vec::new(),
                                 body: Body::text_with_tree(lines(&text), None, Some(tree)).with_syntax(vnab_core::browse::TextSyntax::ValueTree),
                             }));
-                            content.notes.push(trf!("默认组合：{title}；其他服装与表情可在立绘查看器选择", "Default combination: {title}; choose other outfits and expressions in the sprite viewer"));
+                            content.notes.push(trf!(
+                                "默认组合：{title}；其他服装与表情可在立绘查看器选择",
+                                "Default combination: {title}; choose other outfits and expressions in the sprite viewer"
+                            ));
                             content.merge_inspect(emote::inspect(&package.model));
                             return Ok(content);
                         }
@@ -524,13 +532,21 @@ pub fn load(g: &Arc<Game>, cache: &Cache, loc: &Loc, read: Option<Codepage>, tas
                             let play = crate::motion_preview::play(&package, None)?;
                             if let Ok(image) = package.still(&play, 2048, task) {
                                 let info = line(tr!("E-mote 部件预览", "E-mote part preview"), "", "", "", &[format!("{}×{}", image.width, image.height)]);
-                                let mut content = mk(bytes, info, Body::Image(vec![Frame { width: image.width, height: image.height, channels: 4, pixels: image.rgba, delay_ms: 0 }]));
+                                let mut content = mk(
+                                    bytes,
+                                    info,
+                                    Body::Image(vec![Frame { width: image.width, height: image.height, channels: 4, pixels: image.rgba, delay_ms: 0 }]),
+                                );
                                 let (text, tree, _) = psb.to_text_tree_and_lines(TABLE_MAX, &[]);
                                 content.merged = Some(Box::new(vnab_core::browse::Merged {
-                                    info: tr!("原始 PSB 结构", "Original PSB structure").into(), notes: Vec::new(),
+                                    info: tr!("原始 PSB 结构", "Original PSB structure").into(),
+                                    notes: Vec::new(),
                                     body: Body::text_with_tree(lines(&text), None, Some(tree)).with_syntax(vnab_core::browse::TextSyntax::ValueTree),
                                 }));
-                                content.notes.push(tr!("仅显示当前文件的部件，尚未合成为完整人物。", "Only this file's parts are shown; this is not a complete character.").into());
+                                content.notes.push(
+                                    tr!("仅显示当前文件的部件，尚未合成为完整人物。", "Only this file's parts are shown; this is not a complete character.")
+                                        .into(),
+                                );
                                 content.merge_inspect(emote::inspect(&package.model));
                                 return Ok(content);
                             }
@@ -538,9 +554,19 @@ pub fn load(g: &Arc<Game>, cache: &Cache, loc: &Loc, read: Option<Codepage>, tas
                         }
                         // 无绘图入口的控制数据仍可检查原结构。
                         let (text, tree, _) = psb.to_text_tree_and_lines(TABLE_MAX, &[]);
-                        let mut content = mk(bytes, line("E-mote", "", "", "", &[]), Body::text_with_tree(lines(&text), None, Some(tree)).with_syntax(vnab_core::browse::TextSyntax::ValueTree));
+                        let mut content = mk(
+                            bytes,
+                            line("E-mote", "", "", "", &[]),
+                            Body::text_with_tree(lines(&text), None, Some(tree)).with_syntax(vnab_core::browse::TextSyntax::ValueTree),
+                        );
                         content.notes.push(trf!("无法单独显示此模型：{error:#}", "This model cannot be displayed independently: {error:#}"));
-                        content.notes.push(tr!("没有找到可验证的完整组合定义；这里显示原始结构。", "No verified complete model definition was found; the original structure is shown here.").into());
+                        content.notes.push(
+                            tr!(
+                                "没有找到可验证的完整组合定义；这里显示原始结构。",
+                                "No verified complete model definition was found; the original structure is shown here."
+                            )
+                            .into(),
+                        );
                         Ok(content)
                     }
                 }

@@ -27,6 +27,12 @@ impl Engine for NekoConneEngine {
             Ok(None)
         }
     }
+    fn local_layout_evidence(&self, root: &Path) -> Result<Option<String>> {
+        self.layout_evidence(root)
+    }
+    fn supersedes(&self) -> Option<&'static str> {
+        Some("unity")
+    }
     fn subdirs(&self) -> &'static [&'static str] {
         &["nekoconne_data", "resources"]
     }

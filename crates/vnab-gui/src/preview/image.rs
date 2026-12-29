@@ -740,6 +740,14 @@ fn start_value_edit(this: &mut Browser, field: Field, window: &mut Window, cx: &
     }
 }
 
+pub(super) fn seek_timed(p: &mut super::Preview, pos: Point<Pixels>, b: Bounds<Pixels>, cx: &mut Context<Browser>) {
+    let w = f32::from(b.size.width);
+    if w > 0. {
+        p.clock.seek_fraction(f64::from(f32::from(pos.x - b.origin.x) / w));
+        studio::sync_channel_texture(p, cx);
+    }
+}
+
 fn controls(this: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
     let p = this.preview.as_ref()?;
     let c = &p.clock;
@@ -783,6 +791,49 @@ fn controls(this: &Browser, cx: &mut Context<Browser>) -> Option<Div> {
             }
             cx.notify();
         })));
+    if c.synced() {
+        let frac = c.timeline_position();
+        let b = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+        let probe = b.clone();
+        return Some(
+            row.child(
+                div()
+                    .id("anim-seek")
+                    .relative()
+                    .w(px(180.))
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .child(div().w_full().h(px(4.)).rounded(px(2.)).bg(rgb(control())).child(div().h_full().w(relative(frac)).bg(rgb(accent()))))
+                    .child(
+                        canvas(
+                            move |bounds, window, _| {
+                                probe.set(bounds);
+                                crate::touch::no_pan(window, bounds);
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            if let Some(p) = &mut this.preview {
+                                let bounds = b.get();
+                                seek_timed(p, ev.position, bounds, cx);
+                                p.drag = Some(Drag::SeekAnimation(bounds));
+                            }
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(small(format!("{:.2} / {:.2} s", c.time(), c.duration())))
+            .children(c.problem.as_deref().map(|err| small(err.to_owned()))),
+        );
+    }
     if c.program.is_some() {
         row = row.child(
             chip("anim-prog", tr!("使用动画程序", "Use animation program"), c.by_program)

@@ -63,6 +63,11 @@ impl HcaDecoder<File> {
 }
 
 impl<R: Read + Seek> HcaDecoder<R> {
+    /// Whether the parsed stream has no cipher.
+    pub fn is_plain(&self) -> bool {
+        self.handle.ciph_type == 0
+    }
+
     /// Create a new HCA decoder from a reader
     pub fn from_reader(mut reader: R) -> Result<Self, HcaDecoderError> {
         // Test header
@@ -133,11 +138,7 @@ impl<R: Read + Seek> HcaDecoder<R> {
 
     /// Set the decryption key
     pub fn set_encryption_key(&mut self, keycode: u64, subkey: u64) {
-        let key = if subkey != 0 {
-            keycode.wrapping_mul((subkey << 16) | (!subkey as u16 as u64).wrapping_add(2))
-        } else {
-            keycode
-        };
+        let key = if subkey != 0 { keycode.wrapping_mul((subkey << 16) | (!subkey as u16 as u64).wrapping_add(2)) } else { keycode };
         self.handle.set_key(key);
     }
 
@@ -163,14 +164,12 @@ impl<R: Read + Seek> HcaDecoder<R> {
         }
 
         let block_size = self.info.block_size as usize;
-        let in_chunk = self.current_block >= self.chunk_first
-            && self.current_block - self.chunk_first < self.chunk_blocks;
+        let in_chunk = self.current_block >= self.chunk_first && self.current_block - self.chunk_first < self.chunk_blocks;
         if !in_chunk {
             // Refill: read up to ~1 MiB of consecutive blocks in one syscall.
             let max_blocks = ((1 << 20) / block_size).clamp(1, 4096) as u32;
             let want = max_blocks.min(self.info.block_count - self.current_block);
-            let offset = self.info.header_size as u64
-                + self.current_block as u64 * self.info.block_size as u64;
+            let offset = self.info.header_size as u64 + self.current_block as u64 * self.info.block_size as u64;
             if self.reader_offset != Some(offset) {
                 self.reader.seek(SeekFrom::Start(offset))?;
             }
@@ -218,9 +217,7 @@ impl<R: Read + Seek> HcaDecoder<R> {
         let start_idx = discard as usize * self.info.channel_count as usize;
         let mut num_samples = (samples - discard) as usize;
         // Drop trailing encoder_padding: cap cumulative output at the valid count.
-        let remaining = self
-            .total_valid_samples()
-            .saturating_sub(self.samples_written);
+        let remaining = self.total_valid_samples().saturating_sub(self.samples_written);
         if num_samples as u64 > remaining {
             num_samples = remaining as usize;
         }
@@ -261,9 +258,7 @@ impl<R: Read + Seek> HcaDecoder<R> {
 
         let mut num_samples = (samples - discard) as usize;
         // Drop trailing encoder_padding: cap cumulative output at the valid count.
-        let remaining = self
-            .total_valid_samples()
-            .saturating_sub(self.samples_written);
+        let remaining = self.total_valid_samples().saturating_sub(self.samples_written);
         if num_samples as u64 > remaining {
             num_samples = remaining as usize;
         }
@@ -326,8 +321,7 @@ impl<R: Read + Seek> HcaDecoder<R> {
     pub fn seek(&mut self, sample_num: u32) {
         let target_sample = sample_num + self.info.encoder_delay;
         let loop_start_block = target_sample / self.info.samples_per_block as u32;
-        let loop_start_delay =
-            target_sample - (loop_start_block * self.info.samples_per_block as u32);
+        let loop_start_delay = target_sample - (loop_start_block * self.info.samples_per_block as u32);
 
         self.current_block = loop_start_block;
         self.current_delay = loop_start_delay as i32;
@@ -365,8 +359,7 @@ impl<R: Read + Seek> HcaDecoder<R> {
         self.set_encryption_key(kt.key, kt.subkey);
 
         while test_frames < HCA_KEY_MAX_TEST_FRAMES && current_frame < self.info.block_count {
-            let (score, should_break, new_offset) =
-                self.test_single_frame(kt, offset, blank_frames);
+            let (score, should_break, new_offset) = self.test_single_frame(kt, offset, blank_frames);
             offset = new_offset;
 
             if should_break {
@@ -397,12 +390,7 @@ impl<R: Read + Seek> HcaDecoder<R> {
         finalize_score(total_score, test_frames)
     }
 
-    fn test_single_frame(
-        &mut self,
-        kt: &mut KeyTest,
-        offset: u32,
-        _blank_frames: i32,
-    ) -> (i32, bool, u32) {
+    fn test_single_frame(&mut self, kt: &mut KeyTest, offset: u32, _blank_frames: i32) -> (i32, bool, u32) {
         if self.reader.seek(SeekFrom::Start(offset as u64)).is_err() {
             return (-1, false, offset);
         }
@@ -490,11 +478,7 @@ impl<R: Read + Seek> HcaDecoder<R> {
     ///
     /// Falls back to the serial `decode_to_wav` when `threads <= 1` or when
     /// the file is not block-parallelizable (HCA v3 with noise reconstruction).
-    pub fn decode_to_wav_parallel<W: Write>(
-        &mut self,
-        w: &mut W,
-        threads: usize,
-    ) -> Result<(), HcaDecoderError> {
+    pub fn decode_to_wav_parallel<W: Write>(&mut self, w: &mut W, threads: usize) -> Result<(), HcaDecoderError> {
         use std::sync::mpsc::sync_channel;
 
         if threads <= 1 || !self.handle.is_block_parallelizable() {
@@ -514,8 +498,7 @@ impl<R: Read + Seek> HcaDecoder<R> {
 
         // Load the whole audio region; workers slice blocks out of it.
         let mut data = vec![0u8; block_count * block_size];
-        self.reader
-            .seek(SeekFrom::Start(self.info.header_size as u64))?;
+        self.reader.seek(SeekFrom::Start(self.info.header_size as u64))?;
         self.reader_offset = None;
         self.reader.read_exact(&mut data)?;
 
@@ -588,15 +571,9 @@ impl<R: Read + Seek> HcaDecoder<R> {
         }
         let spb = self.info.samples_per_block as u32;
         let delay = self.info.encoder_delay;
-        let start = (self.info.loop_start_block * spb)
-            .saturating_add(self.info.loop_start_delay)
-            .saturating_sub(delay);
-        let end = (self.info.loop_end_block * spb)
-            .saturating_add(spb.saturating_sub(self.info.loop_end_padding))
-            .saturating_sub(delay);
-        let sample_period = 1_000_000_000u32
-            .checked_div(self.info.sampling_rate)
-            .unwrap_or(0);
+        let start = (self.info.loop_start_block * spb).saturating_add(self.info.loop_start_delay).saturating_sub(delay);
+        let end = (self.info.loop_end_block * spb).saturating_add(spb.saturating_sub(self.info.loop_end_padding)).saturating_sub(delay);
+        let sample_period = 1_000_000_000u32.checked_div(self.info.sampling_rate).unwrap_or(0);
         let mut c = Vec::with_capacity(68);
         c.extend_from_slice(b"smpl");
         c.extend_from_slice(&60u32.to_le_bytes()); // chunk body size
@@ -689,11 +666,7 @@ fn run_decode_worker(args: DecodeWorkerArgs<'_>) {
     }
 }
 
-fn write_ordered_chunks<W: Write>(
-    writer: &mut W,
-    receiver: &Receiver<(usize, Result<Vec<u8>, HcaError>)>,
-    num_chunks: usize,
-) -> Result<(), HcaDecoderError> {
+fn write_ordered_chunks<W: Write>(writer: &mut W, receiver: &Receiver<(usize, Result<Vec<u8>, HcaError>)>, num_chunks: usize) -> Result<(), HcaDecoderError> {
     let mut pending = std::collections::BTreeMap::new();
     for expected in 0..num_chunks {
         let bytes = receive_expected_chunk(receiver, &mut pending, expected)?;
@@ -703,17 +676,13 @@ fn write_ordered_chunks<W: Write>(
 }
 
 fn receive_expected_chunk(
-    receiver: &Receiver<(usize, Result<Vec<u8>, HcaError>)>,
-    pending: &mut std::collections::BTreeMap<usize, Vec<u8>>,
-    expected: usize,
+    receiver: &Receiver<(usize, Result<Vec<u8>, HcaError>)>, pending: &mut std::collections::BTreeMap<usize, Vec<u8>>, expected: usize,
 ) -> Result<Vec<u8>, HcaDecoderError> {
     if let Some(bytes) = pending.remove(&expected) {
         return Ok(bytes);
     }
     loop {
-        let (chunk, payload) = receiver
-            .recv()
-            .map_err(|_| HcaDecoderError::Hca(HcaError::InvalidParams))?;
+        let (chunk, payload) = receiver.recv().map_err(|_| HcaDecoderError::Hca(HcaError::InvalidParams))?;
         let bytes = payload?;
         if chunk == expected {
             return Ok(bytes);
@@ -735,8 +704,7 @@ fn decode_chunk_pcm(mut a: DecodeChunkArgs<'_>) -> Result<Vec<u8>, HcaError> {
 
     let mut wave2 = [0f32; 128];
     for block in a.lo..a.hi {
-        a.block
-            .copy_from_slice(&a.data[block * a.block_size..(block + 1) * a.block_size]);
+        a.block.copy_from_slice(&a.data[block * a.block_size..(block + 1) * a.block_size]);
         a.hca.decode_block_dct(a.block, a.dct)?;
         decode_chunk_block(&mut a, &mut wave2);
         append_trimmed_pcm(&mut a, block, &mut bytes);
@@ -753,8 +721,7 @@ fn seed_chunk_overlap(a: &mut DecodeChunkArgs<'_>) -> Result<(), HcaError> {
     }
 
     let block = a.lo - 1;
-    a.block
-        .copy_from_slice(&a.data[block * a.block_size..(block + 1) * a.block_size]);
+    a.block.copy_from_slice(&a.data[block * a.block_size..(block + 1) * a.block_size]);
     a.hca.decode_block_dct(a.block, a.dct)?;
     for (channel, previous) in a.prev.iter_mut().enumerate() {
         let start = channel * a.samples_per_block + (HCA_SUBFRAMES - 1) * 128;
@@ -774,23 +741,14 @@ fn decode_chunk_block(a: &mut DecodeChunkArgs<'_>, wave2: &mut [f32; 128]) {
     }
 }
 
-fn decode_stereo_subframe(
-    a: &mut DecodeChunkArgs<'_>,
-    subframe: usize,
-    right_wave: &mut [f32; 128],
-) {
+fn decode_stereo_subframe(a: &mut DecodeChunkArgs<'_>, subframe: usize, right_wave: &mut [f32; 128]) {
     let left_dct: &[f32; 128] = a.dct[subframe * 128..][..128].try_into().unwrap();
     let right_start = a.samples_per_block + subframe * 128;
     let right_dct: &[f32; 128] = a.dct[right_start..][..128].try_into().unwrap();
     imdct_overlap(left_dct, &mut a.prev[0], a.wave);
     imdct_overlap(right_dct, &mut a.prev[1], right_wave);
     let output = &mut a.pcm[subframe * 256..(subframe + 1) * 256];
-    for (pair, (&left, &right)) in output
-        .as_chunks_mut::<2>()
-        .0
-        .iter_mut()
-        .zip(a.wave.iter().zip(right_wave.iter()))
-    {
+    for (pair, (&left, &right)) in output.as_chunks_mut::<2>().0.iter_mut().zip(a.wave.iter().zip(right_wave.iter())) {
         pair[0] = pcm_f32_to_i16(left);
         pair[1] = pcm_f32_to_i16(right);
     }
@@ -812,43 +770,25 @@ fn append_trimmed_pcm(a: &mut DecodeChunkArgs<'_>, block: usize, bytes: &mut Vec
     let samples_per_block = a.samples_per_block as u64;
     let block_start = block as u64 * samples_per_block;
     let keep_start = a.delay.saturating_sub(block_start).min(samples_per_block) as usize;
-    let keep_end = (a.delay + a.total_valid)
-        .saturating_sub(block_start)
-        .min(samples_per_block) as usize;
+    let keep_end = (a.delay + a.total_valid).saturating_sub(block_start).min(samples_per_block) as usize;
     if keep_end <= keep_start {
         return;
     }
-    write_pcm_i16_le(
-        bytes,
-        &a.pcm[keep_start * a.channels..keep_end * a.channels],
-        a.scratch,
-    )
-    .expect("Vec write");
+    write_pcm_i16_le(bytes, &a.pcm[keep_start * a.channels..keep_end * a.channels], a.scratch).expect("Vec write");
 }
 
 #[cfg(target_endian = "little")]
-fn write_pcm_i16_le<W: Write>(
-    writer: &mut W,
-    samples: &[i16],
-    _scratch: &mut [u8],
-) -> io::Result<()> {
+fn write_pcm_i16_le<W: Write>(writer: &mut W, samples: &[i16], _scratch: &mut [u8]) -> io::Result<()> {
     let bytes = unsafe {
         // SAFETY: i16 is a plain integer type, and on little-endian targets its
         // in-memory representation is exactly the little-endian PCM byte order.
-        std::slice::from_raw_parts(
-            samples.as_ptr().cast::<u8>(),
-            std::mem::size_of_val(samples),
-        )
+        std::slice::from_raw_parts(samples.as_ptr().cast::<u8>(), std::mem::size_of_val(samples))
     };
     writer.write_all(bytes)
 }
 
 #[cfg(not(target_endian = "little"))]
-fn write_pcm_i16_le<W: Write>(
-    writer: &mut W,
-    samples: &[i16],
-    scratch: &mut [u8],
-) -> io::Result<()> {
+fn write_pcm_i16_le<W: Write>(writer: &mut W, samples: &[i16], scratch: &mut [u8]) -> io::Result<()> {
     let byte_len = samples.len() * 2;
     for (chunk, &sample) in scratch[..byte_len].chunks_exact_mut(2).zip(samples) {
         chunk.copy_from_slice(&sample.to_le_bytes());
@@ -983,10 +923,7 @@ mod tests {
         assert!(decoder.info().block_count >= 7);
 
         let mut too_small = vec![0i16; decoder.info().samples_per_block - 1];
-        assert!(matches!(
-            decoder.decode_frame_i16(&mut too_small),
-            Err(HcaDecoderError::InvalidSampleRange)
-        ));
+        assert!(matches!(decoder.decode_frame_i16(&mut too_small), Err(HcaDecoderError::InvalidSampleRange)));
 
         let (_, frames) = decoder.decode_frame().unwrap();
         assert!(frames <= decoder.info().samples_per_block);
@@ -1020,14 +957,8 @@ mod tests {
         let mut file_decoder = HcaDecoder::from_file(temp.path().to_str().unwrap()).unwrap();
         assert_eq!(file_decoder.decode_all().unwrap().len(), all.len());
 
-        assert!(matches!(
-            HcaDecoder::from_reader(Cursor::new(b"not hca!".to_vec())),
-            Err(HcaDecoderError::InvalidHeader)
-        ));
-        assert!(matches!(
-            HcaDecoder::from_reader(Cursor::new(vec![0; 2])),
-            Err(HcaDecoderError::Io(_))
-        ));
+        assert!(matches!(HcaDecoder::from_reader(Cursor::new(b"not hca!".to_vec())), Err(HcaDecoderError::InvalidHeader)));
+        assert!(matches!(HcaDecoder::from_reader(Cursor::new(vec![0; 2])), Err(HcaDecoderError::Io(_))));
     }
 
     #[test]
@@ -1035,10 +966,7 @@ mod tests {
         let key = 0x1234_5678_90ab_cdef;
         let data = encoded_hca(Some(key));
         let mut decoder = HcaDecoder::from_reader(Cursor::new(data)).unwrap();
-        let mut key_test = KeyTest {
-            key,
-            ..Default::default()
-        };
+        let mut key_test = KeyTest { key, ..Default::default() };
         decoder.test_key(&mut key_test);
         assert!(key_test.start_offset >= decoder.info().header_size);
         assert_eq!(key_test.best_key, key);

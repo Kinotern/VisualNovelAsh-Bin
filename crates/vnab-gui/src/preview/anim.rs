@@ -22,10 +22,14 @@ pub fn program_of(body: &Body) -> Result<Option<(Animation, bool)>> {
         Body::Animation { anim, frames } => (anim.clone(), true, frames.len()),
         Body::Image(frames) if frames.len() > 1 && frames.iter().any(|f| f.delay_ms > 0) => {
             let steps = frames.iter().enumerate().map(|(i, f)| AnimStep { frame: Some(i), ticks: f.delay_ms }).collect();
-            (Animation { steps, ticks_per_second: 1000.0, looping: false, loop_from: 0 }, false, frames.len())
+            (Animation { audio: None, steps, ticks_per_second: 1000.0, looping: false, loop_from: 0 }, false, frames.len())
         }
         _ => return Ok(None),
     };
+    validated(anim, real, frames)
+}
+
+fn validated(anim: Animation, real: bool, frames: usize) -> Result<Option<(Animation, bool)>> {
     let tps = anim.ticks_per_second;
     ensure!(tps.is_finite() && tps > 0.0, "{}", trf!("动画程序的每秒 tick 数是 {tps}", "The animation program runs at {tps} ticks per second"));
     if let Some((i, f)) = anim.steps.iter().enumerate().find_map(|(i, s)| s.frame.filter(|f| *f >= frames).map(|f| (i, f))) {
@@ -39,7 +43,6 @@ pub fn program_of(body: &Body) -> Result<Option<(Animation, bool)>> {
 }
 
 /// 动画预览的播放时钟状态。
-#[derive(Debug, Clone)]
 pub struct Clock {
     pub program: Option<Animation>,
     /// 程序是否来自引擎自身（界面显示为“步 k/N”）；`false` 表示由逐帧时长生成。
@@ -64,12 +67,24 @@ pub struct Clock {
     pub loop_all: bool,
     /// 当前步骤/帧已累计停留的秒数。
     acc: f64,
+    sound: Option<vnab_media::audio::Player>,
+    sound_failed: bool,
+    elapsed: f64,
+    boundaries: Vec<f64>,
 }
 
 impl Clock {
     #[must_use]
     pub fn new(body: &Body, frames: usize, autoplay: bool, fps: f64, loop_all: bool) -> Self {
-        let (program, real, problem) = match program_of(body) {
+        Self::with_program(program_of(body), frames, autoplay, fps, loop_all)
+    }
+
+    pub fn from_animation(anim: Animation, frames: usize, autoplay: bool, fps: f64, loop_all: bool) -> Self {
+        Self::with_program(validated(anim, true, frames), frames, autoplay, fps, loop_all)
+    }
+
+    fn with_program(program: Result<Option<(Animation, bool)>>, frames: usize, autoplay: bool, fps: f64, loop_all: bool) -> Self {
+        let (program, real, problem) = match program {
             Ok(Some((p, real))) => (Some(p), real, None),
             Ok(None) => (None, false, None),
             Err(e) => (None, false, Some(format!("{e:#}"))),
@@ -88,7 +103,34 @@ impl Clock {
             fps: fps.clamp(FPS_MIN, FPS_MAX),
             loop_all,
             acc: 0.0,
+            sound: None,
+            sound_failed: false,
+            elapsed: 0.,
+            boundaries: vec![],
         };
+        if let Some(p) = c.program.as_mut()
+            && let Some(a) = p.audio.as_ref()
+        {
+            let mut ticks = 0u64;
+            let hz = p.ticks_per_second;
+            c.boundaries.push(0.);
+            for st in &p.steps {
+                ticks += u64::from(st.ticks);
+                c.boundaries.push(ticks as f64 / hz);
+            }
+            let ok = (8_000..=192_000).contains(&a.rate)
+                && (1..=2).contains(&a.channels.len())
+                && a.frames() > 0
+                && a.loop_range.is_none()
+                && a.channels.iter().all(|ch| ch.len() == a.frames() && ch.iter().all(|s| s.is_finite()))
+                && (a.seconds() - c.boundaries.last().copied().unwrap_or(0.)).abs() <= 1. / f64::from(a.rate.max(1))
+                && p.loop_from == 0;
+            if !ok {
+                p.audio = None;
+                c.boundaries.clear();
+                c.problem = Some(tr!("动画音轨与时序不匹配", "Animation audio does not match its timeline").into());
+            }
+        }
         c.apply_step();
         // 自动播放只按游戏的时序（引擎的程序、各帧的时长）；引擎没给时长的帧不自己挑一个帧率去放，等用户按“手动帧率”播放。
         c.playing = autoplay && c.program.is_some();
@@ -173,8 +215,101 @@ impl Clock {
         true
     }
 
+    pub fn synced(&self) -> bool {
+        !self.boundaries.is_empty()
+    }
+    pub fn time(&self) -> f64 {
+        self.elapsed
+    }
+    pub fn duration(&self) -> f64 {
+        self.boundaries.last().copied().unwrap_or(0.)
+    }
+    pub fn timeline_position(&self) -> f32 {
+        if self.duration() > 0. { (self.elapsed / self.duration()) as f32 } else { 0. }
+    }
+    fn position_at(&mut self, t: f64) {
+        self.elapsed = t.clamp(0., self.duration());
+        self.step = self.boundaries.partition_point(|&s| s <= self.elapsed).saturating_sub(1).min(self.steps().saturating_sub(1));
+        self.acc = self.elapsed - self.boundaries[self.step];
+        self.apply_step();
+    }
+    fn move_to(&mut self, seconds: f64) {
+        if let Some(p) = &self.sound {
+            p.seek(seconds);
+            p.take_ended();
+        }
+        self.position_at(seconds);
+    }
+    pub fn seek_fraction(&mut self, frac: f64) {
+        if self.synced() {
+            self.set_playing(false);
+            self.move_to(frac.clamp(0., 1.) * self.duration());
+        }
+    }
+    pub fn set_playing(&mut self, on: bool) {
+        if !self.synced() {
+            self.playing = on;
+            return;
+        }
+        if on && !self.playing && self.elapsed >= self.duration() {
+            self.move_to(0.);
+        }
+        if let Some(p) = &self.sound {
+            if on {
+                p.set_looping(self.looping());
+            }
+            p.set_transport_playing(on);
+            if !on && self.playing {
+                self.position_at(p.seconds());
+            }
+        }
+        self.playing = on;
+    }
+    fn sync_advance(&mut self, dt: f64) -> bool {
+        if !self.playing {
+            return false;
+        }
+        if self.sound.is_none() && !self.sound_failed {
+            let pending = self.program.as_ref().and_then(|a| a.audio.clone());
+            if let Some(a) = pending {
+                match vnab_media::audio::Player::new(a) {
+                    Ok(player) => {
+                        player.seek(self.elapsed);
+                        player.set_looping(self.looping());
+                        player.set_transport_playing(true);
+                        self.sound = Some(player);
+                    }
+                    Err(e) => {
+                        self.sound_failed = true;
+                        self.problem = Some(trf!("无法播放音效：{e:#}", "Cannot play animation audio: {e:#}"));
+                    }
+                }
+            }
+        }
+        let looping = self.looping();
+        let at = if let Some(p) = &self.sound {
+            p.set_looping(looping);
+            // A different producer can round the waveform to the nearest sample.
+            // EOF still means the last visual step, not an indefinitely running timer.
+            let at = p.seconds();
+            if !looping && p.take_ended() && (self.duration() - at).abs() < 0.001 { self.duration() } else { at }
+        } else if looping {
+            (self.elapsed + dt.clamp(0., 1.)).rem_euclid(self.duration())
+        } else {
+            self.elapsed + dt.clamp(0., 1.)
+        };
+        self.position_at(at);
+        if !looping && self.elapsed >= self.duration() {
+            self.set_playing(false);
+        }
+        true // also redraw the time label when two steps have the same picture
+    }
+
     /// 推进 `dt` 秒，返回画面是否发生变化。
     pub fn advance(&mut self, dt: f64) -> bool {
+        if self.synced() {
+            return self.sync_advance(dt);
+        }
         if !self.playing || !self.animated() {
             return false;
         }
@@ -206,6 +341,10 @@ impl Clock {
 
     /// 切换播放/暂停；停在末尾后再次播放则从头开始。
     pub fn toggle(&mut self) {
+        if self.synced() {
+            self.set_playing(!self.playing);
+            return;
+        }
         if self.playing {
             self.playing = false;
             return;
@@ -222,6 +361,11 @@ impl Clock {
     /// 跳转到步骤 `s` 并暂停。
     pub fn goto_step(&mut self, s: usize) {
         if s < self.steps() {
+            if self.synced() {
+                self.set_playing(false);
+                self.move_to(self.boundaries[s]);
+                return;
+            }
             self.step = s;
             self.acc = 0.0;
             self.playing = false;
@@ -232,6 +376,12 @@ impl Clock {
     /// 跳转到帧 `f` 并暂停；程序模式下定位到首个展示该帧的步骤。
     pub fn goto_frame(&mut self, f: usize) {
         if f >= self.frames {
+            return;
+        }
+        if self.synced() {
+            if let Some(i) = self.program.as_ref().and_then(|p| p.steps.iter().position(|s| s.frame == Some(f))) {
+                self.goto_step(i);
+            }
             return;
         }
         self.frame = f;
@@ -254,6 +404,9 @@ impl Clock {
     }
 
     pub fn set_by_program(&mut self, on: bool) {
+        if self.synced() {
+            return;
+        }
         self.by_program = on;
         self.acc = 0.0;
         self.apply_step();
@@ -261,6 +414,10 @@ impl Clock {
 
     /// 重置为按动画程序 1× 倍速并回到第 0 步。
     pub fn reset(&mut self) {
+        if self.synced() {
+            self.move_to(0.);
+            return;
+        }
         self.by_program = true;
         self.speed = 1.0;
         self.step = 0;
@@ -320,7 +477,7 @@ mod tests {
     fn body(steps: &[(Option<usize>, u32)], looping: bool, frames: usize) -> Body {
         let frames = (0..frames).map(|_| Frame { width: 1, height: 1, channels: 4, pixels: vec![0; 4], delay_ms: 0 }).collect();
         let steps = steps.iter().map(|&(frame, ticks)| AnimStep { frame, ticks }).collect();
-        Body::Animation { frames, anim: Animation { steps, ticks_per_second: 10.0, looping, loop_from: 0 } }
+        Body::Animation { frames, anim: Animation { audio: None, steps, ticks_per_second: 10.0, looping, loop_from: 0 } }
     }
 
     #[test]
@@ -418,6 +575,34 @@ mod tests {
             anim.ticks_per_second = 0.0;
         }
         assert!(program_of(&bad).is_err());
+    }
+
+    #[test]
+    fn synced_pause_seek_and_replay() {
+        let mut b = body(&[(Some(0), 1), (Some(0), 2), (Some(1), 1)], false, 2);
+        let Body::Animation { anim, .. } = &mut b else { unreachable!() };
+        anim.audio = Some(std::sync::Arc::new(vnab_core::browse::Audio { rate: 48000, channels: vec![vec![0.; 19200]], loop_range: None }));
+        let mut c = Clock::new(&b, 2, false, 12., false);
+        assert!(c.synced());
+        c.sound_failed = true; // wall-clock fallback without opening a device
+        c.toggle();
+        c.advance(0.21);
+        assert_eq!((c.step, c.frame, c.playing), (1, 0, true));
+        c.toggle();
+        assert!(!c.advance(0.2));
+        assert!((c.time() - 0.21).abs() < 1e-12);
+        c.seek_fraction(0.875);
+        assert_eq!((c.step, c.frame, c.playing), (2, 1, false));
+        c.toggle();
+        c.advance(0.02);
+        assert!((c.time() - 0.37).abs() < 1e-12); // last frame, not yet at EOF
+        c.advance(0.2);
+        assert!(!c.playing && c.time() == 0.4);
+        c.toggle();
+        assert_eq!((c.time(), c.step, c.frame, c.playing), (0., 0, 0, true));
+        c.seek_fraction(0.5);
+        c.seek_fraction(0.25);
+        assert_eq!((c.time(), c.step, c.playing), (0.1, 1, false));
     }
 
     #[test]

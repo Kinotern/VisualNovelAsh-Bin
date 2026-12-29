@@ -1,7 +1,7 @@
 //! 字体预览（“阅读”页）：用字体本身渲染示例语句（多个字号）、可编辑的自定义示例、常用字符表、Unicode 区块覆盖、
 //! name 表、cmap 子表、可变字体轴、表目录；属性（家族名、版本、字重……）放进预览的属性区。
 //!
-//! - 按内容头认（[`vnab_media::font::sniff`]），不看扩展名，引擎不用管：引擎给的是二进制（十六进制）预览时，宿主
+//! - 按内容头认（[`vnab_media::font::sniff`]），原始字体不看扩展名；UE 的 .ufont 另校验封装长度：引擎给的是二进制（十六进制）预览时，宿主
 //!   看字节是不是字体。读在解码线程里做（[`analyze`]），坏的字体是错误（阅读页写原因，控制台记一行）。
 //! - 字体从内存交给 GPUI 的文字系统（DirectWrite 的内存字体），不安装到系统、不写临时文件。交过去的是这个字体
 //!   自己的表、name 表换成独一无二的家族名（[`vnab_media::font::Face::display_font`]），所以不会和系统里同名的
@@ -93,8 +93,8 @@ pub fn analyze(content: &Content) -> Option<Arc<Analysis>> {
     if !matches!(content.body, Body::Text { .. } | Body::Info(_)) || content.edit.is_some() {
         return None;
     }
-    font::sniff(&content.bytes)?;
-    Some(Arc::new(font::read(content.bytes.clone()).map(AnalyzedFont::from_file).map_err(|e| format!("{e:#}"))))
+    let bytes = font::preview_bytes(&content.name, &content.bytes)?;
+    Some(Arc::new(font::read(bytes).map(AnalyzedFont::from_file).map_err(|e| format!("{e:#}"))))
 }
 
 /// 字符网格每行字符数（用于 `scrollbar::list` 按行虚拟化常用汉字表）。
@@ -1047,5 +1047,15 @@ mod tests {
         assert!(!face0.info.is_empty());
         let taken = face0.display_bytes.lock().ok().and_then(|mut g| g.take());
         assert!(taken.as_ref().is_some_and(|b| !b.is_empty()));
+
+        let mut wrapped = (content.bytes.len() as u32).to_le_bytes().to_vec();
+        wrapped.extend_from_slice(&content.bytes);
+        wrapped.extend_from_slice(&[0; 4]);
+        let mut ue = Content { name: "face.ufont".into(), bytes: Arc::new(wrapped), ..content };
+        let original_size = ue.bytes.len();
+        assert!(analyze(&ue).is_some_and(|a| a.is_ok()));
+        assert_eq!(ue.bytes.len(), original_size);
+        Arc::make_mut(&mut ue.bytes).pop();
+        assert!(analyze(&ue).is_none());
     }
 }

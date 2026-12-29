@@ -11,6 +11,12 @@ impl Reader<'_> {
         ensure!(self.at <= self.data.len(), "truncated Sprite");
         Ok(())
     }
+    fn bytes(&mut self, n: usize) -> Result<Vec<u8>> {
+        let end = self.at.checked_add(n).context("Sprite byte range overflow")?;
+        let data = self.data.get(self.at..end).context("Sprite byte range truncated")?.to_vec();
+        self.skip(n)?;
+        Ok(data)
+    }
     fn u32(&mut self) -> Result<u32> {
         let n = u32::from_le_bytes(self.data.get(self.at..self.at + 4).context("Sprite u32 truncated")?.try_into()?);
         self.skip(4)?;
@@ -58,7 +64,12 @@ pub(crate) fn parse(raw: &[u8]) -> Result<Value> {
     let mut r = Reader { data: raw, at: 0 };
     let name = r.string()?;
     let rect = r.rect()?;
-    r.skip(8 + 16 + 4 + 8 + 4 + 1)?;
+    r.skip(8 + 16)?;
+    let pixels_to_units = f32::from_bits(r.u32()?);
+    let pivot_x = f32::from_bits(r.u32()?);
+    let pivot_y = f32::from_bits(r.u32()?);
+    ensure!(pixels_to_units.is_finite() && pixels_to_units > 0. && pivot_x.is_finite() && pivot_y.is_finite(), "invalid Sprite geometry");
+    r.skip(4 + 1)?;
     r.align()?;
     r.skip(24)?;
     let tags = r.count(4)?;
@@ -68,23 +79,61 @@ pub(crate) fn parse(raw: &[u8]) -> Result<Value> {
     let atlas = r.ptr()?;
     let texture = r.ptr()?;
     r.ptr()?;
-    r.array(48)?;
-    r.array(1)?;
+    let sub_count = r.count(48)?;
+    let mut meshes = Vec::new();
+    for _ in 0..sub_count {
+        let mut fields = Vec::new();
+        for name in ["firstByte", "indexCount", "topology", "baseVertex", "firstVertex", "vertexCount"] {
+            fields.push((name, Value::UInt(u64::from(r.u32()?))));
+        }
+        r.skip(24)?;
+        meshes.push(obj(fields));
+    }
+    let n = r.count(1)?;
+    let indices = r.bytes(n)?;
     r.align()?;
-    r.u32()?;
-    r.array(4)?;
-    r.array(1)?;
+    let vertex_count = r.u32()?;
+    let n = r.count(4)?;
+    let mut channels = Vec::new();
+    for _ in 0..n {
+        let bytes = r.bytes(4)?;
+        channels.push(obj(["stream", "offset", "format", "dimension"].into_iter().zip(bytes).map(|(k, v)| (k, Value::UInt(u64::from(v)))).collect()));
+    }
+    let n = r.count(1)?;
+    let vertices = r.bytes(n)?;
     r.align()?;
     r.array(64)?;
     let texture_rect = r.rect()?;
-    r.skip(16)?;
+    let offset_x = f32::from_bits(r.u32()?);
+    let offset_y = f32::from_bits(r.u32()?);
+    r.skip(8)?;
     let settings = r.u32()?;
     r.skip(20)?;
     Ok(obj(vec![
         ("m_Name", Value::Str(name)),
         ("m_Rect", rect),
+        ("m_PixelsToUnits", Value::Float(pixels_to_units)),
+        ("m_Pivot", obj(vec![("x", Value::Float(pivot_x)), ("y", Value::Float(pivot_y))])),
         ("m_SpriteAtlas", atlas),
-        ("m_RD", obj(vec![("texture", texture), ("textureRect", texture_rect), ("settingsRaw", Value::UInt(settings as u64))])),
+        (
+            "m_RD",
+            obj(vec![
+                ("texture", texture),
+                ("m_SubMeshes", Value::Arr(meshes)),
+                ("m_IndexBuffer", Value::Bytes(indices)),
+                (
+                    "m_VertexData",
+                    obj(vec![
+                        ("m_VertexCount", Value::UInt(u64::from(vertex_count))),
+                        ("m_Channels", Value::Arr(channels)),
+                        ("m_DataSize", Value::Bytes(vertices)),
+                    ]),
+                ),
+                ("textureRect", texture_rect),
+                ("textureRectOffset", obj(vec![("x", Value::Float(offset_x)), ("y", Value::Float(offset_y))])),
+                ("settingsRaw", Value::UInt(settings as u64)),
+            ]),
+        ),
     ]))
 }
 #[cfg(test)]
@@ -92,5 +141,8 @@ mod tests {
     #[test]
     fn rejects_truncated() {
         assert!(super::parse(&[0; 4]).is_err());
+        let mut r = super::Reader { data: &[1; 8], at: 7 };
+        assert!(r.bytes(2).is_err());
+        assert_eq!(r.at, 7);
     }
 }

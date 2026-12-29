@@ -63,6 +63,12 @@ impl Engine for NvlUnityEngine {
     fn layout_evidence(&self, root: &Path) -> Result<Option<String>> {
         Ok(resource_dir(root).map(|(title, _)| format!("{title} · Unity")))
     }
+    fn local_layout_evidence(&self, root: &Path) -> Result<Option<String>> {
+        self.layout_evidence(root)
+    }
+    fn supersedes(&self) -> Option<&'static str> {
+        Some("unity")
+    }
     fn subdirs(&self) -> &'static [&'static str] {
         &["tinysnow_data", "epiphyllum_data", "dreamending_data"]
     }

@@ -53,9 +53,21 @@ fn shelf_dir(shelf: Shelf) -> &'static str {
 }
 
 fn group_label(name: &str) -> String {
+    if let Some(character) = name.strip_prefix("characters/").or_else(|| name.strip_prefix("cg/")) {
+        return character.to_owned();
+    }
+
     match name {
         "thumbnails" => tr!("鉴赏缩略图", "Gallery thumbnails").into(),
         "backgrounds" => tr!("背景", "Backgrounds").into(),
+        "minigame_illustrations" => tr!("小游戏插图", "Minigame illustrations").into(),
+        "credits" => tr!("片尾素材", "Credits").into(),
+        "effects" => tr!("遮罩与效果", "Masks and effects").into(),
+        "scene_overlays" => tr!("事件覆盖素材", "Event overlays").into(),
+        "cg_unverified" => tr!("CG 部件与待核实素材", "CG parts and unverified assets").into(),
+        "character_unverified" => tr!("角色目录的其他素材", "Other character-directory assets").into(),
+        "skeleton_atlases" => tr!("骨骼图集", "Skeleton atlases").into(),
+        "characters" => tr!("角色立绘", "Characters").into(),
         "ui" => tr!("界面素材", "UI assets").into(),
         "misc" => tr!("其他素材", "Other assets").into(),
         _ => name.to_owned(),
@@ -65,6 +77,15 @@ fn group_label(name: &str) -> String {
 impl UnityGallery {
     pub fn build(game: &UnityGame, task: &Task) -> Result<Self> {
         let (title, dir) = (game.adapter.resource_dir)(game.root()).context("未找到该游戏的 Unity 资源目录")?;
+        Self::build_classified(game, task, |parsed, _node, _index, name, class_id| Ok((game.adapter.classify)(title, &dir, &parsed.path, name, class_id)))
+    }
+
+    /// Game-specific classification can use exact object IDs and logical resource maps.
+    /// The default builder and other adapters retain their existing classification policy.
+    pub fn build_classified(
+        game: &UnityGame, task: &Task, mut classify: impl FnMut(&Arc<Parsed>, usize, usize, &str, i32) -> Result<(Shelf, String)>,
+    ) -> Result<Self> {
+        let (title, _dir) = (game.adapter.resource_dir)(game.root()).context("未找到该游戏的 Unity 资源目录")?;
         let plain = game.adapter.include_textures;
         let paths = (game.adapter.gallery_paths)(game.root(), task)?;
         let mut sources = Vec::new();
@@ -74,6 +95,12 @@ impl UnityGallery {
         let mut backgrounds = Vec::new();
         for path in paths {
             task.check()?;
+            // Unity's editor-supplied shaders/default textures have a separate serialization version.
+            // Keep them browsable as containers, outside a game's artwork gallery.
+            if path.file_name().is_some_and(|n| n == "unity_builtin_extra" || n == "unity default resources") {
+                continue;
+            }
+
             let nodes = if crate::game::is_bundle(&path, game.adapter.crypto) {
                 let bundle = Bundle::open(&path, game.adapter.crypto).with_context(|| path.display().to_string())?;
                 ensure!(plain || bundle.profile_name == title, "resource profile mismatch");
@@ -110,7 +137,7 @@ impl UnityGallery {
                         }
                     }
 
-                    let (shelf, group_name) = (game.adapter.classify)(title, &dir, &path, &name, class_id);
+                    let (shelf, group_name) = classify(&parsed, node, index, &name, class_id)?;
                     let group = format!("{}:{group_name}", shelf_dir(shelf));
                     let key = format!("sprite:{source}:{index}");
                     buckets.entry((shelf_id(shelf), group_name.clone())).or_default().push((key.clone(), name.clone()));
@@ -141,7 +168,7 @@ impl UnityGallery {
         }
         backgrounds.sort_by(|a, b| a.1.cmp(&b.1));
         ensure!(!records.is_empty(), "Unity 图片资源中没有 Sprite 对象");
-        let stamp = format!("{}-gallery-v4:{}", game.adapter.engine.id(), stamp_parts.join("|"));
+        let stamp = format!("{}-gallery-v6:{}", game.adapter.engine.id(), stamp_parts.join("|"));
         Ok(Self { sources, groups, variants, records, backgrounds, stamp })
     }
 

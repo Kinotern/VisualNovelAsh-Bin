@@ -323,7 +323,7 @@ impl Gallery for ParamsGallery {
         }
         let frames: Vec<Frame> = rendered.frames.iter().map(|f| to_frame(f, 0)).collect::<Result<_>>()?;
         let steps: Vec<AnimStep> = rendered.steps.iter().map(|&(i, ticks)| AnimStep { frame: Some(i), ticks }).collect();
-        let anim = Animation { steps, ticks_per_second: f64::from(crate::pic::program::TICKS_PER_SECOND), looping: true, loop_from: 0 };
+        let anim = Animation { audio: None, steps, ticks_per_second: f64::from(crate::pic::program::TICKS_PER_SECOND), looping: true, loop_from: 0 };
         Ok(Some(GalleryMedia::Animation { frames, anim }))
     }
 

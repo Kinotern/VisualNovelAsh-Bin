@@ -1,0 +1,83 @@
+BEGIN	controlled_original_game_functions	Lua 5.1
+STAGE	system_loadinglua	true		nil	table	table
+WRAPPERS_READY
+STAGE	system_dataloading	true		table	table	table
+CALL	lyc2			:bg/black	
+CALL	lyc2			pc/ja/loading	
+CALL	lyc2			pc/ja/loading	
+STAGE	system_initialize	true		table	table	table
+INITIALIZED	function	function	function	nil	nil
+CONFIG	kcg05_00001	nil	nil	nil
+CONFIG	tci2_m0102	nil	nil	nil
+CONFIG	aci2_m_00003	nil	nil	nil
+CALL	readImage	vnab_read_1	:cg/kcg05_l/	kcg05_l_00001	
+CALL	lyc2			:cg/kcg05_l/kcg05_l_00001	
+READIMAGE_RESULT	baseline	:cg/kcg05_l/kcg05_l_00001	true	
+LAYER	vnab_read_1.t.y.x.p.m.a.a.b.0	3000	2213
+CALL	readImage	vnab_read_2	:cg/tci2_m/	tci2_m0102-1-1	
+CALL	lyc2			:cg/tci2_m/tci2_m_00001	
+CALL	lyc2			:cg/tci2_m/tci2_m_00102	
+READIMAGE_RESULT	baseline_ipt	:cg/tci2_m/tci2_m0102-1-1	true	
+LAYER	vnab_read_2.t.y.x.p.m.a.a.b.0	1353	1620
+CALL	readImage	vnab_read_3	:cg/kcg05/	kcg05_00001	
+CALL	lyc2			:cg/kcg05/kcg05_00001	
+READIMAGE_RESULT	target	:cg/kcg05/kcg05_00001	true	
+LAYER	vnab_read_3.t.y.x.p.m.a.a.b.0	0	0
+CALL	readImage	vnab_read_4	:cg/tci2_m/	tci2_m0102	
+CALL	lyc2			:cg/tci2_m/tci2_m0102	
+READIMAGE_RESULT	target	:cg/tci2_m/tci2_m0102	true	
+LAYER	vnab_read_4.t.y.x.p.m.a.a.b.0	0	0
+CALL	readImage	vnab_read_5	:cg/aci2_m/	aci2_m_00003	
+CALL	lyc2			:cg/aci2_m/aci2_m_00003	
+READIMAGE_RESULT	target	:cg/aci2_m/aci2_m_00003	true	
+LAYER	vnab_read_5.t.y.x.p.m.a.a.b.0	0	0
+CALL	extra_cg_viewer				
+CALL	lyc2			:bg/black	
+CALL	lyc2			:cg/kcg05_l/kcg05_l_00001	
+CGVIEWER_RESULT	kcg05	kcg05_l_00001	true	
+LAYER	600.1.m.a	3000	2213
+CALL	extra_cg_viewer				
+CALL	lyc2			:bg/black	
+CALL	lyc2			:cg/kcg05/kcg05_00001	
+CGVIEWER_RESULT	kcg05	kcg05_00001	true	
+LAYER	600.1.m.a	0	0
+CALL	extra_cg_viewer				
+CALL	lyc2			:bg/black	
+CALL	lyc2			:cg/tci2_m/tci2_m0102	
+CGVIEWER_RESULT	tci2_m	tci2_m0102	true	
+LAYER	600.1.m.a	0	0
+CALL	extra_cg_viewer				
+CALL	lyc2			:bg/black	
+CALL	lyc2			:cg/aci2_m/aci2_m_00003	
+CGVIEWER_RESULT	aci2_m	aci2_m_00003	true	
+LAYER	600.1.m.a	0	0
+CALL	lyc2			:bg/black	
+STAGE	reset_bg	true	
+CALL	readScriptFile	02_c13_trialend			
+AST_LOADED	02_c13_trialend	true	2	block_00000
+AST_BG_RECORD	02_c13_trialend	block_00000	:cg/trialend/	trialend_00000
+CALL	image_view		:cg/trialend/	trialend_00000	
+CALL	readImage	1.0.bx.by.bs.1.bg.1	:cg/trialend/	trialend_00000	
+CALL	lyc2			:cg/trialend/trialend_00000	
+CALL	evset		:cg/trialend/	trialend_00000	trialend
+AST_IMAGE_VIEW_RESULT	trialend_00000	true	
+LAYER	1.0.bx.by.bs.1.bg.1.t.y.x.p.m.a.a.b.0	0	0
+AST_BG_RECORD	02_c13_trialend	block_00000	:cg/trialend/	trialend_00000
+CALL	image_view		:cg/trialend/	trialend_00000	
+CALL	readImage	1.0.bx.by.bs.1.bg.1	:cg/trialend/	trialend_00000	
+CALL	lyc2			:cg/trialend/trialend_00000	
+CALL	evset		:cg/trialend/	trialend_00000	trialend
+AST_IMAGE_VIEW_RESULT	trialend_00000	true	
+LAYER	1.0.bx.by.bs.1.bg.1.t.y.x.p.m.a.a.b.0	0	0
+AST_CASE_RESULT	02_c13_trialend	true	
+CALL	readScriptFile	11_zz11			
+AST_LOADED	11_zz11	true	2	block_00000
+AST_BG_RECORD	11_zz11	0125_00031	:cg/hame_head/	hame_head_00000
+CALL	image_view		:cg/hame_head/	hame_head_00000	
+CALL	readImage	1.0.bx.by.bs.99.bg.99	:cg/hame_head/	hame_head_00000	
+CALL	lyc2			:cg/hame_head/hame_head_00000	
+CALL	evset		:cg/hame_head/	hame_head_00000	hame_head
+AST_IMAGE_VIEW_RESULT	hame_head_00000	true	
+LAYER	1.0.bx.by.bs.99.bg.99.t.y.x.p.m.a.a.b.0	0	0
+AST_CASE_RESULT	11_zz11	true	
+FINISH	all_cases_returned

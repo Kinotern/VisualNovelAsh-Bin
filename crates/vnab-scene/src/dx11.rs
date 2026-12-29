@@ -27,11 +27,14 @@ pub struct Renderer {
     vertex: ID3D11VertexShader,
     pixel: ID3D11PixelShader,
     mask: ID3D11PixelShader,
+    grab_shader: ID3D11PixelShader,
+    grab: ID3D11Texture2D,
+    grab_view: ID3D11ShaderResourceView,
     constants: ID3D11Buffer,
     target: ID3D11Texture2D,
     staging: ID3D11Texture2D,
     rtv: ID3D11RenderTargetView,
-    blend: [ID3D11BlendState; 2],
+    blend: [ID3D11BlendState; 3],
     raster: ID3D11RasterizerState,
     textures: HashMap<String, Uploaded>,
     bytes: usize,
@@ -72,11 +75,18 @@ impl Renderer {
         (self.textures.len(), self.bytes)
     }
     pub fn new(canvas: [u32; 2], max: u32) -> Result<Self> {
-        static SHADERS: OnceLock<Result<[Vec<u8>; 3], String>> = OnceLock::new();
+        static SHADERS: OnceLock<Result<[Vec<u8>; 4], String>> = OnceLock::new();
         let shaders = SHADERS
             .get_or_init(|| {
-                (|| -> Result<_> { Ok([compile(s!("vs"), s!("vs_4_0"))?, compile(s!("ps"), s!("ps_4_0"))?, compile(s!("mask"), s!("ps_4_0"))?]) })()
-                    .map_err(|e| format!("{e:#}"))
+                (|| -> Result<_> {
+                    Ok([
+                        compile(s!("vs"), s!("vs_4_0"))?,
+                        compile(s!("ps"), s!("ps_4_0"))?,
+                        compile(s!("mask"), s!("ps_4_0"))?,
+                        compile(s!("grab"), s!("ps_4_0"))?,
+                    ])
+                })()
+                .map_err(|e| format!("{e:#}"))
             })
             .as_ref()
             .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -109,6 +119,8 @@ impl Renderer {
             device.CreatePixelShader(&shaders[1], None, Some(&mut pixel))?;
             let mut mask = None;
             device.CreatePixelShader(&shaders[2], None, Some(&mut mask))?;
+            let mut grab_shader = None;
+            device.CreatePixelShader(&shaders[3], None, Some(&mut grab_shader))?;
             let mut constants = None;
             device.CreateBuffer(
                 &D3D11_BUFFER_DESC { ByteWidth: 80, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() },
@@ -131,20 +143,26 @@ impl Renderer {
             let target = target.context("no scene target")?;
             let mut rtv = None;
             device.CreateRenderTargetView(&target, None, Some(&mut rtv))?;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE.0 as u32;
+            let mut grab = None;
+            device.CreateTexture2D(&desc, None, Some(&mut grab))?;
+            let grab = grab.context("no grab target")?;
+            let mut grab_view = None;
+            device.CreateShaderResourceView(&grab, None, Some(&mut grab_view))?;
             desc.Usage = D3D11_USAGE_STAGING;
             desc.BindFlags = 0;
             desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
             let mut staging = None;
             device.CreateTexture2D(&desc, None, Some(&mut staging))?;
-            let make_blend = |add| -> Result<ID3D11BlendState> {
+            let make_blend = |mode: u8| -> Result<ID3D11BlendState> {
                 let mut desc = D3D11_BLEND_DESC::default();
                 desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
                     BlendEnable: true.into(),
                     SrcBlend: D3D11_BLEND_SRC_ALPHA,
-                    DestBlend: if add { D3D11_BLEND_ONE } else { D3D11_BLEND_INV_SRC_ALPHA },
+                    DestBlend: if mode == 1 { D3D11_BLEND_ONE } else { D3D11_BLEND_INV_SRC_ALPHA },
                     BlendOp: D3D11_BLEND_OP_ADD,
-                    SrcBlendAlpha: if add { D3D11_BLEND_SRC_ALPHA } else { D3D11_BLEND_ONE },
-                    DestBlendAlpha: if add { D3D11_BLEND_ONE } else { D3D11_BLEND_INV_SRC_ALPHA },
+                    SrcBlendAlpha: if mode != 0 { D3D11_BLEND_SRC_ALPHA } else { D3D11_BLEND_ONE },
+                    DestBlendAlpha: if mode == 1 { D3D11_BLEND_ONE } else { D3D11_BLEND_INV_SRC_ALPHA },
                     BlendOpAlpha: D3D11_BLEND_OP_ADD,
                     RenderTargetWriteMask: 15,
                 };
@@ -152,7 +170,7 @@ impl Renderer {
                 device.CreateBlendState(&desc, Some(&mut b))?;
                 b.context("no scene blend state")
             };
-            let blend = [make_blend(false)?, make_blend(true)?];
+            let blend = [make_blend(0)?, make_blend(1)?, make_blend(2)?];
             let mut raster = None;
             device.CreateRasterizerState(
                 &D3D11_RASTERIZER_DESC { FillMode: D3D11_FILL_SOLID, CullMode: D3D11_CULL_NONE, DepthClipEnable: true.into(), ..Default::default() },
@@ -165,6 +183,9 @@ impl Renderer {
                 pixel: pixel.context("no pixel shader")?,
                 mask: mask.context("no mask shader")?,
                 constants: constants.context("no constants")?,
+                grab_shader: grab_shader.context("no grab pixel shader")?,
+                grab,
+                grab_view: grab_view.context("no grab view")?,
                 target,
                 staging: staging.context("no staging texture")?,
                 rtv: rtv.context("no target view")?,
@@ -189,7 +210,7 @@ impl Renderer {
         // Reconstructed Sprite canvases contain transparent mesh padding. Filter
         // premultiplied colors so that padding cannot bleed another atlas part.
         // AnimatedMask only reads alpha, which is preserved byte-for-byte.
-        for p in texture.frame.pixels.chunks_exact_mut(4) {
+        for p in texture.frame.pixels.as_chunks_mut::<4>().0 {
             for c in 0..3 {
                 p[c] = ((u32::from(p[c]) * u32::from(p[3]) + 127) / 255) as u8
             }
@@ -205,7 +226,7 @@ impl Renderer {
                 .min_by_key(|(_, t)| t.age)
                 .map(|(k, _)| k.clone())
                 .context("scene working textures exceed 256 MiB")?;
-            self.bytes -= self.textures.remove(&victim).unwrap().bytes;
+            self.bytes -= self.textures.remove(&victim).context("scene cache victim disappeared")?.bytes;
         }
         // SAFETY: validated RGBA8 dimensions/pitch, immutable upload data.
         unsafe {
@@ -273,7 +294,18 @@ impl Renderer {
             self.ctx.VSSetShader(&self.vertex, None);
             self.ctx.VSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
             self.ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
+            let mut grabbed = false;
             for d in &sample.draws {
+                task.check()?;
+                let is_grab = matches!(d.blend, Blend::GrabBurn | Blend::GrabDodge);
+                if is_grab && !grabbed {
+                    self.ctx.PSSetShaderResources(2, Some(&[None]));
+                    self.ctx.OMSetRenderTargets(None, None);
+                    self.ctx.CopyResource(&self.grab, &self.target);
+                    self.ctx.OMSetRenderTargets(Some(&[Some(self.rtv.clone())]), None);
+                    self.ctx.PSSetShaderResources(2, Some(&[Some(self.grab_view.clone())]));
+                    grabbed = true;
+                }
                 let tex = &self.textures[&d.texture];
                 let alpha = d.mask.as_ref().map(|m| &self.textures[&m.texture]).unwrap_or(tex);
                 let [a, b, c, e, x, y] = d.matrix;
@@ -285,14 +317,26 @@ impl Renderer {
                 if let Some(m) = &d.mask {
                     data[16..].copy_from_slice(&[m.t, m.invert, m.uv[0], m.uv[1]])
                 }
+                if is_grab {
+                    data[16] = if d.blend == Blend::GrabBurn { 1. } else { 0. };
+                }
                 self.ctx.UpdateSubresource(&self.constants, 0, None, data.as_ptr().cast(), 0, 0);
-                self.ctx.PSSetShader(if d.mask.is_some() { &self.mask } else { &self.pixel }, None);
+                self.ctx.PSSetShader(
+                    if is_grab {
+                        &self.grab_shader
+                    } else if d.mask.is_some() {
+                        &self.mask
+                    } else {
+                        &self.pixel
+                    },
+                    None,
+                );
                 self.ctx.PSSetShaderResources(0, Some(&[Some(tex.view.clone()), Some(alpha.view.clone())]));
                 self.ctx.PSSetSamplers(0, Some(&[Some(tex.sampler.clone()), Some(alpha.sampler.clone())]));
-                self.ctx.OMSetBlendState(&self.blend[usize::from(d.blend == Blend::Add)], Some(&[0.; 4]), u32::MAX);
+                self.ctx.OMSetBlendState(&self.blend[if is_grab { 2 } else { usize::from(d.blend == Blend::Add) }], Some(&[0.; 4]), u32::MAX);
                 self.ctx.Draw(4, 0);
             }
-            self.ctx.PSSetShaderResources(0, Some(&[None, None]));
+            self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
             self.ctx.CopyResource(&self.staging, &self.target);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             self.ctx.Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
@@ -302,15 +346,21 @@ impl Renderer {
                 pixels[y * row..(y + 1) * row].copy_from_slice(std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize), row))
             }
             self.ctx.Unmap(&self.staging, 0);
-            straight_rgba(&mut pixels);
+            if sample.opaque {
+                for p in pixels.as_chunks_mut::<4>().0 {
+                    p[3] = 255;
+                }
+            } else {
+                straight_rgba(&mut pixels);
+            }
             Ok(crate::rgba(self.size[0], self.size[1], pixels))
         }
     }
 }
 fn straight_rgba(pixels: &mut [u8]) {
     static TABLE: OnceLock<[[u8; 256]; 256]> = OnceLock::new();
-    let table = TABLE.get_or_init(|| std::array::from_fn(|a| std::array::from_fn(|c| if a == 0 { 0 } else { ((c * 255 + a / 2) / a).min(255) as u8 })));
-    for p in pixels.chunks_exact_mut(4) {
+    let table = TABLE.get_or_init(|| std::array::from_fn(|a| std::array::from_fn(|c| (c * 255 + a / 2).checked_div(a).unwrap_or(0).min(255) as u8)));
+    for p in pixels.as_chunks_mut::<4>().0 {
         match p[3] {
             255 => {}
             0 => p[..3].fill(0),

@@ -5,15 +5,15 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use anyhow::{Context, Result, bail, ensure};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rayon::prelude::*;
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
+mod transport;
+pub use transport::Player;
 pub use vnab_core::browse::Audio;
 use vnab_core::inspect::{InspectReport, MarkerKind, MetaSection, TimelineMarker, hex_preview};
 pub use vnab_core::media::{encode_wav_f32, encode_wav_pcm16};
@@ -1409,183 +1409,6 @@ fn inferno(t: f32) -> [u8; 3] {
     [m(c0[0], c1[0]), m(c0[1], c1[1]), m(c0[2], c1[2])]
 }
 
-/// 播放器：cpal 输出流，位置用原采样率的帧号（f64 位模式存进原子量）。
-pub struct Player {
-    _stream: cpal::Stream,
-    position: Arc<AtomicU64>,
-    /// 待生效的跳转请求（帧号 f64 位模式；NaN = 无请求），避免被回调写回旧位置覆盖。
-    seek_req: Arc<AtomicU64>,
-    playing: Arc<AtomicBool>,
-    /// 放到头接着循环（优先用 `Audio::loop_range`，否则从头，在输出回调里接上，不停顿）。
-    looping: Arc<AtomicBool>,
-    /// 放到头自己停下了（[`Self::take_ended`]）。
-    ended: Arc<AtomicBool>,
-    rate: u32,
-    total: usize,
-}
-
-/// 输出回调用到的播放状态。
-struct State {
-    pos: Arc<AtomicU64>,
-    seek_req: Arc<AtomicU64>,
-    play: Arc<AtomicBool>,
-    looping: Arc<AtomicBool>,
-    ended: Arc<AtomicBool>,
-}
-
-impl Player {
-    pub fn new(audio: Arc<Audio>) -> Result<Self> {
-        let host = cpal::default_host();
-        let device = host.default_output_device().context(tr!("没有可用的音频输出设备", "No audio output device available"))?;
-        let config = device.default_output_config().context(tr!("读取音频输出设置失败", "Failed to read the audio output config"))?;
-        let out_rate = config.sample_rate() as f64;
-        let out_ch = usize::from(config.channels());
-        let stream_config = config.config();
-        let position = Arc::new(AtomicU64::new(0f64.to_bits()));
-        let seek_req = Arc::new(AtomicU64::new(f64::NAN.to_bits()));
-        let playing = Arc::new(AtomicBool::new(false));
-        let (looping, ended) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-        let state = State { pos: position.clone(), seek_req: seek_req.clone(), play: playing.clone(), looping: looping.clone(), ended: ended.clone() };
-        let src = audio.clone();
-        let step = f64::from(src.rate) / out_rate;
-        let total = src.frames();
-        let err = |e| eprintln!("{}", trf!("音频输出出错：{e}", "Audio output error: {e}"));
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => {
-                device.build_output_stream::<f32, _, _>(stream_config, move |out, _| fill(out, out_ch, &src, &state, step, |x| x), err, None)
-            }
-            cpal::SampleFormat::I16 => device.build_output_stream::<i16, _, _>(
-                stream_config,
-                move |out, _| fill(out, out_ch, &src, &state, step, |x| (x.clamp(-1.0, 1.0) * 32767.0) as i16),
-                err,
-                None,
-            ),
-            other => bail!(trf!("不支持的输出采样格式 {other:?}", "Unsupported output sample format {other:?}")),
-        }
-        .context(tr!("打开音频输出失败", "Failed to open the audio output"))?;
-        stream.play().context(tr!("启动音频输出失败", "Failed to start the audio output"))?;
-        Ok(Self { _stream: stream, position, seek_req, playing, looping, ended, rate: audio.rate, total })
-    }
-
-    pub fn set_looping(&self, on: bool) {
-        self.looping.store(on, Ordering::Release);
-    }
-
-    /// 上次问过以后是不是放到头自己停下了。
-    pub fn take_ended(&self) -> bool {
-        self.ended.swap(false, Ordering::AcqRel)
-    }
-
-    pub fn playing(&self) -> bool {
-        self.playing.load(Ordering::Acquire)
-    }
-
-    pub fn set_playing(&self, on: bool) {
-        if on && self.total > 0 && self.seconds() >= self.total as f64 / f64::from(self.rate.max(1)) - 0.01 {
-            self.seek(0.0);
-        }
-        self.playing.store(on, Ordering::Release);
-    }
-
-    pub fn seconds(&self) -> f64 {
-        let req = f64::from_bits(self.seek_req.load(Ordering::Acquire));
-        let pos = if req.is_nan() { f64::from_bits(self.position.load(Ordering::Acquire)) } else { req };
-        pos / f64::from(self.rate.max(1))
-    }
-
-    pub fn seek(&self, seconds: f64) {
-        if !seconds.is_finite() {
-            return;
-        }
-        let f = (seconds * f64::from(self.rate)).clamp(0.0, self.total as f64);
-        self.seek_req.store(f.to_bits(), Ordering::Release);
-        self.position.store(f.to_bits(), Ordering::Release);
-    }
-}
-
-/// 写入一帧输出样本：单声道复制到所有输出声道，多声道按序对应，超出源声道数填静音。
-fn write_frame<T: Copy + Default>(frame: &mut [T], src: &Audio, i: usize, j: usize, k: f32, conv: &impl Fn(f32) -> T) {
-    if src.channels.len() == 1 {
-        let data = &src.channels[0];
-        let v = conv(data[i] + (data[j] - data[i]) * k);
-        frame.fill(v);
-        return;
-    }
-    for (c, o) in frame.iter_mut().enumerate() {
-        if let Some(data) = src.channels.get(c) {
-            *o = conv(data[i] + (data[j] - data[i]) * k);
-        } else {
-            *o = T::default();
-        }
-    }
-}
-
-/// 填输出缓冲：线性插值重采样；单声道复制到所有输出声道，多声道按序对应（多余声道填静音）。
-/// 放到头：循环开启时优先在合法 `Audio::loop_range` `[a, b)` 内回绕，否则回到 0；不循环则停下并记下“放完了”。
-fn fill<T: Copy + Default>(out: &mut [T], out_ch: usize, src: &Audio, s: &State, step: f64, conv: impl Fn(f32) -> T) {
-    let req = f64::from_bits(s.seek_req.swap(f64::NAN.to_bits(), Ordering::AcqRel));
-    if !req.is_nan() {
-        s.pos.store(req.to_bits(), Ordering::Release);
-    }
-    if !s.play.load(Ordering::Acquire) {
-        out.fill(T::default());
-        return;
-    }
-    let total = src.channels.iter().map(Vec::len).min().unwrap_or(0);
-    if out_ch == 0 || src.channels.is_empty() || total == 0 {
-        out.fill(T::default());
-        if s.play.swap(false, Ordering::AcqRel) {
-            s.ended.store(true, Ordering::Release);
-        }
-        return;
-    }
-    let mut p = if !req.is_nan() { req } else { f64::from_bits(s.pos.load(Ordering::Acquire)) };
-    if !p.is_finite() || p < 0.0 {
-        p = 0.0;
-    }
-    let loop_bounds = src.loop_range.filter(|&(a, b)| a < b && (b as usize) <= total).map(|(a, b)| (a as usize, b as usize));
-    let mut stopped = false;
-    for frame in out.chunks_mut(out_ch) {
-        let looping = s.looping.load(Ordering::Acquire);
-        if looping {
-            let (la, lb) = loop_bounds.unwrap_or((0, total));
-            let (af, bf) = (la as f64, lb as f64);
-            if p >= bf {
-                p = af + (p - af).rem_euclid(bf - af);
-            }
-            let i = (p as usize).min(total - 1);
-            let j = if i + 1 >= lb && i >= la {
-                la
-            } else if i + 1 < total {
-                i + 1
-            } else {
-                la
-            };
-            let k = (p - i as f64).clamp(0.0, 1.0) as f32;
-            write_frame(frame, src, i, j, k, &conv);
-            p += step;
-        } else {
-            let i = p as usize;
-            if i >= total {
-                frame.fill(T::default());
-                if !stopped {
-                    stopped = true;
-                    s.play.store(false, Ordering::Release);
-                    s.ended.store(true, Ordering::Release);
-                }
-                continue;
-            }
-            let j = (i + 1).min(total - 1);
-            let k = (p - i as f64).clamp(0.0, 1.0) as f32;
-            write_frame(frame, src, i, j, k, &conv);
-            p += step;
-        }
-    }
-    if f64::from_bits(s.seek_req.load(Ordering::Acquire)).is_nan() {
-        s.pos.store(p.min(total as f64).to_bits(), Ordering::Release);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1797,53 +1620,6 @@ mod tests {
         let lt = ogg_layout(&short_tail).unwrap();
         assert_eq!(lt.end, whole.len());
         assert!(lt.warning.as_deref().is_some_and(|w| w.contains('2')));
-    }
-
-    #[test]
-    fn fill_loop_range_seek_and_channels() {
-        let make_state = || State {
-            pos: Arc::new(AtomicU64::new(0f64.to_bits())),
-            seek_req: Arc::new(AtomicU64::new(f64::NAN.to_bits())),
-            play: Arc::new(AtomicBool::new(true)),
-            looping: Arc::new(AtomicBool::new(true)),
-            ended: Arc::new(AtomicBool::new(false)),
-        };
-        // loop_range = [2, 5)：前奏 0, 1 后在 2, 3, 4 循环。
-        let a = Audio { rate: 48_000, channels: vec![vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]], loop_range: Some((2, 5)) };
-        let s = make_state();
-        let mut out = vec![0f32; 9];
-        fill(&mut out, 1, &a, &s, 1.0, |x| x);
-        assert_eq!(out, vec![0.0, 1.0, 2.0, 3.0, 4.0, 2.0, 3.0, 4.0, 2.0]);
-
-        // seek_req 原子生效，不会被旧 pos 覆盖。
-        s.seek_req.store(1.0f64.to_bits(), Ordering::Release);
-        let mut out2 = vec![0f32; 4];
-        fill(&mut out2, 1, &a, &s, 1.0, |x| x);
-        assert_eq!(out2, vec![1.0, 2.0, 3.0, 4.0]);
-
-        // 2 声道输出到 6 声道（5.1）：前两声道按序映射，其余填静音 0.0。
-        let stereo = Audio { rate: 48_000, channels: vec![vec![0.25, 0.5], vec![-0.25, -0.5]], loop_range: None };
-        let s51 = make_state();
-        s51.looping.store(false, Ordering::Release);
-        let mut out51 = vec![9.0f32; 12];
-        fill(&mut out51, 6, &stereo, &s51, 1.0, |x| x);
-        assert_eq!(out51, vec![0.25, -0.25, 0.0, 0.0, 0.0, 0.0, 0.5, -0.5, 0.0, 0.0, 0.0, 0.0]);
-
-        // 单声道输出到 6 声道：复制到全部声道。
-        let mono = Audio { rate: 48_000, channels: vec![vec![0.75]], loop_range: None };
-        let sm = make_state();
-        sm.looping.store(false, Ordering::Release);
-        let mut outm = vec![0.0f32; 6];
-        fill(&mut outm, 6, &mono, &sm, 1.0, |x| x);
-        assert_eq!(outm, vec![0.75; 6]);
-
-        // 0 声道 / 空音频不 panic，并正确置 ended。
-        let empty = Audio { rate: 48_000, channels: Vec::new(), loop_range: None };
-        let se = make_state();
-        let mut oute = vec![1.0f32; 4];
-        fill(&mut oute, 2, &empty, &se, 1.0, |x| x);
-        assert_eq!(oute, vec![0.0; 4]);
-        assert!(!se.play.load(Ordering::Acquire) && se.ended.load(Ordering::Acquire));
     }
 
     #[test]

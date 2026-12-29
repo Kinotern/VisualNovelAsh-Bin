@@ -205,6 +205,13 @@ impl Bundle {
             if block.output >= end {
                 break;
             }
+            let from = offset.max(block.output) - block.output;
+            let to = end.min(block_end) - block.output;
+            if block.flags & 0x3f == 0 {
+                ensure!(block.compressed == block.uncompressed, "UnityFS 块长度不符");
+                out.extend_from_slice(&read_at(&mut file, block.input + from, (to - from) as usize, self.profile)?);
+                continue;
+            }
             let raw = read_at(&mut file, block.input, block.compressed as usize, self.profile)?;
             let plain = match block.flags & 0x3f {
                 0 => {
@@ -243,18 +250,18 @@ mod cy_tests {
             info.extend_from_slice(b"CAB-test\0");
             let mut raw = b"UnityFS\0".to_vec();
             raw.extend_from_slice(&7u32.to_be_bytes());
-            raw.extend_from_slice(b"5.x.x\02019.4.20f1\0");
+            raw.extend_from_slice(b"5.x.x\x002019.4.20f1\0");
             let size_at = raw.len();
             raw.extend_from_slice(&0u64.to_be_bytes());
             raw.extend_from_slice(&(info.len() as u32).to_be_bytes());
             raw.extend_from_slice(&(info.len() as u32).to_be_bytes());
             raw.extend_from_slice(&(0x40u32 | if aligned { 0x200 } else { 0 }).to_be_bytes());
-            while raw.len() % 16 != 0 {
+            while !raw.len().is_multiple_of(16) {
                 raw.push(0)
             }
             raw.extend_from_slice(&info);
             if aligned {
-                while raw.len() % 16 != 0 {
+                while !raw.len().is_multiple_of(16) {
                     raw.push(0)
                 }
             }

@@ -6,7 +6,7 @@
 //! * 通用类型树读取（`Value`），因此不需要维护 Unity 版本类型库；
 //! * Texture2D → RGBA8（RGBA32/RGB24/ARGB32/BC1/BC3/BC7）。
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use vnab_core::inspect::{InspectReport, MetaSection};
 
 use crate::lz4;
@@ -101,9 +101,7 @@ impl Bundle {
             head_end
         };
         let info_end = info_pos.checked_add(info_c).context(tr!("UnityFS：块表偏移溢出", "UnityFS: blocksInfo offset overflow"))?;
-        let info_raw = raw
-            .get(info_pos..info_end)
-            .context(tr!("UnityFS：blocksInfo 越界", "UnityFS: blocksInfo out of bounds"))?;
+        let info_raw = raw.get(info_pos..info_end).context(tr!("UnityFS：blocksInfo 越界", "UnityFS: blocksInfo out of bounds"))?;
         let info = match compress {
             0 => info_raw.to_vec(),
             2 | 3 => lz4::block(info_raw, info_u)?,
@@ -114,7 +112,9 @@ impl Bundle {
 
         let (blocks, nodes) = parse_info(&info, version)?;
 
-        let total = blocks.iter().try_fold(0usize, |sum, b| sum.checked_add(b.uncompressed as usize))
+        let total = blocks
+            .iter()
+            .try_fold(0usize, |sum, b| sum.checked_add(b.uncompressed as usize))
             .context(tr!("UnityFS：块解压长度溢出", "UnityFS: block decompressed size overflow"))?;
         anyhow::ensure!(total <= 1024 * 1024 * 1024, "{}", tr!("UnityFS：块解压总长度异常", "UnityFS: total decompressed size is too large"));
         let mut blob = Vec::new();
@@ -122,16 +122,14 @@ impl Bundle {
         let mut at = data_start;
         for b in &blocks {
             let end = at.checked_add(b.compressed as usize).context(tr!("UnityFS：块偏移溢出", "UnityFS: block offset overflow"))?;
-            let src = raw
-                .get(at..end)
-                .context(tr!("UnityFS：块数据越界", "UnityFS: block data out of bounds"))?;
+            let src = raw.get(at..end).context(tr!("UnityFS：块数据越界", "UnityFS: block data out of bounds"))?;
             at = end;
             anyhow::ensure!(b.uncompressed <= 256 * 1024 * 1024, "{}", tr!("UnityFS：单块解压长度异常", "UnityFS: block decompressed size is too large"));
             let out = match b.flags & 0x3F {
                 0 => {
                     anyhow::ensure!(src.len() == b.uncompressed as usize, "{}", tr!("UnityFS：未压缩块长度不符", "UnityFS: uncompressed block size mismatch"));
                     src.to_vec()
-                },
+                }
                 2 | 3 => lz4::block(src, b.uncompressed as usize)?,
                 1 => bail!("{}", tr!("UnityFS：块使用 LZMA 压缩，暂不支持", "UnityFS: LZMA-compressed blocks are unsupported")),
                 other => bail!("{}", trf!("UnityFS：块压缩类型 {other} 未知", "UnityFS: unknown block compression type {other}")),
@@ -144,11 +142,7 @@ impl Bundle {
 
     /// 取序列化文件（第一条非流数据项）。
     pub fn serialized(&self) -> Result<&[u8]> {
-        let n = self
-            .nodes
-            .iter()
-            .find(|n| !is_stream(&n.name))
-            .context(tr!("UnityFS：没有序列化文件节点", "UnityFS: serialized file node missing"))?;
+        let n = self.nodes.iter().find(|n| !is_stream(&n.name)).context(tr!("UnityFS：没有序列化文件节点", "UnityFS: serialized file node missing"))?;
         self.slice(n)
     }
 
@@ -164,9 +158,7 @@ impl Bundle {
         let s = usize::try_from(n.offset).context(tr!("节点偏移过大", "node offset too large"))?;
         let l = usize::try_from(n.size).context(tr!("节点长度过大", "node length too large"))?;
         let end = s.checked_add(l).context(tr!("节点长度溢出", "node length overflow"))?;
-        self.blob
-            .get(s..end)
-            .with_context(|| trf!("节点 {} 越界", "node {} out of bounds", n.name))
+        self.blob.get(s..end).with_context(|| trf!("节点 {} 越界", "node {} out of bounds", n.name))
     }
 }
 
@@ -288,11 +280,7 @@ impl Serialized {
                 }
                 c.skip(16)?; // old_type_hash
             }
-            let node = if enable_tree {
-                Some(read_type_tree_blob(&mut c, version)?)
-            } else {
-                None
-            };
+            let node = if enable_tree { Some(read_type_tree_blob(&mut c, version)?) } else { None };
             if version >= 21 && enable_tree {
                 let n = c.i32()?;
                 if !(0..=100_000).contains(&n) {
@@ -351,7 +339,11 @@ pub fn inspect(bundle: &Bundle, ser: &Serialized) -> InspectReport {
 
     let mut blocks = MetaSection::new("gx4_blocks", tr!("UnityFS 块", "UnityFS blocks"));
     for (i, b) in bundle.blocks.iter().enumerate() {
-        blocks.push_detail(format!("#{i}"), trf!("{} → {} 字节", "{} → {} bytes", b.compressed, b.uncompressed), trf!("标志 0x{:04X}", "flags 0x{:04X}", b.flags));
+        blocks.push_detail(
+            format!("#{i}"),
+            trf!("{} → {} 字节", "{} → {} bytes", b.compressed, b.uncompressed),
+            trf!("标志 0x{:04X}", "flags 0x{:04X}", b.flags),
+        );
     }
     report.push_section(blocks);
 
@@ -367,23 +359,35 @@ pub fn inspect(bundle: &Bundle, ser: &Serialized) -> InspectReport {
     objects.push(tr!("数据偏移", "Data offset"), format!("0x{:X}", ser.data_offset));
     for o in &ser.objects {
         let label = ser.type_of(o).map_or("Object", |t| class_id::label(t.class_id));
-        objects.push_detail(format!("{label} #{}", o.path_id), trf!("{} 字节", "{} bytes", o.size), trf!("偏移 0x{:X}, 类型 #{}", "offset 0x{:X}, type #{}", o.start, o.type_id));
+        objects.push_detail(
+            format!("{label} #{}", o.path_id),
+            trf!("{} 字节", "{} bytes", o.size),
+            trf!("偏移 0x{:X}, 类型 #{}", "offset 0x{:X}, type #{}", o.start, o.type_id),
+        );
     }
     report.push_section(objects);
 
     let mut types = MetaSection::new("gx4_types", tr!("类型树", "Type trees"));
     fn walk(section: &mut MetaSection, node: &TypeNode, depth: usize, remaining: &mut usize) {
-        if *remaining == 0 { return; }
+        if *remaining == 0 {
+            return;
+        }
         *remaining -= 1;
         section.push(format!("{}{}", "  ".repeat(depth), node.name), &node.type_name);
-        for child in &node.children { walk(section, child, depth + 1, remaining); }
+        for child in &node.children {
+            walk(section, child, depth + 1, remaining);
+        }
     }
     let mut remaining = 1000usize;
     for (i, ty) in ser.types.iter().enumerate() {
         types.push(trf!("类型 #{i}", "Type #{i}"), format!("{} ({})", class_id::label(ty.class_id), ty.class_id));
-        if let Some(node) = &ty.node { walk(&mut types, node, 1, &mut remaining); }
+        if let Some(node) = &ty.node {
+            walk(&mut types, node, 1, &mut remaining);
+        }
     }
-    if remaining == 0 { types.push_warn("…", tr!("类型树超过 1000 个节点，已截断", "Type tree truncated at 1000 nodes"), None); }
+    if remaining == 0 {
+        types.push_warn("…", tr!("类型树超过 1000 个节点，已截断", "Type tree truncated at 1000 nodes"), None);
+    }
     report.push_section(types);
     report
 }
@@ -591,12 +595,7 @@ pub fn texture(value: &Value, stream: Option<&[u8]>) -> Result<Texture> {
     if width <= 0 || height <= 0 {
         bail!("{}", trf!("Texture2D {name}：尺寸无效 {width}×{height}", "Texture2D {name}: invalid dimensions {width}×{height}"));
     }
-    let inline = value
-        .get("image data")
-        .or_else(|| value.get("m_ImageData"))
-        .and_then(Value::as_bytes)
-        .map(<[u8]>::to_vec)
-        .unwrap_or_default();
+    let inline = value.get("image data").or_else(|| value.get("m_ImageData")).and_then(Value::as_bytes).map(<[u8]>::to_vec).unwrap_or_default();
     if !inline.is_empty() {
         return Ok(Texture { name, width: width as u32, height: height as u32, format, mips: mips.max(1) as u32, data: inline });
     }
@@ -604,7 +603,8 @@ pub fn texture(value: &Value, stream: Option<&[u8]>) -> Result<Texture> {
     let path = sd.get("path").or_else(|| sd.get("m_Path")).and_then(Value::as_str).unwrap_or("");
     let offset = sd.get("offset").or_else(|| sd.get("m_Offset")).and_then(Value::as_i64).unwrap_or(0);
     let size = sd.get("size").or_else(|| sd.get("m_Size")).and_then(Value::as_i64).unwrap_or(0);
-    let stream = stream.with_context(|| trf!("Texture2D {name}：需要外部流 {path}，但束内没有", "Texture2D {name}: external stream {path} is missing from bundle"))?;
+    let stream =
+        stream.with_context(|| trf!("Texture2D {name}：需要外部流 {path}，但束内没有", "Texture2D {name}: external stream {path} is missing from bundle"))?;
     let s = usize::try_from(offset).context(tr!("纹理流偏移过大", "texture stream offset too large"))?;
     let l = usize::try_from(size).context(tr!("纹理流长度过大", "texture stream length too large"))?;
     let data = stream
@@ -668,7 +668,10 @@ pub fn decode_rgba(t: &Texture) -> Result<Vec<u8>> {
             }
         }
         10 | 12 | 25 => decode_bc(t, &mut rgba)?,
-        other => bail!("{}", trf!("Texture2D {}：不支持的颜色格式 {other}（{}）", "Texture2D {}: unsupported color format {other} ({})", t.name, format_label(other))),
+        other => bail!(
+            "{}",
+            trf!("Texture2D {}：不支持的颜色格式 {other}（{}）", "Texture2D {}: unsupported color format {other} ({})", t.name, format_label(other))
+        ),
     }
     flip_vertical(&mut rgba, w, h);
     Ok(rgba)

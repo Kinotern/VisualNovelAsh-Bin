@@ -1,6 +1,6 @@
 //! LZ4 块解压（UnityFS 的块压缩类型 2/3 都是这个格式，LZ4HC 只影响编码不影响解码）。
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 /// 解压单个 LZ4 块到恰好 `out_len` 字节。
 pub fn block(src: &[u8], out_len: usize) -> Result<Vec<u8>> {

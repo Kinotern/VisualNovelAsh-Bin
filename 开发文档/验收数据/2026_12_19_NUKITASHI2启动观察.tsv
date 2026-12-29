@@ -1,0 +1,66 @@
+BEGIN	natural_startup	Lua 5.1
+RUNTIME_PATHS	<隔离运行目录>	<隔离运行目录>/diagnostic_savedata
+STAGE	system_loadinglua	true		nil	table	table
+WRAPPERS_READY
+STAGE	system_dataloading	true		table	table	table
+DIAGNOSTIC_SETTINGS	language=en	master=0	isolated_config_only
+CALL	lyc2			:bg/black	
+CALL	lyc2			pc/en/loading	
+CALL	lyc2			pc/en/loading	
+STAGE	system_initialize	true		table	table	table
+CALL	system_starting				
+CALL	fullscreen_on				
+RETURN	fullscreen_on
+CALL	loading_off				
+CALL	getScriptStartup				
+RETURN	system_starting
+CALL	font_cache				
+RETURN	font_cache
+CALL	loading_off				
+CALL	lang_init				
+RETURN	lang_init
+CALL	brand_logo				
+CALL	readScriptFile	brandlogo			
+CALL	lyc2			:bg/black	
+CALL	lyc2			pc/en/mw/mw	
+CALL	lyc2			pc/en/mw/mw	
+CALL	lyc2			pc/en/mw/mw	
+CALL	lyc2			pc/en/mw/bt_mute	
+CALL	lyc2			pc/en/mw/bt_skip	
+CALL	lyc2			pc/en/mw/bt_close	
+CALL	lyc2			pc/en/mw/dockarea64	
+CALL	lyc2			pc/en/mw/bt_system	
+CALL	lyc2			pc/en/mw/bt_title	
+CALL	lyc2			pc/en/mw/bt_repeat	
+CALL	lyc2			pc/en/mw/bt_lock	
+CALL	lyc2			pc/en/mw/bt_auto	
+CALL	lyc2			pc/en/mw/bt_save	
+CALL	lyc2			pc/en/mw/bt_qload	
+CALL	lyc2			pc/en/mw/bt_qsave	
+CALL	lyc2			pc/en/mw/base	
+CALL	lyc2			pc/en/mw/bt_log	
+CALL	lyc2			pc/en/mw/bt_load	
+CALL	lyc2			:bg/black	
+CALL	lyc2			pc/en/brand	
+CALL	lyc2			:bg/black	
+CALL	lyc2			pc/en/attention_r18	
+CALL	lyc2			:bg/black	
+CALL	lyc2			pc/en/artemis	
+CALL	lyc2			:bg/black	
+CALL	lyc2			pc/en/shiravune	
+CALL	lyc2			:bg/black	
+CALL	lyc2			:bg/black	
+CALL	lyc2			:bg/black	
+CALL	loading_off				
+CALL	title_init				
+CALL	lyc2			pc/en/title/bt_extra	
+CALL	lyc2			pc/en/title/bt_config	
+CALL	lyc2			pc/en/title/start_blandlogo	
+CALL	lyc2			pc/en/title/start_titlelogo_2	
+CALL	lyc2			pc/en/title/bt_continue	
+CALL	lyc2			pc/en/title/start_version	
+CALL	lyc2			pc/en/title/bt_new_game	
+CALL	lyc2			pc/en/title/bt_exit	
+CALL	lyc2			pc/en/title/background_2a	
+CALL	lyc2			pc/en/title/bt_scenarios	
+CALL	lyc2			pc/en/title/bt_load	

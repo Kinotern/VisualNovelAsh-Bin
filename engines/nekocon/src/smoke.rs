@@ -165,16 +165,13 @@ fn slow_tempo_hca_matches_independent_pcm() {
     for (frame, expected) in later {
         for (ch, value) in expected.into_iter().enumerate() {
             let actual = audio.channels[ch][frame];
-            assert!((actual - value).abs() < 0.00001,
-                "frame {frame}, channel {ch}: {actual} != {value}");
+            assert!((actual - value).abs() < 0.00001, "frame {frame}, channel {ch}: {actual} != {value}");
         }
     }
 
     let hca = entries[0].bytes(&awb).unwrap();
-    assert!(vnab_core::media::decode_hca(hca, 1, 14_306).is_err(),
-        "wrong HCA key must fail before playback");
-    assert!(vnab_core::media::decode_hca(&hca[..hca.len() - 1], cri::HCA_KEY, 14_306).is_err(),
-        "truncated HCA block must fail");
+    assert!(vnab_core::media::decode_hca(hca, 1, 14_306).is_err(), "wrong HCA key must fail before playback");
+    assert!(vnab_core::media::decode_hca(&hca[..hca.len() - 1], cri::HCA_KEY, 14_306).is_err(), "truncated HCA block must fail");
 }
 
 #[test]

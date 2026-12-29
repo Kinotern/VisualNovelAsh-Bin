@@ -104,6 +104,7 @@ impl Timeline {
         let steps =
             self.steps.iter().map(|s| vnab_core::browse::AnimStep { frame: usize::try_from(s.image).ok().filter(|&i| i < frames), ticks: s.ticks }).collect();
         vnab_core::browse::Animation {
+            audio: None,
             steps,
             ticks_per_second: f64::from(TICKS_PER_SECOND),
             looping: self.loops(),

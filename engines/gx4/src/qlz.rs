@@ -10,7 +10,7 @@
 //! 解压是 QuickLZ level 1 的变体：4 字节控制字 + 预读 dword，回引长度分 5 档，
 //! 末尾剩 4+1 字节按字面量补齐。移植自 `GX4.Unsafe.QLZCompressor.Decompress_Unsafe`。
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 /// 容器头长度。
 pub const HEADER_LEN: usize = 9;
@@ -37,11 +37,7 @@ pub fn parse_header(src: &[u8]) -> Result<Header> {
     }
     let cs = src.get(1..5).context(tr!("QLZ：头不完整", "QLZ: incomplete header"))?;
     let rs = src.get(5..9).context(tr!("QLZ：头不完整", "QLZ: incomplete header"))?;
-    Ok(Header {
-        packed,
-        compressed_size: i32::from_le_bytes([cs[0], cs[1], cs[2], cs[3]]),
-        raw_size: i32::from_le_bytes([rs[0], rs[1], rs[2], rs[3]]),
-    })
+    Ok(Header { packed, compressed_size: i32::from_le_bytes([cs[0], cs[1], cs[2], cs[3]]), raw_size: i32::from_le_bytes([rs[0], rs[1], rs[2], rs[3]]) })
 }
 
 /// 判定是否 QLZ 容器。
@@ -129,9 +125,7 @@ pub fn decompress(src: &[u8]) -> Result<Vec<u8>> {
             d += 1;
             i += 1;
             cword >>= 1;
-            ahead = ((ahead >> 8) & 0xFFFF)
-                | (u32::from(src.get(i + 2).copied().unwrap_or(0)) << 16)
-                | (u32::from(src.get(i + 3).copied().unwrap_or(0)) << 24);
+            ahead = ((ahead >> 8) & 0xFFFF) | (u32::from(src.get(i + 2).copied().unwrap_or(0)) << 16) | (u32::from(src.get(i + 3).copied().unwrap_or(0)) << 24);
         }
     }
     while d < raw_size {

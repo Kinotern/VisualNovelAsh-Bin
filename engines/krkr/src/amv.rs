@@ -345,7 +345,7 @@ impl Amv {
             }
         }
         let steps = (0..frames.len()).map(|i| AnimStep { frame: Some(i), ticks: 1 }).collect();
-        Ok((frames, Animation { steps, ticks_per_second: self.fps(), looping: true, loop_from: 0 }))
+        Ok((frames, Animation { audio: None, steps, ticks_per_second: self.fps(), looping: true, loop_from: 0 }))
     }
 
     /// 生成 AlphaMovie（`.amv`）的结构化检视报告。

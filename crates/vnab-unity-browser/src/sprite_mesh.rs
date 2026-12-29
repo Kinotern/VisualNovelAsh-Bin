@@ -83,7 +83,7 @@ pub(crate) fn clip(mut frame: Frame, sprite: &Value) -> Result<Frame> {
         let base = num(sub, "baseVertex")?;
         ensure!(n % 3 == 0 && n <= 1_000_000, "invalid Sprite triangle count");
         let data = indices.get(first..first.checked_add(n * 2).context("Sprite index overflow")?).context("Sprite indices out of bounds")?;
-        for tri in data.chunks_exact(6) {
+        for tri in data.as_chunks::<6>().0 {
             let mut p = [[0.; 2]; 3];
             for j in 0..3 {
                 let i = u16::from_le_bytes(tri[j * 2..j * 2 + 2].try_into()?) as usize + base;
@@ -94,6 +94,34 @@ pub(crate) fn clip(mut frame: Frame, sprite: &Value) -> Result<Frame> {
     }
     ensure!(!triangles.is_empty(), "Sprite mesh has no triangles");
     let (w, h) = (frame.width as usize, frame.height as usize);
+    // Two triangles covering all four canvas corners need no per-pixel mask.
+    // Check the union and shared diagonal, rather than only the bounding box.
+    if triangles.len() == 2 {
+        let corner = |p: [f64; 2]| -> Option<u8> {
+            let x = if p[0].abs() < 1e-5 {
+                0
+            } else if (p[0] - w as f64).abs() < 1e-5 {
+                1
+            } else {
+                return None;
+            };
+            let y = if p[1].abs() < 1e-5 {
+                0
+            } else if (p[1] - h as f64).abs() < 1e-5 {
+                2
+            } else {
+                return None;
+            };
+            Some(x | y)
+        };
+        let masks = triangles.iter().map(|tri| tri.iter().try_fold(0u8, |mask, &p| Some(mask | (1 << corner(p)?)))).collect::<Option<Vec<_>>>();
+        if let Some(m) = masks {
+            let shared = m[0] & m[1];
+            if m.iter().all(|m| m.count_ones() == 3) && m[0] | m[1] == 15 && (shared == 0b1001 || shared == 0b0110) {
+                return Ok(frame);
+            }
+        }
+    }
     let mut coverage = vec![0u8; w * h];
     for tri in triangles {
         let area = edge(tri[0], tri[1], tri[2]);
@@ -116,7 +144,7 @@ pub(crate) fn clip(mut frame: Frame, sprite: &Value) -> Result<Frame> {
             }
         }
     }
-    for (p, m) in frame.pixels.chunks_exact_mut(4).zip(coverage) {
+    for (p, m) in frame.pixels.as_chunks_mut::<4>().0.iter_mut().zip(coverage) {
         p[3] = ((p[3] as u32 * m.count_ones() + 2) / 4) as u8;
         if p[3] == 0 {
             p[..3].fill(0)
@@ -174,7 +202,7 @@ mod tests {
     #[test]
     fn triangle_union_has_no_seam_and_excludes_neighbor_pixels() {
         let full = clip(frame(), &sprite(&[0, 1, 2, 0, 2, 3])).unwrap();
-        assert!(full.pixels.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(full.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         let half = clip(frame(), &sprite(&[0, 1, 2])).unwrap();
         assert_eq!(half.pixels[(3 * 4) * 4 + 3], 0);
         assert_eq!(half.pixels[(3 * 4 + 3) * 4 + 3], 191);

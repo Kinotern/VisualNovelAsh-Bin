@@ -50,7 +50,9 @@ impl Assets {
         let serialized = Serialized::parse(&data)?;
         let mut textures = HashMap::new();
         for o in &serialized.objects {
-            if !serialized.type_of(o).is_some_and(|t| t.class_id == unity::class_id::TEXTURE2D) { continue; }
+            if !serialized.type_of(o).is_some_and(|t| t.class_id == unity::class_id::TEXTURE2D) {
+                continue;
+            }
             if let Ok(bytes) = serialized.object_bytes(&data, o)
                 && let Some((name, _)) = name_and_fields(bytes)
             {
@@ -61,13 +63,19 @@ impl Assets {
     }
 
     #[must_use]
-    pub fn len(&self) -> usize { self.textures.len() }
+    pub fn len(&self) -> usize {
+        self.textures.len()
+    }
 
     #[must_use]
-    pub fn is_empty(&self) -> bool { self.textures.is_empty() }
+    pub fn is_empty(&self) -> bool {
+        self.textures.is_empty()
+    }
 
     #[must_use]
-    pub fn has(&self, name: &str) -> bool { self.textures.contains_key(&image_key(name)) }
+    pub fn has(&self, name: &str) -> bool {
+        self.textures.contains_key(&image_key(name))
+    }
 
     pub fn frame(&self, name: &str) -> Result<Frame> {
         let o = self.textures.get(&image_key(name)).with_context(|| trf!("resources.assets 无贴图 {name}", "texture {name} not found in resources.assets"))?;
@@ -84,7 +92,8 @@ impl Assets {
         }
         let pixels = if stream_size != 0 {
             let start = usize::try_from(offset).context(tr!("Texture2D 流偏移过大", "Texture2D stream offset too large"))?;
-            self.stream.get(start..start.checked_add(stream_size).context(tr!("Texture2D 流长度溢出", "Texture2D stream length overflow"))?)
+            self.stream
+                .get(start..start.checked_add(stream_size).context(tr!("Texture2D 流长度溢出", "Texture2D stream length overflow"))?)
                 .with_context(|| trf!("Texture2D {actual_name} 流数据越界", "Texture2D {actual_name} stream data out of bounds"))?
         } else {
             let start = bytes.len().checked_sub(complete).context(tr!("Texture2D 内联像素长度越界", "Texture2D inline pixel length out of bounds"))?;

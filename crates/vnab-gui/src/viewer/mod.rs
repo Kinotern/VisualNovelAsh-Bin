@@ -1006,11 +1006,8 @@ impl Viewer {
                                 (l, s)
                             });
                             if let Some(anim) = p.animation.clone() {
-                                let body = vnab_core::browse::Body::Animation { frames: p.frames.iter().map(|f| (**f).clone()).collect(), anim };
-                                let mut clock = crate::preview::anim::Clock::new(&body, p.images.len(), self.settings.playing, 12.0, self.settings.anim_loop);
-                                if !self.settings.playing {
-                                    clock.playing = false;
-                                }
+                                let clock =
+                                    crate::preview::anim::Clock::from_animation(anim, p.images.len(), self.settings.playing, 12.0, self.settings.anim_loop);
                                 self.frame = clock.frame;
                                 self.anim = Some(clock);
                             }
@@ -1175,16 +1172,19 @@ impl Viewer {
         if let Some(clock) = &mut self.anim {
             self.last_tick = now;
             clock.loop_all = self.settings.anim_loop;
-            if let Some(fps) = self.fps_manual {
+            if let Some(fps) = self.fps_manual.filter(|_| !clock.synced()) {
                 clock.by_program = false;
                 clock.fps = f64::from(fps.clamp(1, 60));
             } else if clock.program.is_some() {
                 clock.by_program = true;
             }
             if clock.playing != self.settings.playing {
-                clock.playing = self.settings.playing;
+                clock.set_playing(self.settings.playing);
             }
             if clock.advance(dt) {
+                if clock.synced() {
+                    self.settings.playing = clock.playing;
+                }
                 self.frame = clock.frame;
                 dirty = true;
             }
@@ -1299,7 +1299,7 @@ impl Viewer {
             && self.variants.is_empty()
             && let Some(pool) = &self.detail_pool
         {
-            pool.prefer(&[key.clone()]);
+            pool.prefer(std::slice::from_ref(&key));
         }
         work::infos(g, key, self.variants.iter().map(|v| v.0.clone()).collect(), self.item_gen, self.tx.clone());
         self.refilter();
@@ -1360,6 +1360,10 @@ impl Viewer {
 
     fn request_preview(&mut self) {
         self.scene = None;
+        // Never keep a previous item's audio device running while the next preview loads.
+        if self.anim.as_ref().is_some_and(|clock| clock.synced()) {
+            self.anim = None;
+        }
         self.preview_task.cancel();
         self.preview_task = Task::silent();
         self.preview_req += 1;
@@ -1686,14 +1690,14 @@ impl Viewer {
             None
         };
         if scope == Scope::Current && self.scene.is_some() {
-            let Some(frame) = self.preview.as_ref().and_then(|p| p.frames.first()).cloned() else {
+            let Some((scene, request)) = self.scene.as_ref().and_then(|s| s.snapshot()) else {
                 self.status = tr!("画面尚未就绪", "The frame is not ready").into();
                 return;
             };
             let label = self.variant.as_ref().and_then(|v| self.variants.iter().find(|x| &x.0 == v)).map(|x| x.1.as_str()).unwrap_or("frame");
             let base = crate::preview::sanitize_file_name(label);
             self.export = Some(Task::silent());
-            work::export_scene_current(frame, self.settings.trim, background, out.join(format!("{base}.png")), self.tx.clone());
+            work::export_scene_sample(scene, request, self.settings.trim, background, out.join(format!("{base}.png")), self.tx.clone());
             return;
         }
         // 分层图在图层面板改过显隐时，“导出当前”按当前开关所见即所得合成导出。
@@ -1826,7 +1830,8 @@ impl Viewer {
                 } else {
                     self.settings.playing = !self.settings.playing;
                     if let Some(clock) = &mut self.anim {
-                        clock.playing = self.settings.playing;
+                        clock.set_playing(self.settings.playing);
+                        self.frame = clock.frame;
                     }
                 }
             }
@@ -1952,6 +1957,14 @@ impl Viewer {
         let frac = ((f32::from(x) - f32::from(b.origin.x)) / w).clamp(0., 1.);
         match kind {
             SliderKind::Frame => {
+                if let Some(clock) = &mut self.anim
+                    && clock.synced()
+                {
+                    clock.seek_fraction(f64::from(frac));
+                    self.frame = clock.frame;
+                    self.settings.playing = false;
+                    return;
+                }
                 let n = self.preview.as_ref().map_or(0, |p| p.images.len());
                 if n > 1 {
                     let f = ((frac * (n - 1) as f32).round() as usize).min(n - 1);

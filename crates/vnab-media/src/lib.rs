@@ -8,6 +8,7 @@ pub mod audio;
 mod dll;
 pub mod font;
 mod hca;
+pub use hca::decode_plain as decode_plain_hca;
 pub mod inspect;
 pub mod psd;
 pub mod transcode;

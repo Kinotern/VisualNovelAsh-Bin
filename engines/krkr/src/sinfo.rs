@@ -13,7 +13,7 @@
 //! 名字都按小写比。表情的名字后面可以写对象：`@服装`、`#差分`、`#差分@服装`（名字前加 `!` 是除了它，后面加 `*` 是开头相同）。
 //! 条件是游戏的 TJS 式子，在定义的变量（`var`、条件里出现的 `…eye` 是 2、`…lip` 是 0）和 `dress`、`pose` 里求值；
 //! `eye2` 是 `(int)eye==+2` 的简写。追加的图层（脸红等）由剧本逐次指定，默认不显示。
-//! 引擎不认的行（第一列不是这些命令的）它不管，这里也不管；引擎认而这里没做的（`facegroup`、`fgname`、`fgalias`、
+//! 引擎不认的行（第一列不是这些命令的）它不管，这里也不管；引擎认而这里没做的（
 //! `ondress`、`onpose`、`onface`、图层名后面带 `$条件` 的）报错。
 
 use std::collections::BTreeMap;
@@ -64,6 +64,8 @@ pub struct Sinfo {
     /// 追加的组，各组的追加。
     adds: Vec<(String, Vec<Named>)>,
     variables: BTreeMap<String, i64>,
+    face_groups: Vec<(String, Vec<Named>)>,
+    face_aliases: Vec<(String, Vec<String>)>,
 }
 
 /// `.stand` 里的一项（`getChStandInfo`）。
@@ -368,6 +370,26 @@ impl Sinfo {
                 let f = self.faces.iter_mut().rfind(|f| f.name == name).context(tr!("未找到表情项", "face entry not found"))?;
                 f.items.push(Item { layer: col(c, n).to_owned(), target: t, cond });
             }
+            "facegroup" => self.face_groups.push((low(1), Vec::new())),
+            "fgname" => {
+                let (name, t) = named(1, target);
+                let group = self
+                    .face_groups
+                    .iter()
+                    .rposition(|(g, _)| name.starts_with(g.as_str()))
+                    .with_context(|| trf!("表情部件 {name} 没有对应的 facegroup", "face part {name} has no matching facegroup"))?;
+                let layer = c.get(2).map_or_else(|| name.clone(), |s| (*s).to_owned());
+                let cond = c.get(3).map(|s| lay_cond(&mut self.variables, s));
+                // Native fgNameMap interns each name globally, not once per row.
+                let existing = self.face_groups.iter().position(|(_, list)| list.iter().any(|f| f.name == name));
+                let list = &mut self.face_groups[existing.unwrap_or(group)].1;
+                if !list.iter().any(|f| f.name == name) {
+                    list.push(Named { name: name.clone(), items: Vec::new() });
+                }
+                let f = list.iter_mut().find(|f| f.name == name).context("face group entry missing")?;
+                f.items.push(Item { layer, target: t, cond });
+            }
+            "fgalias" => self.face_aliases.push((low(1), c.iter().skip(2).map(|s| s.to_lowercase()).collect())),
             "addgroup" => self.adds.push((low(1), Vec::new())),
             "add" => {
                 let (name, t) = named(1, target);
@@ -387,7 +409,7 @@ impl Sinfo {
                 let v = n.parse().with_context(|| trf!("变量的值不是整数：{n}", "variable value is not an integer: {n}"))?;
                 self.variables.insert(col(c, 1).to_owned(), v);
             }
-            cmd @ ("facegroup" | "fgname" | "fgalias" | "ondress" | "onpose" | "onface") => {
+            cmd @ ("ondress" | "onpose" | "onface") => {
                 bail!("{}", trf!("不支持立绘定义的 {cmd}", "the stand definition command {cmd} is not supported"))
             }
             _ => {}
@@ -400,9 +422,104 @@ impl Sinfo {
         self.dresses.iter().flat_map(|d| d.poses.iter().map(|p| (d.name.clone(), p.name.clone()))).collect()
     }
 
-    /// 能选的表情（`getFaceNames`：定义里的全部表情，和服装无关）。
+    /// Complete small products; bounded single-axis coverage for large products.
+    /// Every generated entry picks at most one option from each face group.
     pub fn faces(&self, _dress: &str, _diff: &str) -> Vec<String> {
-        self.faces.iter().map(|f| f.name.clone()).collect()
+        const MAX_COMBINATIONS: usize = 4096;
+        let defaults: Vec<String> = self.face_groups.iter().map(|(_, fs)| fs.first().map_or(String::new(), |f| f.name.clone())).collect();
+        let count = self.face_groups.iter().try_fold(1usize, |n, (_, fs)| n.checked_mul(fs.len().max(1)));
+        let mut grouped = Vec::new();
+        if !defaults.is_empty() {
+            if count.is_some_and(|n| n <= MAX_COMBINATIONS) {
+                let mut choices = vec![Vec::<String>::new()];
+                for (_, fs) in &self.face_groups {
+                    let options: Vec<String> = if fs.is_empty() { vec![String::new()] } else { fs.iter().map(|f| f.name.clone()).collect() };
+                    choices = choices
+                        .into_iter()
+                        .flat_map(|prefix| {
+                            options.iter().map(move |name| {
+                                let mut next = prefix.clone();
+                                next.push(name.clone());
+                                next
+                            })
+                        })
+                        .collect();
+                }
+                grouped.extend(choices.into_iter().map(|xs| xs.join(":")));
+            } else {
+                grouped.push(defaults.join(":"));
+                for (g, (_, fs)) in self.face_groups.iter().enumerate() {
+                    for f in fs {
+                        let mut xs = defaults.clone();
+                        xs[g] = f.name.clone();
+                        grouped.push(xs.join(":"));
+                    }
+                }
+            }
+        }
+        let mut out: Vec<String> = self.faces.iter().map(|f| f.name.clone()).collect();
+        out.extend(grouped);
+        // Alias presets use the baseline for groups not mentioned by the preset.
+        for (_, names) in &self.face_aliases {
+            let mut xs = defaults.clone();
+            for name in names {
+                if let Some((g, _)) = self.grouped_face(name) {
+                    xs[g] = name.clone();
+                }
+            }
+            if !xs.is_empty() {
+                out.push(xs.join(":"));
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        out.retain(|n| seen.insert(n.clone()));
+        out
+    }
+
+    /// Independent axes, in native declaration order. Empty groups keep their slot.
+    pub(crate) fn face_group_options(&self) -> Vec<(String, Vec<String>)> {
+        self.face_groups.iter().map(|(name, fs)| (name.clone(), fs.iter().map(|f| f.name.clone()).collect())).collect()
+    }
+
+    pub(crate) fn default_grouped_face(&self) -> Option<String> {
+        (!self.face_groups.is_empty()).then(|| self.face_groups.iter().map(|(_, fs)| fs.first().map_or("", |f| f.name.as_str())).collect::<Vec<_>>().join(":"))
+    }
+
+    /// Restore a complete state; reject truncated keys and foreign/out-of-range options.
+    pub(crate) fn selected_grouped_face(&self, selected: &[usize]) -> Result<String> {
+        ensure!(!self.face_groups.is_empty() && selected.len() == self.face_groups.len(), "invalid face group count");
+        let mut names = Vec::with_capacity(selected.len());
+        for ((group, fs), &n) in self.face_groups.iter().zip(selected) {
+            if fs.is_empty() {
+                ensure!(n == 0, "invalid empty face group choice");
+                names.push("");
+            } else {
+                names.push(fs.get(n).with_context(|| format!("invalid face choice: {group}/{n}"))?.name.as_str());
+            }
+        }
+        Ok(names.join(":"))
+    }
+
+    pub(crate) fn face_presets(&self) -> Vec<String> {
+        self.faces.iter().map(|f| f.name.clone()).chain(self.face_aliases.iter().map(|(name, _)| name.clone())).collect()
+    }
+
+    pub(crate) fn selected_face_preset(&self, n: usize) -> Option<String> {
+        if let Some(f) = self.faces.get(n) {
+            return Some(f.name.clone());
+        }
+        let (_, parts) = self.face_aliases.get(n.checked_sub(self.faces.len())?)?;
+        let mut selected = vec![0; self.face_groups.len()];
+        for name in parts {
+            if let Some((group, _)) = self.grouped_face(name) {
+                selected[group] = self.face_groups[group].1.iter().position(|f| f.name == *name)?;
+            }
+        }
+        self.selected_grouped_face(&selected).ok()
+    }
+
+    fn grouped_face(&self, name: &str) -> Option<(usize, &Named)> {
+        self.face_groups.iter().enumerate().find_map(|(i, (_, fs))| fs.iter().find(|f| f.name == name).map(|f| (i, f)))
     }
 
     /// 全部 `diffface` 默认表情定义：`(服装, 差分, 默认表情)`。
@@ -448,6 +565,9 @@ impl Sinfo {
                 .collect();
             let detail = if d.base.is_empty() { poses.join(", ") } else { format!("base: {} | poses: {}", d.base.join(", "), poses.join(", ")) };
             sec.push_detail(format!("dress:{}", d.name), d.poses.len().to_string(), detail);
+        }
+        for (name, parts) in &self.face_groups {
+            sec.push_detail(format!("facegroup:{name}"), parts.len().to_string(), parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "));
         }
         let diff_faces = self.diff_faces();
         if !diff_faces.is_empty() {
@@ -498,8 +618,15 @@ impl Sinfo {
         rep
     }
 
+    /// Explicit definitions win over animation-rest defaults from envinit.
+    pub(crate) fn init_action_defaults(&mut self, defaults: &BTreeMap<String, i64>) {
+        for (name, value) in defaults {
+            self.variables.entry(name.clone()).or_insert(*value);
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.dresses.is_empty() && self.faces.is_empty()
+        self.dresses.is_empty() && self.faces.is_empty() && self.face_groups.is_empty()
     }
 
     /// 显示哪些图层：服装、差分、表情（空的是不选表情）。
@@ -525,8 +652,26 @@ impl Sinfo {
             show(plain(l)?);
         }
         if !face.is_empty() {
-            let f = self.faces.iter().find(|f| f.name == face).with_context(|| trf!("没有表情 {face}", "no face {face}"))?;
-            for item in f.items.iter().filter(|i| applies(i.target.as_deref(), dress, pose)) {
+            let mut selected = Vec::new();
+            if let Some(f) = self.faces.iter().find(|f| f.name == face) {
+                selected.extend(f.items.iter());
+            } else {
+                let tokens: Vec<&str> = self
+                    .face_aliases
+                    .iter()
+                    .rev()
+                    .find(|(n, _)| n == face)
+                    .map_or_else(|| face.split(':').collect(), |(_, ns)| ns.iter().map(String::as_str).collect());
+                let mut groups = BTreeMap::new();
+                for token in tokens.into_iter().filter(|s| !s.is_empty()) {
+                    let (g, part) = self.grouped_face(token).with_context(|| trf!("没有表情 {token}", "no face {token}"))?;
+                    groups.insert(g, part);
+                }
+                for f in groups.values() {
+                    selected.extend(f.items.iter());
+                }
+            }
+            for item in selected.into_iter().filter(|i| applies(i.target.as_deref(), dress, pose)) {
                 if !holds(item.cond.as_deref(), &self.variables, dress, pose)? {
                     continue;
                 }
@@ -613,6 +758,51 @@ mod tests {
     }
 
     #[test]
+    fn grouped_expressions_are_exclusive_and_keep_conditions() {
+        let s = Sinfo::parse("dress\tD\tdiff\tP\tbody\nfacegroup\tempty\nfacegroup\teye\nfacegroup\tmouth\nfgname\teye1\topen\teye2\nfgname\teye1\tclosed\teye0\nfgname\teye2\tangry\nfgname\tmouth1\tstill\tlip0\nfgname\tmouth1\ttalking\tlip1\nfgname\tmouth2\tsmile\nfgalias\thappy\teye1\tmouth1\tmouth2\n").unwrap();
+        let p = Pimg {
+            width: 1,
+            height: 1,
+            layers: ["body", "open", "closed", "angry", "still", "talking", "smile"].iter().enumerate().map(|(i, n)| layer(i as i64, n, None, 0)).collect(),
+            extra: vec![],
+            unused: vec![],
+            skipped: vec![],
+        };
+        let mut animated = Sinfo::parse("dress\td\tdiff\tp\tbody\nface\tf\topen\teyeb==2\nvar\teye\t0\n").unwrap();
+        assert!(animated.shown(&p, "d", "p", "f").is_err());
+        animated.init_action_defaults(&BTreeMap::from([("eyeb".into(), 2), ("eye".into(), 2)]));
+        assert!(animated.shown(&p, "d", "p", "f").unwrap()[1]);
+        assert_eq!(animated.variables["eye"], 0);
+        let faces = s.faces("d", "p");
+        assert_eq!(faces.len(), 4);
+        let shown = s.shown(&p, "d", "p", ":eye1:mouth1").unwrap();
+        assert_eq!(shown, [true, true, false, false, true, false, false]);
+        let shown = s.shown(&p, "d", "p", "happy").unwrap();
+        assert_eq!(shown, [true, true, false, false, false, false, true]);
+        assert!(s.shown(&p, "d", "p", "unknown").is_err());
+    }
+
+    #[test]
+    fn huge_face_products_cover_each_option_without_exploding() {
+        let mut text = "dress\td\tdiff\tp\tbody\n".to_owned();
+        for group in ["a", "b", "c", "d"] {
+            text.push_str(&format!("facegroup\t{group}\n"));
+            for n in 0..20 {
+                text.push_str(&format!("fgname\t{group}{n}\tlayer{n}\n"));
+            }
+        }
+        let s = Sinfo::parse(&text).unwrap();
+        let faces = s.faces("d", "p");
+        assert_eq!(faces.len(), 77); // one baseline plus nineteen changes per group
+        for group in ["a", "b", "c", "d"] {
+            for n in 0..20 {
+                assert!(faces.iter().any(|f| f.split(':').any(|v| v == format!("{group}{n}"))));
+            }
+        }
+        assert!(faces.iter().all(|f| f.split(':').count() == 4));
+    }
+
+    #[test]
     fn definitions_are_read() {
         let s = Sinfo::parse(
             "#dress\tx\ndress\t制服\tbase\t体\ndress\t制服\tdiff\t基本\t制服\ndress\t裸\tbase\t体\nface\t笑\t表情/笑\nface\t怒\t表情/怒\naddgroup\t頬\nadd\t頬（赤）\t頬\n01_タイトル\tx\n",
@@ -625,7 +815,7 @@ mod tests {
         let s = Sinfo::parse("dress\tA\tdiff\tp\tx\nface\tf@A\ta\nface\tf@B\tb\nface\tg#p*@!A\tc\nrename\tdress\tC\ta\nrename\tface\tF\tf\n").unwrap();
         assert_eq!((s.dresses(), s.faces("", "")), (vec![("c".to_owned(), "p".to_owned())], vec!["f".to_owned(), "g".to_owned()]));
         // 引擎认而这里没做的、找不到组的追加、坏的变量报错。
-        for bad in ["facegroup\tx\n", "ondress\tx\n", "add\t頬\t頬\n", "var\teye\tx\n"] {
+        for bad in ["fgname\tx\n", "ondress\tx\n", "add\t頬\t頬\n", "var\teye\tx\n"] {
             assert!(Sinfo::parse(bad).is_err(), "{bad}");
         }
     }

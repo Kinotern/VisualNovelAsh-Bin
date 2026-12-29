@@ -13,5 +13,6 @@ vnab-unity.workspace = true
 anyhow.workspace = true
 vnab-media.workspace = true
 png.workspace = true
+image.workspace = true
 [lints]
 workspace = true

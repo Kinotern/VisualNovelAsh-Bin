@@ -9,13 +9,22 @@ use vnab_core::browse::{Body, Content, Edit, EngineLoc, EngineSettings, Frame, I
 use vnab_core::engine::{Engine, Game};
 use vnab_unity as unity;
 
-use crate::bundle::Bundle;
+use crate::{bundle::Bundle, cri};
+
+#[path = "pathid.rs"]
+mod pathid;
 
 #[derive(Debug, Clone, Copy)]
 enum Place {
     Node(usize),
     Class { node: usize, id: i32 },
+    PathIds(usize),
+    CriWave(cri::Wave),
     Object { node: usize, index: usize },
+}
+
+fn location_key(engine: &str, path: &Path, place: Place) -> String {
+    format!("{engine}:{}:{place:?}", path.display())
 }
 
 type ParsedSlot = Arc<Mutex<Option<(PathBuf, usize, Arc<Parsed>)>>>;
@@ -26,6 +35,7 @@ struct UnityLoc {
     path: PathBuf,
     place: Place,
     label: String,
+    file_name: String,
     container: bool,
     cache: ParsedSlot,
     adapter: &'static crate::Adapter,
@@ -49,11 +59,45 @@ pub fn is_bundle(path: &Path, profiles: &[crate::bundle::CryptoProfile]) -> bool
 }
 
 pub fn is_serialized(path: &Path) -> bool {
+    if crate::streams::is_stream(path) {
+        return false;
+    }
     path.extension().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("assets"))
         || path.file_name().is_some_and(|s| {
             let name = s.to_string_lossy().to_ascii_lowercase();
             name == "globalgamemanagers" || name.strip_prefix("level").is_some_and(|tail| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))
         })
+        || serialized_header(path)
+}
+
+fn serialized_header(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let Ok(meta) = file.metadata() else { return false };
+    let mut header = [0u8; 48];
+    let Ok(n) = file.read(&mut header) else { return false };
+    if n < 20 {
+        return false;
+    }
+    let u32_at = |p| u32::from_be_bytes([header[p], header[p + 1], header[p + 2], header[p + 3]]);
+    let version = u32_at(8);
+    if !(14..=22).contains(&version) || header[16] != 0 || header[17..20] != [0; 3] {
+        return false;
+    }
+    let (head, metadata, size, offset) = if version == 22 {
+        if n < 48 {
+            return false;
+        }
+        (
+            48,
+            u64::from(u32_at(20)),
+            u64::from_be_bytes(header[24..32].try_into().unwrap_or_default()),
+            u64::from_be_bytes(header[32..40].try_into().unwrap_or_default()),
+        )
+    } else {
+        (20, u64::from(u32_at(0)), u64::from(u32_at(4)), u64::from(u32_at(12)))
+    };
+    metadata > 0 && size == meta.len() && head + metadata <= offset && offset <= size
 }
 
 fn source_data(path: &Path, node: usize, profiles: &'static [crate::bundle::CryptoProfile]) -> Result<Vec<u8>> {
@@ -68,7 +112,7 @@ fn source_data(path: &Path, node: usize, profiles: &'static [crate::bundle::Cryp
 
 impl EngineLoc for UnityLoc {
     fn key(&self) -> String {
-        format!("{}:{}:{:?}", self.adapter.engine.id(), self.path.display(), self.place)
+        location_key(self.adapter.engine.id(), &self.path, self.place)
     }
     fn cache_key(&self) -> String {
         let stamp = std::fs::metadata(&self.path)
@@ -82,7 +126,7 @@ impl EngineLoc for UnityLoc {
         self.label.clone()
     }
     fn file_name(&self) -> String {
-        self.label.clone()
+        self.file_name.clone()
     }
     fn is_container(&self) -> bool {
         self.container
@@ -92,8 +136,9 @@ impl EngineLoc for UnityLoc {
     }
     fn read(&self) -> Result<Vec<u8>> {
         match self.place {
+            Place::CriWave(wave) => wave.read(&self.path),
             Place::Node(node) => source_data(&self.path, node, self.adapter.crypto),
-            Place::Class { .. } => bail!("虚拟分类没有原始字节"),
+            Place::Class { .. } | Place::PathIds(_) => bail!("虚拟分类没有原始字节"),
             Place::Object { node, index } => {
                 let parsed = parsed_at(&self.cache, &self.path, node, self.adapter.crypto)?;
                 let object = parsed.ser.objects.get(index).context("Unity 对象索引越界")?;
@@ -141,28 +186,39 @@ pub struct Parsed {
 impl Parsed {
     pub fn external(&self, pointer: &unity::Value) -> Result<Option<(Arc<Parsed>, usize)>> {
         let file = pointer.get("m_FileID").and_then(unity::Value::as_i64).unwrap_or(0);
+        self.external_file(file)
+    }
+
+    fn external_file(&self, file: i64) -> Result<Option<(Arc<Parsed>, usize)>> {
         if file == 0 {
             return Ok(None);
         }
         if let Some(value) = self.externals.lock().unwrap_or_else(|e| e.into_inner()).get(&file) {
             return Ok(Some(value.clone()));
         }
+        ensure!(file > 0, "Unity external FileID must be positive: {file}");
         let name = self.ser.externals.get(usize::try_from(file - 1)?).context("Unity external file ID out of bounds")?;
         let leaf = name.rsplit(['/', '\\']).next().context("external path missing")?;
         let parent = self.path.parent().context("asset directory missing")?;
-        let mut found = None;
-        if parent.join(leaf).is_file() {
-            found = Some((parent.join(leaf), 0));
+        // FileID belongs to this SerializedFile. Prefer nodes in its own UnityFS,
+        // then a sibling SerializedFile, and reject ambiguous bundle matches.
+        let mut found = if let Some(bundle) = &self.bundle {
+            pathid::external_node(bundle.nodes.iter().enumerate().map(|(i, n)| (i, n.name.as_str())), name)?.map(|node| (self.path.clone(), node))
         } else {
+            None
+        };
+        if found.is_none() && parent.join(leaf).is_file() {
+            found = Some((parent.join(leaf), 0));
+        } else if found.is_none() {
             for entry in std::fs::read_dir(parent)? {
                 let path = entry?.path();
-                if !is_bundle(&path, self.profiles) {
+                if path == self.path || !is_bundle(&path, self.profiles) {
                     continue;
                 }
                 let bundle = Bundle::open(&path, self.profiles)?;
-                if let Some(node) = bundle.nodes.iter().position(|n| n.name.eq_ignore_ascii_case(leaf)) {
+                if let Some(node) = pathid::external_node(bundle.nodes.iter().enumerate().map(|(i, n)| (i, n.name.as_str())), name)? {
+                    ensure!(found.is_none(), "Unity external asset is ambiguous: {name}");
                     found = Some((path, node));
-                    break;
                 }
             }
         }
@@ -255,12 +311,13 @@ impl UnityGame {
         parsed_at(&self.last, path, node, self.adapter.crypto)
     }
 
-    fn loc(&self, path: &Path, place: Place, label: String, container: bool) -> Loc {
+    fn named_loc(&self, path: &Path, place: Place, names: pathid::Names, container: bool) -> Loc {
         Loc::Engine(Arc::new(UnityLoc {
             root: self.root.clone(),
             path: path.to_path_buf(),
             place,
-            label,
+            label: names.display,
+            file_name: names.original,
             container,
             cache: self.last.clone(),
             adapter: self.adapter,
@@ -268,11 +325,25 @@ impl UnityGame {
     }
 
     pub fn object_loc(&self, path: &Path, node: usize, index: usize) -> Loc {
-        self.loc(path, Place::Object { node, index }, "object".into(), false)
+        // Gallery callers already hold parsed metadata. Use it when cached, but do
+        // not read or decode a resource merely to construct its location.
+        let names = self
+            .last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(cached_path, cached_node, _)| cached_path == path && *cached_node == node)
+            .and_then(|(_, _, parsed)| parsed.ser.objects.get(index).map(|obj| pathid::Names::object(object_name(parsed, obj).as_deref(), obj.path_id)))
+            .unwrap_or_else(|| pathid::Names::plain("object".into()));
+        self.named_loc(path, Place::Object { node, index }, names, false)
     }
-    fn item(&self, path: &Path, place: Place, label: String, kind: ItemKind, size: u64, count: Option<usize>, media: Media) -> Item {
+    fn item(&self, path: &Path, place: Place, label: String, kind: ItemKind, extent: (u64, Option<usize>), media: Media) -> Item {
+        self.named_item(path, place, pathid::Names::plain(label), kind, extent, media)
+    }
+    fn named_item(&self, path: &Path, place: Place, names: pathid::Names, kind: ItemKind, extent: (u64, Option<usize>), media: Media) -> Item {
+        let (size, count) = extent;
         let container = matches!(kind, ItemKind::Archive | ItemKind::Group | ItemKind::Dir);
-        Item { name: label.clone(), kind, size, count, time: 0, loc: self.loc(path, place, label, container), tag: Tag::media(media) }
+        Item { name: names.display.clone(), kind, size, count, time: 0, loc: self.named_loc(path, place, names, container), tag: Tag::media(media) }
     }
 
     fn disk_items(&self, path: &Path) -> Result<Vec<Item>> {
@@ -296,17 +367,72 @@ impl UnityGame {
         Ok(out)
     }
 
+    fn wave_items(&self, path: &Path, waves: Vec<cri::Wave>) -> Vec<Item> {
+        waves
+            .into_iter()
+            .map(|w| self.item(path, Place::CriWave(w), w.name(), ItemKind::File, (w.size, None), if w.hca { Media::Audio } else { Media::Binary }))
+            .collect()
+    }
+
+    fn cri_data(path: &Path) -> Result<Vec<u8>> {
+        ensure!(std::fs::metadata(path)?.len() <= 64 << 20, "ACB exceeds preview limit");
+        Ok(std::fs::read(path)?)
+    }
+
     fn node_items(&self, path: &Path) -> Result<Vec<Item>> {
         let bundle = Bundle::open(path, self.adapter.crypto)?;
         Ok(bundle
             .nodes
             .iter()
             .enumerate()
-            .map(|(node, n)| {
-                let stream = n.name.ends_with(".resS") || n.name.ends_with(".resource");
-                self.item(path, Place::Node(node), n.name.clone(), if stream { ItemKind::File } else { ItemKind::Archive }, n.size, None, Media::Binary)
-            })
+            .map(|(node, n)| self.item(path, Place::Node(node), n.name.clone(), ItemKind::Archive, (n.size, None), Media::Binary))
             .collect())
+    }
+
+    fn stream_items(&self, path: &Path, node: Option<usize>) -> Result<Vec<Item>> {
+        crate::streams::entries(self, path, node)?.into_iter().map(|entry| self.stream_item(entry)).collect()
+    }
+    fn stream_item(&self, entry: crate::streams::Entry) -> Result<Item> {
+        let parsed = self.parsed(&entry.path, entry.node)?;
+        let object = parsed.ser.objects.get(entry.index).context("Unity stream object index out of bounds")?;
+        let mut names = pathid::Names::object(Some(&entry.name), object.path_id);
+        names.display.push_str(&format!(" · {}", unity::class_id::label(entry.class_id)));
+        Ok(self.named_item(
+            &entry.path,
+            Place::Object { node: entry.node, index: entry.index },
+            names,
+            ItemKind::File,
+            (entry.size, None),
+            class_media(entry.class_id),
+        ))
+    }
+    fn stream_content(&self, loc: &Loc, path: &Path, node: Option<usize>) -> Result<Content> {
+        let items = self.stream_items(path, node)?;
+        let count = items.len();
+        let lines = if count == 0 {
+            vec![tr!("没有找到关联对象；可导出原始内容。", "No associated objects found; raw content can be exported.").into()]
+        } else {
+            items.into_iter().take(200).map(|v| v.name).collect()
+        };
+        Ok(self.content(loc, Vec::new(), format!("Unity resource stream · {count} objects"), vec![prop(tr!("对象", "Objects"), count)], Body::Info(lines)))
+    }
+    fn serialized_content(&self, loc: &Loc, path: &Path, node: usize) -> Result<Content> {
+        let parsed = self.parsed(path, node)?;
+        let lines = self.class_items(path, node)?.into_iter().map(|v| format!("{} · {}", v.name, v.count.unwrap_or(0))).collect();
+        let mut notes = vec![
+            prop("Unity", &parsed.ser.unity_version),
+            prop("SerializedFile", parsed.serialized_name(node)),
+            prop(tr!("来源", "Source"), path.display()),
+            prop(tr!("对象", "Objects"), parsed.ser.objects.len()),
+            prop(tr!("外部文件", "External files"), parsed.ser.externals.len()),
+        ];
+        for (i, name) in parsed.ser.externals.iter().take(256).enumerate() {
+            notes.push(prop(&format!("FileID {}", i + 1), name));
+        }
+        if parsed.ser.externals.len() > 256 {
+            notes.push(tr!("外部文件列表仅显示前 256 项。", "External file list shows the first 256 entries.").into());
+        }
+        Ok(self.content(loc, Vec::new(), format!("SerializedFile · {} objects", parsed.ser.objects.len()), notes, Body::Info(lines)))
     }
 
     fn class_items(&self, path: &Path, node: usize) -> Result<Vec<Item>> {
@@ -315,12 +441,30 @@ impl UnityGame {
         for obj in &parsed.ser.objects {
             *counts.entry(parsed.ser.type_of(obj).map_or(-1, |t| t.class_id)).or_default() += 1;
         }
-        Ok(counts
-            .into_iter()
-            .map(|(id, count)| {
-                self.item(path, Place::Class { node, id }, format!("{} ({id})", unity::class_id::label(id)), ItemKind::Group, 0, Some(count), Media::Unknown)
-            })
-            .collect())
+        let mut items = vec![self.item(
+            path,
+            Place::PathIds(node),
+            tr!("全部对象 · PathID", "All objects · PathID").into(),
+            ItemKind::Group,
+            (0, Some(parsed.ser.objects.len())),
+            Media::Unknown,
+        )];
+        items.extend(
+            counts
+                .into_iter()
+                .map(|(id, count)| {
+                    self.item(
+                        path,
+                        Place::Class { node, id },
+                        format!("{} ({id})", unity::class_id::label(id)),
+                        ItemKind::Group,
+                        (0, Some(count)),
+                        Media::Unknown,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+        Ok(items)
     }
 
     fn object_items(&self, path: &Path, node: usize, id: i32) -> Result<Vec<Item>> {
@@ -332,8 +476,8 @@ impl UnityGame {
             .enumerate()
             .filter(|(_, obj)| parsed.ser.type_of(obj).is_some_and(|t| t.class_id == id))
             .map(|(index, obj)| {
-                let name = quick_name(parsed.ser.object_bytes(&parsed.data, obj).unwrap_or(&[])).unwrap_or_else(|| format!("PathID {}", obj.path_id));
-                self.item(path, Place::Object { node, index }, name, ItemKind::File, obj.size as u64, None, class_media(id))
+                let names = pathid::Names::object(object_name(&parsed, obj).as_deref(), obj.path_id);
+                self.named_item(path, Place::Object { node, index }, names, ItemKind::File, (obj.size as u64, None), class_media(id))
             })
             .collect())
     }
@@ -349,11 +493,20 @@ impl UnityGame {
         let bytes = parsed.ser.object_bytes(&parsed.data, obj)?.to_vec();
         let mut notes = vec![
             prop("PathID", obj.path_id),
+            prop("SerializedFile", parsed.serialized_name(node)),
+            prop(tr!("来源", "Source"), path.display()),
+            prop(tr!("数据段内偏移", "Data-relative offset"), format!("0x{:X}", obj.start)),
             prop(tr!("类型", "Type"), format!("{} ({})", unity::class_id::label(ty.class_id), ty.class_id)),
             prop(tr!("长度", "Length"), bytes.len()),
         ];
+        if ty.class_id == unity::class_id::RESOURCE_MANAGER {
+            let entries = crate::containers::entries(&parsed)?;
+            let lines = entries.into_iter().map(|v| format!("{} → FileID {} / PathID {}", v.path, v.file_id, v.path_id)).collect();
+            return Ok(self.content(loc, bytes, "ResourceManager".into(), notes, Body::text(lines, None)));
+        }
         if ty.class_id == unity::class_id::SPRITE && ty.node.is_none() && parsed.ser.unity_version == "2018.4.19f1" {
             let value = crate::sprite2018::parse(&bytes)?;
+            pathid::reference_notes(&parsed, node, &pathid::collect(&value), &mut notes);
             let frame = sprite_frame(&parsed, node, &value)?;
             return Ok(self.content(loc, bytes, "Unity Sprite".into(), notes, Body::Image(vec![frame])));
         }
@@ -375,6 +528,14 @@ impl UnityGame {
         };
         task.check()?;
         let value = unity::read_object(tree, &bytes)?;
+        let references = pathid::collect(&value);
+        pathid::reference_notes(&parsed, node, &references, &mut notes);
+        if ty.class_id == 114
+            && let Some(lines) = crate::tables::preview(&value)
+        {
+            return Ok(self.content(loc, bytes, "Unity spreadsheet".into(), notes, Body::text(lines, None)));
+        }
+
         if let Some(name) = value.get("m_Name").and_then(unity::Value::as_str) {
             notes.push(prop(tr!("名称", "Name"), name));
         }
@@ -393,18 +554,18 @@ impl UnityGame {
                 Err(e) => notes.push(prop(tr!("精灵预览", "Sprite preview"), format!("{e:#}"))),
             }
         }
-        if ty.class_id == unity::class_id::TEXT_ASSET {
-            if let Some(script) = value.get("m_Script").and_then(unity::Value::as_bytes) {
-                let body = if let Some(lines) = self.adapter.compiled_text.and_then(|read| read(script)) {
-                    notes.push(prop(tr!("格式", "Format"), "Compiled script"));
-                    Body::text(lines, None)
-                } else if let Some(text) = crate::plain_text(script) {
-                    Body::text(text.lines().map(str::to_owned).collect(), None)
-                } else {
-                    Body::Info(vec![tr!("二进制脚本；可查看结构或导出原始字节。", "Binary script; inspect its structure or export raw bytes.").into()])
-                };
-                return Ok(self.content(loc, script.to_vec(), format!("TextAsset · {} bytes", script.len()), notes, body));
-            }
+        if ty.class_id == unity::class_id::TEXT_ASSET
+            && let Some(script) = value.get("m_Script").and_then(unity::Value::as_bytes)
+        {
+            let body = if let Some(lines) = self.adapter.compiled_text.and_then(|read| read(script)) {
+                notes.push(prop(tr!("格式", "Format"), "Compiled script"));
+                Body::text(lines, None)
+            } else if let Some(text) = crate::plain_text(script) {
+                Body::text(text.lines().map(str::to_owned).collect(), None)
+            } else {
+                Body::Info(vec![tr!("二进制脚本；可查看结构或导出原始字节。", "Binary script; inspect its structure or export raw bytes.").into()])
+            };
+            return Ok(self.content(loc, script.to_vec(), format!("TextAsset · {} bytes", script.len()), notes, body));
         }
         if ty.class_id == unity::class_id::AUDIO_CLIP {
             match media_payload(&parsed, node, &value, "m_AudioData") {
@@ -437,8 +598,28 @@ impl UnityGame {
         }
         let mut lines = Vec::new();
         describe(&value, "", 0, &mut lines);
+        if !references.entries.is_empty() || references.truncated {
+            lines.push(String::new());
+            lines.push(tr!("对象引用（PPtr）", "Object references (PPtr)").into());
+            lines.extend(pathid::reference_lines(&parsed, node, &references));
+        }
         Ok(self.content(loc, bytes, unity::class_id::label(ty.class_id).into(), notes, Body::text(lines, None)))
     }
+}
+
+fn object_name(parsed: &Parsed, object: &unity::ObjectInfo) -> Option<String> {
+    let raw = parsed.ser.object_bytes(&parsed.data, object).ok()?;
+    let ty = parsed.ser.type_of(object)?;
+    if ty.class_id != 114 {
+        return quick_name(raw);
+    }
+    // MonoBehaviour starts with pointers. Read its declared name field,
+    // without materializing the scenario grid just to label a row.
+    let tree = ty.node.as_ref()?;
+    let i = tree.children.iter().position(|n| n.name == "m_Name")?;
+    let mut prefix = tree.clone();
+    prefix.children.truncate(i + 1);
+    unity::read_object(&prefix, &raw[..raw.len().min(4096)]).ok()?.get("m_Name")?.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
 pub fn quick_name(bytes: &[u8]) -> Option<String> {
@@ -471,7 +652,7 @@ fn path_media(path: &Path) -> Media {
     }
 }
 
-fn external_range(value: &unity::Value) -> Result<(String, u64, u64)> {
+pub(crate) fn external_range(value: &unity::Value) -> Result<(String, u64, u64)> {
     let source = value.get("path").or_else(|| value.get("m_Source")).or_else(|| value.get("m_Path")).and_then(unity::Value::as_str).unwrap_or("").to_owned();
     let offset = value.get("offset").or_else(|| value.get("m_Offset")).and_then(unity::Value::as_u64).context("Unity 流偏移缺失")?;
     let size = value.get("size").or_else(|| value.get("m_Size")).and_then(unity::Value::as_u64).context("Unity 流长度缺失")?;
@@ -634,26 +815,61 @@ impl Game for UnityGame {
     fn children(&self, loc: &Loc, _settings: &EngineSettings) -> Result<Vec<Item>> {
         match loc {
             Loc::Path(path) if path.is_dir() => self.disk_items(path),
+            Loc::Path(path) if cri::awb(path) => Ok(self.wave_items(path, cri::bank(path)?)),
+            Loc::Path(path) if cri::acb(path) => {
+                let data = Self::cri_data(path)?;
+                let mut items = self.wave_items(path, cri::embedded(&data)?);
+                let awb = path.with_extension("awb");
+                if cri::awb(&awb) {
+                    let name = awb.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    items.push(Item {
+                        name,
+                        kind: ItemKind::Archive,
+                        size: std::fs::metadata(&awb)?.len(),
+                        count: None,
+                        time: 0,
+                        loc: Loc::Path(awb),
+                        tag: Tag::media(Media::Binary),
+                    });
+                }
+                Ok(items)
+            }
             Loc::Path(path) if is_bundle(path, self.adapter.crypto) => self.node_items(path),
             Loc::Path(path) if is_serialized(path) => self.class_items(path, 0),
+            Loc::Path(path) if crate::streams::is_stream(path) => self.stream_items(path, None),
             Loc::Engine(entry) => {
                 let n = entry.as_any().downcast_ref::<UnityLoc>().context("Unity 位置类型错误")?;
                 match n.place {
-                    Place::Node(node) => self.class_items(&n.path, node),
+                    Place::Node(node) => {
+                        let bundle = Bundle::open(&n.path, self.adapter.crypto)?;
+                        let info = bundle.nodes.get(node).context("Unity node missing")?;
+                        if crate::streams::is_stream(Path::new(&info.name)) { self.stream_items(&n.path, Some(node)) } else { self.class_items(&n.path, node) }
+                    }
                     Place::Class { node, id } => self.object_items(&n.path, node, id),
-                    Place::Object { .. } => Ok(Vec::new()),
+                    Place::PathIds(node) => self.pathid_items(&n.path, node),
+                    Place::Object { .. } | Place::CriWave(_) => Ok(Vec::new()),
                 }
             }
             _ => Ok(Vec::new()),
         }
     }
     fn is_archive(&self, path: &Path) -> bool {
-        is_bundle(path, self.adapter.crypto) || is_serialized(path)
+        cri::awb(path) || cri::acb(path) || is_bundle(path, self.adapter.crypto) || is_serialized(path) || crate::streams::owner(path).is_some()
     }
     fn load(&self, loc: &Loc, _settings: &EngineSettings, task: &Task) -> Result<Content> {
         task.check()?;
         match loc {
             Loc::Path(path) if path.is_dir() => Ok(self.content(loc, Vec::new(), "Directory".into(), Vec::new(), Body::Info(Vec::new()))),
+            Loc::Path(path) if cri::acb(path) => {
+                let bytes = Self::cri_data(path)?;
+                let lines = cri::cue_lines(&bytes).unwrap_or_else(|e| vec![format!("CRI @UTF · {e:#}")]);
+                Ok(self.content(loc, bytes, "CRI ACB".into(), vec![], Body::text(lines, None)))
+            }
+            Loc::Path(path) if cri::awb(path) => {
+                let waves = cri::bank(path)?;
+                let lines = waves.iter().map(|w| format!("{} · 0x{:X} · {} B", w.name(), w.offset, w.size)).collect();
+                Ok(self.content(loc, vec![], format!("CRI AFS2 · {}", waves.len()), vec![], Body::text(lines, None)))
+            }
             Loc::Path(path) if is_bundle(path, self.adapter.crypto) => {
                 let bundle = Bundle::open(path, self.adapter.crypto)?;
                 let lines = bundle.nodes.iter().map(|n| format!("{} · {} 字节", n.name, n.size)).collect();
@@ -665,16 +881,8 @@ impl Game for UnityGame {
                     Body::Info(lines),
                 ))
             }
-            Loc::Path(path) if is_serialized(path) => {
-                let parsed = self.parsed(path, 0)?;
-                Ok(self.content(
-                    loc,
-                    Vec::new(),
-                    format!("SerializedFile · {} objects", parsed.ser.objects.len()),
-                    vec![prop("Unity", &parsed.ser.unity_version), prop(tr!("对象", "Objects"), parsed.ser.objects.len())],
-                    Body::Info(Vec::new()),
-                ))
-            }
+            Loc::Path(path) if is_serialized(path) => self.serialized_content(loc, path, 0),
+            Loc::Path(path) if crate::streams::is_stream(path) => self.stream_content(loc, path, None),
             Loc::Path(path) => {
                 let media = path_media(path);
                 let size = std::fs::metadata(path)?.len();
@@ -696,6 +904,17 @@ impl Game for UnityGame {
                         Ok(s) => Body::text(s.lines().map(str::to_owned).collect(), None),
                         Err(_) => Body::Info(vec!["Binary text".into()]),
                     }
+                } else if media == Media::Image {
+                    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
+                    let mut limits = image::Limits::default();
+                    limits.max_image_width = Some(16384);
+                    limits.max_image_height = Some(16384);
+                    limits.max_alloc = Some(256 * 1024 * 1024);
+                    reader.limits(limits);
+                    let (width, height) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?.into_dimensions()?;
+                    ensure!(u64::from(width) * u64::from(height) <= 64 * 1024 * 1024, "Image exceeds 256 MB RGBA preview limit");
+                    let rgba = reader.decode()?.to_rgba8();
+                    Body::Image(vec![Frame { width: rgba.width(), height: rgba.height(), channels: 4, pixels: rgba.into_raw(), delay_ms: 0 }])
                 } else if media == Media::Audio {
                     match vnab_media::audio::decode_any(&bytes) {
                         Ok((audio, _)) => Body::Audio(Arc::new(audio)),
@@ -712,23 +931,11 @@ impl Game for UnityGame {
                     Place::Node(node) => {
                         let bundle = Bundle::open(&n.path, self.adapter.crypto)?;
                         let item = bundle.nodes.get(node).context("UnityFS 节点索引越界")?;
-                        if item.name.ends_with(".resS") || item.name.ends_with(".resource") {
-                            return Ok(self.content(
-                                loc,
-                                Vec::new(),
-                                "Unity resource stream".into(),
-                                vec![prop(tr!("长度", "Length"), item.size)],
-                                Body::Info(Vec::new()),
-                            ));
+                        if crate::streams::is_stream(Path::new(&item.name)) {
+                            self.stream_content(loc, &n.path, Some(node))
+                        } else {
+                            self.serialized_content(loc, &n.path, node)
                         }
-                        let parsed = self.parsed(&n.path, node)?;
-                        Ok(self.content(
-                            loc,
-                            Vec::new(),
-                            format!("SerializedFile · {} objects", parsed.ser.objects.len()),
-                            vec![prop("Unity", &parsed.ser.unity_version)],
-                            Body::Info(Vec::new()),
-                        ))
                     }
                     Place::Class { node, id } => Ok(self.content(
                         loc,
@@ -737,7 +944,30 @@ impl Game for UnityGame {
                         vec![prop("ClassID", id)],
                         Body::Info(vec![format!("{} objects", self.object_items(&n.path, node, id)?.len())]),
                     )),
+                    Place::PathIds(node) => Ok(self.content(
+                        loc,
+                        Vec::new(),
+                        "Unity PathID".into(),
+                        vec![prop("SerializedFile", self.parsed(&n.path, node)?.serialized_name(node))],
+                        Body::Info(vec![tr!("可在列表筛选框中输入名称或完整 PathID。", "Filter this list by name or full PathID.").into()]),
+                    )),
                     Place::Object { node, index } => self.load_object(loc, &n.path, node, index, task),
+                    Place::CriWave(wave) => {
+                        let bytes = wave.read(&n.path)?;
+                        let props =
+                            vec![prop("Wave ID", wave.id), prop(tr!("偏移", "Offset"), format!("0x{:X}", wave.offset)), prop(tr!("长度", "Length"), wave.size)];
+                        let (body, info) = match vnab_media::decode_plain_hca(&bytes, task) {
+                            Ok((audio, format)) => {
+                                let summary = format!("{format} · {} Hz · {:.2} s", audio.rate, audio.seconds());
+                                (Body::Audio(Arc::new(audio)), summary)
+                            }
+                            Err(err) => {
+                                task.check()?;
+                                (Body::text(vec![format!("CRI · {err:#}")], None), "CRI".into())
+                            }
+                        };
+                        Ok(self.content(loc, bytes, info, props, body))
+                    }
                 }
             }
         }
@@ -797,5 +1027,32 @@ mod sprite_orientation_tests {
         let frame = vnab_core::browse::Frame { width: 1, height: 2, channels: 4, pixels: vec![1, 2, 3, 255, 4, 5, 6, 255], delay_ms: 0 };
         let f = super::orient_sprite(frame, 2).unwrap();
         assert_eq!(f.pixels, [4, 5, 6, 255, 1, 2, 3, 255]);
+    }
+}
+
+#[cfg(test)]
+mod file_header_tests {
+    #[test]
+    fn recognizes_serialized_header_and_rejects_false_size_or_stream() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("vnab-unity-header-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("unknown.asset");
+        let mut data = vec![0u8; 128];
+        data[0..4].copy_from_slice(&20u32.to_be_bytes());
+        data[4..8].copy_from_slice(&128u32.to_be_bytes());
+        data[8..12].copy_from_slice(&17u32.to_be_bytes());
+        data[12..16].copy_from_slice(&64u32.to_be_bytes());
+        std::fs::write(&path, &data)?;
+        assert!(super::is_serialized(&path));
+        let stream = dir.join("unknown.resource");
+        std::fs::write(&stream, &data)?;
+        assert!(!super::is_serialized(&stream));
+        data[4..8].copy_from_slice(&129u32.to_be_bytes());
+        std::fs::write(&path, &data)?;
+        assert!(!super::is_serialized(&path));
+        std::fs::remove_file(path)?;
+        std::fs::remove_file(stream)?;
+        std::fs::remove_dir(dir)?;
+        Ok(())
     }
 }

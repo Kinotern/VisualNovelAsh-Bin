@@ -653,23 +653,27 @@ impl Browser {
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     let was_row = std::mem::take(&mut this.row_down);
-                    if d == 0 && !was_row && ev.click_count == 1 && !this.has_popups() && !this.settings.mouse_pan {
-                        if let Some(c) = this.columns.first() {
-                            let bounds = c.scroll.0.borrow().base_handle.bounds();
-                            if ev.position.x >= bounds.left()
-                                && ev.position.x < bounds.right() - px(crate::scrollbar::GUTTER)
-                                && ev.position.y >= bounds.top()
-                                && ev.position.y < bounds.bottom()
-                            {
-                                this.root_marquee = Some(RootMarquee {
-                                    start: ev.position,
-                                    end: ev.position,
-                                    additive: ev.modifiers.control,
-                                    original: if c.marks.rows.is_empty() { c.selected.into_iter().collect() } else { c.marks.rows.clone() },
-                                    moved: false,
-                                });
-                                return;
-                            }
+                    if d == 0
+                        && !was_row
+                        && ev.click_count == 1
+                        && !this.has_popups()
+                        && !this.settings.mouse_pan
+                        && let Some(c) = this.columns.first()
+                    {
+                        let bounds = c.scroll.0.borrow().base_handle.bounds();
+                        if ev.position.x >= bounds.left()
+                            && ev.position.x < bounds.right() - px(crate::scrollbar::GUTTER)
+                            && ev.position.y >= bounds.top()
+                            && ev.position.y < bounds.bottom()
+                        {
+                            this.root_marquee = Some(RootMarquee {
+                                start: ev.position,
+                                end: ev.position,
+                                additive: ev.modifiers.control,
+                                original: if c.marks.rows.is_empty() { c.selected.into_iter().collect() } else { c.marks.rows.clone() },
+                                moved: false,
+                            });
+                            return;
                         }
                     }
                     if !should_click_blank(was_row, ev.click_count, this.has_popups(), ev.modifiers.control || ev.modifiers.shift) {

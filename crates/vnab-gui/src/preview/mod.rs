@@ -15,6 +15,7 @@ pub mod json;
 pub(crate) mod layers;
 pub(crate) mod live2d;
 pub mod markup;
+mod mesh;
 pub mod pe;
 pub mod structure;
 pub mod studio;
@@ -86,28 +87,54 @@ pub enum Source {
 pub enum Drag {
     /// 图像平移：记录上一次指针位置。
     Pan(Point<Pixels>),
+    Mesh {
+        last: Point<Pixels>,
+        pan: bool,
+    },
     /// 文本拖选：起点、是否移动、最新指针与连击次数。
-    Text { down: Point<Pixels>, moved: bool, last: Point<Pixels>, clicks: usize },
+    Text {
+        down: Point<Pixels>,
+        moved: bool,
+        last: Point<Pixels>,
+        clicks: usize,
+    },
     /// 表格/树列宽拖拽：列索引、起始指针 x 与起始宽度。
-    Column { col: usize, x: f32, width: f32 },
+    Column {
+        col: usize,
+        x: f32,
+        width: f32,
+    },
     /// 数值框横向拖拽：字段、起始指针 x 与起始值。
-    Value { field: Field, x: f32, value: f64 },
+    Value {
+        field: Field,
+        x: f32,
+        value: f64,
+    },
     /// 纵向数值滑块拖拽。
     Slider(Field),
     /// 音频频谱/波形进度条拖拽跳转。
     SeekAudio,
     /// 视频进度条拖拽跳转。
     SeekVideo,
+    SeekAnimation(Bounds<Pixels>),
     /// 视频音量滑块拖拽。
     VideoVolume,
     /// 右侧 Studio 检视面板宽度拖拽。
-    StudioDock { x0: f32, w0: f32 },
+    StudioDock {
+        x0: f32,
+        w0: f32,
+    },
     /// Live2D 画布平移：记录上一次指针位置。
     Live2dPan(Point<Pixels>),
     /// Live2D 右侧分析面板宽度拖拽：起始指针 x 与起始宽度。
-    Live2dPanel { x0: f32, w0: f32 },
+    Live2dPanel {
+        x0: f32,
+        w0: f32,
+    },
     /// Live2D 参数滑块拖拽（参数索引）。
-    Live2dParam { index: usize },
+    Live2dParam {
+        index: usize,
+    },
     /// Live2D 动作时间轴拖拽跳转。
     Live2dSeek,
 }
@@ -190,6 +217,7 @@ pub struct Preview {
     pub layers: Option<layers::LayerState>,
     /// Live2D 骨架与视图分析状态。
     pub live2d: Option<live2d::Live2dState>,
+    mesh: mesh::State,
     /// 按扩展名识别的 JSON 文件格式化结果或解析错误；非 JSON 文件为 `None`。
     pub json: Option<Result<Arc<json::Pretty>, json::Error>>,
     /// 阅读模式下是否展示格式化 JSON（含缩进辅助线）而非原始文本。
@@ -354,6 +382,7 @@ impl Preview {
             hover_pixel: None,
             layers: None,
             live2d: None,
+            mesh: Default::default(),
             json,
             json_on: false,
             font: None,
@@ -385,6 +414,7 @@ impl Preview {
             cx.drop_image(img, None);
         }
         self.studio.release(cx);
+        self.mesh.release(cx);
         if let Some(l) = self.layers {
             l.release(cx);
         }
@@ -551,6 +581,9 @@ pub fn show(this: &mut Browser, loaded: crate::app::Loaded, cx: &mut Context<Bro
     };
     if let Some(old) = this.preview.replace(p) {
         old.release(cx);
+    }
+    if matches!(content.body, Body::Mesh(_)) {
+        mesh::refresh(this, cx);
     }
     if this.mode == Mode::Edit {
         let _ = text::ensure_editor(this, cx);
@@ -785,6 +818,18 @@ fn drag_move(this: &mut Browser, pos: Point<Pixels>, window: &mut Window, cx: &m
     let Some(p) = &mut this.preview else { return };
     let Some(d) = p.drag else { return };
     match d {
+        Drag::Mesh { last, pan } => {
+            p.drag = Some(Drag::Mesh { last: pos, pan });
+            let size = p.stage.get().size;
+            let dx = f32::from(pos.x - last.x);
+            let dy = f32::from(pos.y - last.y);
+            if pan {
+                p.mesh.pan(dx, dy, f32::from(size.width).min(f32::from(size.height)));
+            } else {
+                p.mesh.orbit(dx, dy);
+            }
+            mesh::refresh(this, cx);
+        }
         Drag::Pan(last) => {
             p.zoom.pan_by((f32::from(pos.x - last.x), f32::from(pos.y - last.y)), fit);
             p.drag = Some(Drag::Pan(pos));
@@ -808,6 +853,7 @@ fn drag_move(this: &mut Browser, pos: Point<Pixels>, window: &mut Window, cx: &m
         Drag::Slider(field) => image::slide_to(this, field, pos),
         Drag::SeekAudio => audio::seek_at(p, pos),
         Drag::SeekVideo => video::seek_at(p, pos),
+        Drag::SeekAnimation(bounds) => image::seek_timed(p, pos, bounds, cx),
         Drag::VideoVolume => video::volume_at(p, pos),
         Drag::StudioDock { x0, w0 } => {
             this.settings.studio_dock_w = (w0 - (f32::from(pos.x) - x0)).clamp(layers::PANEL_W.0, layers::PANEL_W.1);
@@ -840,6 +886,7 @@ fn drag_move(this: &mut Browser, pos: Point<Pixels>, window: &mut Window, cx: &m
 fn drag_end(this: &mut Browser, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Browser>) {
     let Some(d) = this.preview.as_mut().and_then(|p| p.drag.take()) else { return };
     match d {
+        Drag::Mesh { .. } => mesh::refresh(this, cx),
         Drag::Text { moved, clicks, .. } => text::drag_done(this, pos, moved, clicks, window, cx),
         Drag::Value { field: Field::Fps, .. } | Drag::Slider(Field::Fps) | Drag::Live2dPanel { .. } | Drag::StudioDock { .. } => this.save_settings(),
         _ => {}
@@ -1095,7 +1142,8 @@ pub fn view(this: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> A
         (_, Mode::Hex) => text::view(this, window, cx),
         _ if p.font.is_some() => font::view(this, cx),
         _ if p.pe.is_some() => pe::view(this, cx),
-        (Body::Layered(_), Mode::Tree | Mode::Source) => text::view(this, window, cx),
+        (Body::Layered(_) | Body::Mesh(_) | Body::Animation { .. }, Mode::Tree | Mode::Source) => text::view(this, window, cx),
+        (Body::Mesh(_), _) => mesh::view(p, cx),
         (Body::Layered(_), _) => layers::view(this, window, cx),
         (Body::Live2d(_), _) => live2d::view(this, window, cx),
         (Body::Image(_) | Body::Animation { .. }, _) => image::view(this, cx),

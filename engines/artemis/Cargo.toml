@@ -11,8 +11,11 @@ crate-type = ["cdylib"]
 
 [dependencies]
 vnab-core.workspace = true
+vnab-kit.workspace = true
 anyhow.workspace = true
 image.workspace = true
+crc32fast.workspace = true
+flate2.workspace = true
 vnab-psb = { path = "../../crates/vnab-psb" }
 
 [dev-dependencies]

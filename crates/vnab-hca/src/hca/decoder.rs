@@ -5,8 +5,7 @@ use crate::hca::bitreader::BitReader;
 use crate::hca::cipher::{cipher_decrypt, cipher_init};
 use crate::hca::imdct::imdct_transform;
 use crate::hca::tables::{
-    DEQUANTIZER_RANGE_TABLE, DEQUANTIZER_SCALING_TABLE, INTENSITY_RATIO_TABLE, INVERT_TABLE,
-    MAX_BIT_TABLE, READ_VAL_TABLE, SCALE_CONVERSION_TABLE,
+    DEQUANTIZER_RANGE_TABLE, DEQUANTIZER_SCALING_TABLE, INTENSITY_RATIO_TABLE, INVERT_TABLE, MAX_BIT_TABLE, READ_VAL_TABLE, SCALE_CONVERSION_TABLE,
 };
 use thiserror::Error;
 
@@ -65,11 +64,7 @@ fn set_stereo_pair(channel_types: &mut [ChannelType], primary: usize) {
     channel_types[primary + 1] = ChannelType::StereoSecondary;
 }
 
-pub(crate) fn assign_stereo_channel_types(
-    channel_types: &mut [ChannelType],
-    channels_per_track: usize,
-    channel_config: u32,
-) {
+pub(crate) fn assign_stereo_channel_types(channel_types: &mut [ChannelType], channels_per_track: usize, channel_config: u32) {
     set_stereo_pair(channel_types, 0);
     match channels_per_track {
         4 if channel_config == 0 => set_stereo_pair(channel_types, 2),
@@ -148,28 +143,20 @@ pub struct HcaInfo {
 
 /// CRC16 table for HCA
 pub const CRC16_TABLE: [u16; 256] = [
-    0x0000, 0x8005, 0x800F, 0x000A, 0x801B, 0x001E, 0x0014, 0x8011, 0x8033, 0x0036, 0x003C, 0x8039,
-    0x0028, 0x802D, 0x8027, 0x0022, 0x8063, 0x0066, 0x006C, 0x8069, 0x0078, 0x807D, 0x8077, 0x0072,
-    0x0050, 0x8055, 0x805F, 0x005A, 0x804B, 0x004E, 0x0044, 0x8041, 0x80C3, 0x00C6, 0x00CC, 0x80C9,
-    0x00D8, 0x80DD, 0x80D7, 0x00D2, 0x00F0, 0x80F5, 0x80FF, 0x00FA, 0x80EB, 0x00EE, 0x00E4, 0x80E1,
-    0x00A0, 0x80A5, 0x80AF, 0x00AA, 0x80BB, 0x00BE, 0x00B4, 0x80B1, 0x8093, 0x0096, 0x009C, 0x8099,
-    0x0088, 0x808D, 0x8087, 0x0082, 0x8183, 0x0186, 0x018C, 0x8189, 0x0198, 0x819D, 0x8197, 0x0192,
-    0x01B0, 0x81B5, 0x81BF, 0x01BA, 0x81AB, 0x01AE, 0x01A4, 0x81A1, 0x01E0, 0x81E5, 0x81EF, 0x01EA,
-    0x81FB, 0x01FE, 0x01F4, 0x81F1, 0x81D3, 0x01D6, 0x01DC, 0x81D9, 0x01C8, 0x81CD, 0x81C7, 0x01C2,
-    0x0140, 0x8145, 0x814F, 0x014A, 0x815B, 0x015E, 0x0154, 0x8151, 0x8173, 0x0176, 0x017C, 0x8179,
-    0x0168, 0x816D, 0x8167, 0x0162, 0x8123, 0x0126, 0x012C, 0x8129, 0x0138, 0x813D, 0x8137, 0x0132,
-    0x0110, 0x8115, 0x811F, 0x011A, 0x810B, 0x010E, 0x0104, 0x8101, 0x8303, 0x0306, 0x030C, 0x8309,
-    0x0318, 0x831D, 0x8317, 0x0312, 0x0330, 0x8335, 0x833F, 0x033A, 0x832B, 0x032E, 0x0324, 0x8321,
-    0x0360, 0x8365, 0x836F, 0x036A, 0x837B, 0x037E, 0x0374, 0x8371, 0x8353, 0x0356, 0x035C, 0x8359,
-    0x0348, 0x834D, 0x8347, 0x0342, 0x03C0, 0x83C5, 0x83CF, 0x03CA, 0x83DB, 0x03DE, 0x03D4, 0x83D1,
-    0x83F3, 0x03F6, 0x03FC, 0x83F9, 0x03E8, 0x83ED, 0x83E7, 0x03E2, 0x83A3, 0x03A6, 0x03AC, 0x83A9,
-    0x03B8, 0x83BD, 0x83B7, 0x03B2, 0x0390, 0x8395, 0x839F, 0x039A, 0x838B, 0x038E, 0x0384, 0x8381,
-    0x0280, 0x8285, 0x828F, 0x028A, 0x829B, 0x029E, 0x0294, 0x8291, 0x82B3, 0x02B6, 0x02BC, 0x82B9,
-    0x02A8, 0x82AD, 0x82A7, 0x02A2, 0x82E3, 0x02E6, 0x02EC, 0x82E9, 0x02F8, 0x82FD, 0x82F7, 0x02F2,
-    0x02D0, 0x82D5, 0x82DF, 0x02DA, 0x82CB, 0x02CE, 0x02C4, 0x82C1, 0x8243, 0x0246, 0x024C, 0x8249,
-    0x0258, 0x825D, 0x8257, 0x0252, 0x0270, 0x8275, 0x827F, 0x027A, 0x826B, 0x026E, 0x0264, 0x8261,
-    0x0220, 0x8225, 0x822F, 0x022A, 0x823B, 0x023E, 0x0234, 0x8231, 0x8213, 0x0216, 0x021C, 0x8219,
-    0x0208, 0x820D, 0x8207, 0x0202,
+    0x0000, 0x8005, 0x800F, 0x000A, 0x801B, 0x001E, 0x0014, 0x8011, 0x8033, 0x0036, 0x003C, 0x8039, 0x0028, 0x802D, 0x8027, 0x0022, 0x8063, 0x0066, 0x006C,
+    0x8069, 0x0078, 0x807D, 0x8077, 0x0072, 0x0050, 0x8055, 0x805F, 0x005A, 0x804B, 0x004E, 0x0044, 0x8041, 0x80C3, 0x00C6, 0x00CC, 0x80C9, 0x00D8, 0x80DD,
+    0x80D7, 0x00D2, 0x00F0, 0x80F5, 0x80FF, 0x00FA, 0x80EB, 0x00EE, 0x00E4, 0x80E1, 0x00A0, 0x80A5, 0x80AF, 0x00AA, 0x80BB, 0x00BE, 0x00B4, 0x80B1, 0x8093,
+    0x0096, 0x009C, 0x8099, 0x0088, 0x808D, 0x8087, 0x0082, 0x8183, 0x0186, 0x018C, 0x8189, 0x0198, 0x819D, 0x8197, 0x0192, 0x01B0, 0x81B5, 0x81BF, 0x01BA,
+    0x81AB, 0x01AE, 0x01A4, 0x81A1, 0x01E0, 0x81E5, 0x81EF, 0x01EA, 0x81FB, 0x01FE, 0x01F4, 0x81F1, 0x81D3, 0x01D6, 0x01DC, 0x81D9, 0x01C8, 0x81CD, 0x81C7,
+    0x01C2, 0x0140, 0x8145, 0x814F, 0x014A, 0x815B, 0x015E, 0x0154, 0x8151, 0x8173, 0x0176, 0x017C, 0x8179, 0x0168, 0x816D, 0x8167, 0x0162, 0x8123, 0x0126,
+    0x012C, 0x8129, 0x0138, 0x813D, 0x8137, 0x0132, 0x0110, 0x8115, 0x811F, 0x011A, 0x810B, 0x010E, 0x0104, 0x8101, 0x8303, 0x0306, 0x030C, 0x8309, 0x0318,
+    0x831D, 0x8317, 0x0312, 0x0330, 0x8335, 0x833F, 0x033A, 0x832B, 0x032E, 0x0324, 0x8321, 0x0360, 0x8365, 0x836F, 0x036A, 0x837B, 0x037E, 0x0374, 0x8371,
+    0x8353, 0x0356, 0x035C, 0x8359, 0x0348, 0x834D, 0x8347, 0x0342, 0x03C0, 0x83C5, 0x83CF, 0x03CA, 0x83DB, 0x03DE, 0x03D4, 0x83D1, 0x83F3, 0x03F6, 0x03FC,
+    0x83F9, 0x03E8, 0x83ED, 0x83E7, 0x03E2, 0x83A3, 0x03A6, 0x03AC, 0x83A9, 0x03B8, 0x83BD, 0x83B7, 0x03B2, 0x0390, 0x8395, 0x839F, 0x039A, 0x838B, 0x038E,
+    0x0384, 0x8381, 0x0280, 0x8285, 0x828F, 0x028A, 0x829B, 0x029E, 0x0294, 0x8291, 0x82B3, 0x02B6, 0x02BC, 0x82B9, 0x02A8, 0x82AD, 0x82A7, 0x02A2, 0x82E3,
+    0x02E6, 0x02EC, 0x82E9, 0x02F8, 0x82FD, 0x82F7, 0x02F2, 0x02D0, 0x82D5, 0x82DF, 0x02DA, 0x82CB, 0x02CE, 0x02C4, 0x82C1, 0x8243, 0x0246, 0x024C, 0x8249,
+    0x0258, 0x825D, 0x8257, 0x0252, 0x0270, 0x8275, 0x827F, 0x027A, 0x826B, 0x026E, 0x0264, 0x8261, 0x0220, 0x8225, 0x822F, 0x022A, 0x823B, 0x023E, 0x0234,
+    0x8231, 0x8213, 0x0216, 0x021C, 0x8219, 0x0208, 0x820D, 0x8207, 0x0202,
 ];
 
 /// Calculate CRC16 checksum for HCA data
@@ -237,14 +224,10 @@ mod crc_tests {
     fn test_crc16_slice8_matches_naive() {
         // Every length class mod 8, plus a full-frame-sized pseudo-random payload.
         for len in 0..40usize {
-            let data: Vec<u8> = (0..len)
-                .map(|i| (i as u8).wrapping_mul(31).wrapping_add(7))
-                .collect();
+            let data: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(31).wrapping_add(7)).collect();
             assert_eq!(crc16_checksum(&data), crc16_naive(&data), "len {len}");
         }
-        let big: Vec<u8> = (0..682u32)
-            .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
-            .collect();
+        let big: Vec<u8> = (0..682u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
         assert_eq!(crc16_checksum(&big), crc16_naive(&big));
     }
 }
@@ -268,12 +251,7 @@ fn sample_quality(sample: f32, scale: f32) -> (i32, i32) {
     (0, i32::from(pcm == 0 || pcm == -1))
 }
 
-fn decode_intensity_delta(
-    br: &mut BitReader,
-    value: u8,
-    delta: u8,
-    maximum_delta: u8,
-) -> Result<u8, HcaError> {
+fn decode_intensity_delta(br: &mut BitReader, value: u8, delta: u8, maximum_delta: u8) -> Result<u8, HcaError> {
     if delta == maximum_delta {
         return Ok(br.read(4) as u8);
     }
@@ -284,14 +262,7 @@ fn decode_intensity_delta(
     Ok(value)
 }
 
-fn resolution_for_scale_factor(
-    scale_factor: u8,
-    ath: u8,
-    packed_noise_level: u32,
-    band: usize,
-    minimum: u8,
-    maximum: u8,
-) -> u8 {
+fn resolution_for_scale_factor(scale_factor: u8, ath: u8, packed_noise_level: u32, band: usize, minimum: u8, maximum: u8) -> u8 {
     if scale_factor == 0 {
         return 0;
     }
@@ -475,11 +446,7 @@ impl ClHca {
             loop_start_delay: self.loop_start_delay,
             loop_end_padding: self.loop_end_padding,
             samples_per_block: HCA_SAMPLES_PER_FRAME,
-            comment: if self.comment_len > 0 {
-                String::from_utf8_lossy(&self.comment[..self.comment_len]).to_string()
-            } else {
-                String::new()
-            },
+            comment: if self.comment_len > 0 { String::from_utf8_lossy(&self.comment[..self.comment_len]).to_string() } else { String::new() },
             encryption_enabled: self.ciph_type == 56,
         })
     }
@@ -625,10 +592,7 @@ impl ClHca {
             self.vbr_max_frame_size = br.read(16);
             self.vbr_noise_level = br.read(16);
             // clhca.c: a vbr chunk requires frame_size==0 and 8 < max <= 0x1FF.
-            if self.frame_size != 0
-                || self.vbr_max_frame_size <= 8
-                || self.vbr_max_frame_size > 0x1FF
-            {
+            if self.frame_size != 0 || self.vbr_max_frame_size <= 8 || self.vbr_max_frame_size > 0x1FF {
                 return Err(HcaError::InvalidHeader);
             }
         } else {
@@ -658,9 +622,7 @@ impl ClHca {
             self.loop_end_padding = br.read(16);
             self.loop_flag = true;
 
-            if !(self.loop_start_frame <= self.loop_end_frame
-                && self.loop_end_frame < self.frame_count)
-            {
+            if !(self.loop_start_frame <= self.loop_end_frame && self.loop_end_frame < self.frame_count) {
                 return Err(HcaError::InvalidHeader);
             }
         } else {
@@ -754,10 +716,7 @@ impl ClHca {
             return Err(HcaError::InvalidHeader);
         }
 
-        self.hfr_group_count = header_ceil2(
-            self.total_band_count - self.base_band_count - self.stereo_band_count,
-            self.bands_per_hfr_group,
-        );
+        self.hfr_group_count = header_ceil2(self.total_band_count - self.base_band_count - self.stereo_band_count, self.bands_per_hfr_group);
 
         Ok(())
     }
@@ -786,16 +745,11 @@ impl ClHca {
             }
         }
 
-        for (i, &ct) in channel_types
-            .iter()
-            .enumerate()
-            .take(self.channels as usize)
-        {
+        for (i, &ct) in channel_types.iter().enumerate().take(self.channels as usize) {
             self.channel[i].channel_type = ct;
 
             if ct != ChannelType::StereoSecondary {
-                self.channel[i].coded_count =
-                    (self.base_band_count + self.stereo_band_count) as usize;
+                self.channel[i].coded_count = (self.base_band_count + self.stereo_band_count) as usize;
             } else {
                 self.channel[i].coded_count = self.base_band_count as usize;
             }
@@ -913,11 +867,7 @@ impl ClHca {
             return -2; // bitreader error
         }
 
-        let byte_start = if !bit_pos.is_multiple_of(8) {
-            bit_pos / 8 + 1
-        } else {
-            bit_pos / 8
-        };
+        let byte_start = if !bit_pos.is_multiple_of(8) { bit_pos / 8 + 1 } else { bit_pos / 8 };
 
         for &byte in &data[byte_start..(self.frame_size as usize).saturating_sub(0x02)] {
             if byte != 0 {
@@ -936,11 +886,7 @@ impl ClHca {
         let mut blanks = 0;
         let mut channel_blanks = [0i32; HCA_MAX_CHANNELS];
 
-        for (ch, channel_blank) in channel_blanks
-            .iter_mut()
-            .enumerate()
-            .take(self.channels as usize)
-        {
+        for (ch, channel_blank) in channel_blanks.iter_mut().enumerate().take(self.channels as usize) {
             for sf in 0..HCA_SUBFRAMES {
                 for s in 0..HCA_SAMPLES_PER_SUBFRAME {
                     let fsample = self.channel[ch].wave[sf][s];
@@ -955,13 +901,7 @@ impl ClHca {
         self.calculate_score(clips, blanks, &channel_blanks, FRAME_SAMPLES)
     }
 
-    fn calculate_score(
-        &self,
-        mut clips: i32,
-        blanks: i32,
-        channel_blanks: &[i32],
-        frame_samples: usize,
-    ) -> i32 {
+    fn calculate_score(&self, mut clips: i32, blanks: i32, channel_blanks: &[i32], frame_samples: usize) -> i32 {
         if clips == 1 {
             clips += 1;
         }
@@ -973,10 +913,7 @@ impl ClHca {
             return 0;
         }
 
-        if self.channels >= 2
-            && channel_blanks[0] == frame_samples as i32
-            && channel_blanks[1] != frame_samples as i32
-        {
+        if self.channels >= 2 && channel_blanks[0] == frame_samples as i32 && channel_blanks[1] != frame_samples as i32 {
             return 3;
         }
 
@@ -1041,17 +978,10 @@ impl ClHca {
     }
 
     fn write_dct_subframe(&mut self, subframe: usize, channels: usize, out: &mut [f32]) {
-        for (channel, chunk) in out
-            .as_chunks_mut::<HCA_SAMPLES_PER_FRAME>()
-            .0
-            .iter_mut()
-            .enumerate()
-            .take(channels)
-        {
+        for (channel, chunk) in out.as_chunks_mut::<HCA_SAMPLES_PER_FRAME>().0.iter_mut().enumerate().take(channels) {
             crate::hca::imdct::imdct_dct(&mut self.channel[channel], subframe);
             let start = subframe * HCA_SAMPLES_PER_SUBFRAME;
-            chunk[start..start + HCA_SAMPLES_PER_SUBFRAME]
-                .copy_from_slice(&self.channel[channel].spectra[subframe]);
+            chunk[start..start + HCA_SAMPLES_PER_SUBFRAME].copy_from_slice(&self.channel[channel].spectra[subframe]);
         }
     }
 
@@ -1086,8 +1016,7 @@ impl ClHca {
         // Unpack frame values
         let frame_acceptable_noise_level = br.read(9);
         let frame_evaluation_boundary = br.read(7);
-        let packed_noise_level =
-            (frame_acceptable_noise_level << 8).wrapping_sub(frame_evaluation_boundary);
+        let packed_noise_level = (frame_acceptable_noise_level << 8).wrapping_sub(frame_evaluation_boundary);
 
         for ch in 0..self.channels as usize {
             self.unpack_scale_factors(ch, &mut br)?;
@@ -1112,10 +1041,7 @@ impl ClHca {
 
         let delta_bits = br.read(3) as u8;
 
-        if channel.channel_type == ChannelType::StereoSecondary
-            || self.hfr_group_count == 0
-            || self.version <= HCA_VERSION_200
-        {
+        if channel.channel_type == ChannelType::StereoSecondary || self.hfr_group_count == 0 || self.version <= HCA_VERSION_200 {
             extra_count = 0;
         } else {
             extra_count = self.hfr_group_count as usize;
@@ -1130,19 +1056,13 @@ impl ClHca {
 
         // Set derived HFR scales for v3.0
         for i in 0..extra_count {
-            channel.scale_factors[HCA_SAMPLES_PER_SUBFRAME - 1 - i] =
-                channel.scale_factors[cs_count - i];
+            channel.scale_factors[HCA_SAMPLES_PER_SUBFRAME - 1 - i] = channel.scale_factors[cs_count - i];
         }
 
         Ok(())
     }
 
-    fn unpack_scale_factor_values(
-        channel: &mut StChannel,
-        br: &mut BitReader,
-        count: usize,
-        delta_bits: u8,
-    ) -> Result<(), HcaError> {
+    fn unpack_scale_factor_values(channel: &mut StChannel, br: &mut BitReader, count: usize, delta_bits: u8) -> Result<(), HcaError> {
         if delta_bits == 0 {
             channel.scale_factors.fill(0);
             return Ok(());
@@ -1247,14 +1167,8 @@ impl ClHca {
 
         for i in 0..cr_count {
             let scalefactor = channel.scale_factors[i];
-            let new_resolution = resolution_for_scale_factor(
-                scalefactor,
-                self.ath_curve[i],
-                packed_noise_level,
-                i,
-                self.min_resolution as u8,
-                self.max_resolution as u8,
-            );
+            let new_resolution =
+                resolution_for_scale_factor(scalefactor, self.ath_curve[i], packed_noise_level, i, self.min_resolution as u8, self.max_resolution as u8);
 
             if scalefactor > 0 {
                 if new_resolution == 0 {
@@ -1333,19 +1247,14 @@ impl ClHca {
             let res = resolution[i];
             let bits = MAX_BIT_TABLE[res as usize] as u32;
             // Peek the fixed-width code; for resolution 0, bits == 0.
-            let code = if bits == 0 {
-                0
-            } else {
-                (acc >> (64 - bits)) as u32
-            };
+            let code = if bits == 0 { 0 } else { (acc >> (64 - bits)) as u32 };
 
             // `used` is the actual prefix length consumed, computed
             // arithmetically (see DEQ_USED_BASE) instead of via a table load.
             // This keeps the loop-carried chain (acc -> code -> used -> acc)
             // in registers; the value lookup stays a load but is off that
             // chain.
-            let used = DEQ_USED_BASE[res as usize] as u32
-                + (code >= DEQ_USED_THRESH[res as usize] as u32) as u32;
+            let used = DEQ_USED_BASE[res as usize] as u32 + (code >= DEQ_USED_THRESH[res as usize] as u32) as u32;
 
             let qc: f32 = if res <= 7 {
                 READ_VAL_TABLE[((res as usize) << 4) + code as usize]
@@ -1418,8 +1327,7 @@ impl ClHca {
         for i in 0..self.channel[ch].noise_count {
             r = r.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
 
-            let random_index = HCA_SAMPLES_PER_SUBFRAME - self.channel[ch].valid_count
-                + ((((r >> 16) & 0x7FFF) as usize * self.channel[ch].valid_count) >> 15);
+            let random_index = HCA_SAMPLES_PER_SUBFRAME - self.channel[ch].valid_count + ((((r >> 16) & 0x7FFF) as usize * self.channel[ch].valid_count) >> 15);
 
             let noise_index = self.channel[ch].noises[i] as usize;
             let valid_index = self.channel[ch].noises[random_index] as usize;
@@ -1429,8 +1337,7 @@ impl ClHca {
             let sc_index = (sf_noise as i32 - sf_valid as i32 + 62).max(0) as usize;
 
             let spectra_valid = self.channel[ch].spectra[subframe][valid_index];
-            self.channel[ch].spectra[subframe][noise_index] =
-                SCALE_CONVERSION_TABLE[sc_index] * spectra_valid;
+            self.channel[ch].spectra[subframe][noise_index] = SCALE_CONVERSION_TABLE[sc_index] * spectra_valid;
         }
 
         self.random = r;
@@ -1451,11 +1358,7 @@ impl ClHca {
 
         // In C, hfr_group_count is unsigned, so (hfr_group_count >= 0) is always true
         // meaning group_limit = hfr_group_count (v2.0) or hfr_group_count >> 1 (v3.0)
-        let group_limit = if self.version <= HCA_VERSION_200 {
-            self.hfr_group_count as usize
-        } else {
-            (self.hfr_group_count as usize) >> 1
-        };
+        let group_limit = if self.version <= HCA_VERSION_200 { self.hfr_group_count as usize } else { (self.hfr_group_count as usize) >> 1 };
 
         for group in 0..self.hfr_group_count as usize {
             let lowband_step: i32 = if group >= group_limit { 1 } else { -1 };
@@ -1465,14 +1368,12 @@ impl ClHca {
                     break;
                 }
 
-                let hfr_scale =
-                    self.channel[ch].scale_factors[128 - self.hfr_group_count as usize + group];
+                let hfr_scale = self.channel[ch].scale_factors[128 - self.hfr_group_count as usize + group];
                 let sf_low = self.channel[ch].scale_factors[lowband as usize];
                 let sc_index = (hfr_scale as i32 - sf_low as i32 + 63).max(0) as usize;
 
                 let spectra_low = self.channel[ch].spectra[subframe][lowband as usize];
-                self.channel[ch].spectra[subframe][highband] =
-                    SCALE_CONVERSION_TABLE[sc_index] * spectra_low;
+                self.channel[ch].spectra[subframe][highband] = SCALE_CONVERSION_TABLE[sc_index] * spectra_low;
 
                 highband += 1;
                 lowband += lowband_step;
@@ -1622,15 +1523,11 @@ mod tests {
         assert!(channel.scale_factors.iter().all(|&value| value == 0));
 
         let fixed_data = [0b1010_1001, 0b0101_0000];
-        ClHca::unpack_scale_factor_values(&mut channel, &mut BitReader::new(&fixed_data), 2, 6)
-            .unwrap();
+        ClHca::unpack_scale_factor_values(&mut channel, &mut BitReader::new(&fixed_data), 2, 6).unwrap();
         assert_eq!(&channel.scale_factors[..2], &[42, 21]);
 
         let mut escaped_reader = BitReader::new(&[0b1010_0000]);
-        assert_eq!(
-            decode_intensity_delta(&mut escaped_reader, 0, 3, 3).unwrap(),
-            10
-        );
+        assert_eq!(decode_intensity_delta(&mut escaped_reader, 0, 3, 3).unwrap(), 10);
         assert!(decode_intensity_delta(&mut BitReader::new(&[]), 15, 2, 3).is_err());
 
         let mut channel = StChannel::default();

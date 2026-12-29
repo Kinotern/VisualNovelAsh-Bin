@@ -2,10 +2,15 @@
 #[macro_use]
 extern crate vnab_core;
 pub mod bundle;
+pub mod containers;
+mod cri;
 pub mod gallery;
 pub mod game;
+pub mod metadata;
 mod sprite2018;
 mod sprite_mesh;
+mod streams;
+pub mod tables;
 use anyhow::Result;
 use std::{
     path::{Path, PathBuf},
@@ -15,6 +20,8 @@ use vnab_core::{
     Task,
     engine::{Engine, Gallery, Shelf},
 };
+pub type CompiledTextReader = fn(&[u8]) -> Option<Vec<String>>;
+
 /// Game-owned policy passed to the shared browser. This crate registers no engine.
 pub struct Adapter {
     pub engine: &'static dyn Engine,
@@ -22,7 +29,7 @@ pub struct Adapter {
     pub gallery_paths: fn(&Path, &Task) -> Result<Vec<PathBuf>>,
     pub classify: fn(&str, &Path, &Path, &str, i32) -> (Shelf, String),
     pub crypto: &'static [bundle::CryptoProfile],
-    pub compiled_text: Option<fn(&[u8]) -> Option<Vec<String>>>,
+    pub compiled_text: Option<CompiledTextReader>,
     pub gallery: fn(&game::UnityGame, &Task) -> Result<Arc<dyn Gallery>>,
     pub include_textures: bool,
 }
@@ -46,7 +53,9 @@ pub fn scan_files(dir: &Path, profiles: &[bundle::CryptoProfile], task: &Task) -
                 if path.file_name().is_some_and(|n| n == "OSX") {
                     continue;
                 }
-                if path.file_name().is_some_and(|n| n == "StreamingAssets") || dir.to_string_lossy().contains("StreamingAssets") {
+                if path.file_name().is_some_and(|n| n == "StreamingAssets" || n == "Resources")
+                    || dir.components().any(|n| n.as_os_str() == "StreamingAssets" || n.as_os_str() == "Resources")
+                {
                     walk(&path, profiles, task, out)?
                 }
             } else if game::is_bundle(&path, profiles) || game::is_serialized(&path) {

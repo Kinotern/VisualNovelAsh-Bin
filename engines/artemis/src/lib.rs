@@ -5,9 +5,14 @@ mod asb;
 mod catalog;
 #[cfg(test)]
 mod catalog_tests;
+mod cg_story;
 mod gallery;
 mod game;
 mod ipt;
+mod ipt_animation;
+mod lua;
+mod png_position;
+mod sprites;
 #[cfg(test)]
 mod tests;
 
@@ -50,7 +55,7 @@ impl Engine for Artemis {
             archive: vec!["PFS pf6", "PFS pf8 (SHA-1 XOR)"],
             image: vec!["PNG", "JPEG", "IPT diff / cut / anime_full", "PSB E-mote / BC7"],
             audio: vec!["OGG Vorbis", "WAVE"],
-            video: vec!["OGV"],
+            video: vec!["OGV", "ASF / WMV (including DAT)"],
             script: vec!["AST / Lua / IPT / IET / TBL (UTF-8)", "ASB command stream"],
         }
     }
@@ -73,3 +78,9 @@ impl Engine for Artemis {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod nukitashi_tests;
+
+#[cfg(test)]
+mod nukitashi2_tests;

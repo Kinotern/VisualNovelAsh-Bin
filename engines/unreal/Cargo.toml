@@ -1,0 +1,26 @@
+[package]
+name = "vnab-unreal"
+description = "Unreal Engine PAK and IoStore resource browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vnab-core.workspace = true
+vnab-kit.workspace = true
+vnab-media.workspace = true
+anyhow.workspace = true
+bcdec_rs.workspace = true
+image.workspace = true
+half = "2.7.1"
+resvg = { version = "0.45.1", default-features = false }
+rustfft.workspace = true
+oozextract = "0.5.8"
+
+[lints]
+workspace = true

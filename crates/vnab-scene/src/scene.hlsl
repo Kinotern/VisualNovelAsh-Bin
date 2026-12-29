@@ -29,3 +29,13 @@ float4 mask(Vertex v):SV_Target {
     float x=saturate((1-1.5*maskParams.x-lo)/(hi-lo));
     return float4(color.rgb,a*(1-x*x*(3-2*x)));
 }
+
+// Cat’sKiss SharedGrab variants recovered from the actual D3D11 program.
+Texture2D grabTexture:register(t2);
+float4 grab(Vertex v):SV_Target {
+    float4 c=mainTexture.Sample(mainSampler,v.uv);
+    c.rgb=c.a>0?c.rgb/c.a:float3(0,0,0);
+    c*=color;
+    c.rgb+=grabTexture.Load(int3(uint2(v.pos.xy),0)).rgb-maskParams.x;
+    return c;
+}

@@ -924,7 +924,7 @@ impl vnab_core::engine::Gallery for CsGallery {
                 .map(|im| vnab_core::browse::Frame { width: im.width, height: im.height, channels: 4, pixels: im.rgba, delay_ms: delay })
                 .collect::<Vec<_>>();
             let steps = (0..frames.len()).map(|i| AnimStep { frame: Some(i), ticks: delay.max(1) }).collect();
-            return Ok(Some(GalleryMedia::Animation { frames, anim: Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }));
+            return Ok(Some(GalleryMedia::Animation { frames, anim: Animation { audio: None, steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }));
         }
         if !item.starts_with('m') || model_length(variant).unwrap_or(1) <= 1 {
             return Ok(None);
@@ -941,7 +941,7 @@ impl vnab_core::engine::Gallery for CsGallery {
             .map(|image| vnab_core::browse::Frame { width: image.width, height: image.height, channels: 4, pixels: image.rgba, delay_ms: delay })
             .collect();
         let steps = (0..frames.len()).map(|frame| AnimStep { frame: Some(frame), ticks: delay.max(1) }).collect();
-        Ok(Some(GalleryMedia::Animation { frames, anim: Animation { steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }))
+        Ok(Some(GalleryMedia::Animation { frames, anim: Animation { audio: None, steps, ticks_per_second: 1000.0, looping: true, loop_from: 0 } }))
     }
 
     fn thumb(&self, item: &str, variant: &str, max_px: u32) -> Result<Option<vnab_core::browse::Frame>> {

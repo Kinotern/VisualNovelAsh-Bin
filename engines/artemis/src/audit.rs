@@ -58,7 +58,7 @@ fn local_all_timelines() -> Result<()> {
                         for (image, tick) in images.into_iter().zip(&ticks) {
                             anyhow::ensure!(image.width > 0 && image.height > 0 && image.width.max(image.height) <= 48, "invalid sample dimensions");
                             anyhow::ensure!(image.rgba.len() == image.width as usize * image.height as usize * 4, "invalid sample raster length");
-                            if !image.rgba.chunks_exact(4).any(|p| p[3] != 0) {
+                            if !image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0) {
                                 transparent += 1;
                                 println!("TRANSPARENT {name} [{label}] tick={tick}");
                             }

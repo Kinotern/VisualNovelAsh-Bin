@@ -63,7 +63,12 @@ pub fn render(size: [u32; 2], list: &Sample, textures: &HashMap<String, Texture>
     }
     let [w, h] = size;
     let mut dst = vec![[0f32; 4]; w as usize * h as usize];
+    let mut grab = None;
     for draw in &list.draws {
+        let is_grab = matches!(draw.blend, Blend::GrabBurn | Blend::GrabDodge);
+        if is_grab && grab.is_none() {
+            grab = Some(dst.clone());
+        }
         task.check()?;
         let tex = textures.get(&draw.texture).context("scene texture missing")?;
         let mask = draw.mask.as_ref().map(|m| textures.get(&m.texture).context("scene alpha texture missing")).transpose()?;
@@ -95,15 +100,23 @@ pub fn render(size: [u32; 2], list: &Sample, textures: &HashMap<String, Texture>
                     let s = sample(tex, uv);
                     std::array::from_fn(|c| if c < 3 { if s[3] > 0. { s[c] / s[3] * draw.color[c] } else { 0. } } else { s[c] * draw.color[c] })
                 };
-                for c in &mut src {
-                    *c = c.clamp(0., 1.)
+                if is_grab {
+                    let bg = grab.as_ref().context("missing grab snapshot")?[y as usize * w as usize + x as usize];
+                    for c in 0..3 {
+                        src[c] = (src[c] + bg[c] - if draw.blend == Blend::GrabBurn { 1. } else { 0. }).clamp(0., 1.);
+                    }
+                    src[3] = src[3].clamp(0., 1.);
+                } else {
+                    for c in &mut src {
+                        *c = c.clamp(0., 1.);
+                    }
                 }
                 let dest = &mut dst[y as usize * w as usize + x as usize];
                 let back = if draw.blend == Blend::Add { 1. } else { 1. - src[3] };
                 for c in 0..3 {
                     dest[c] = (src[c] * src[3] + dest[c] * back).clamp(0., 1.)
                 }
-                dest[3] = ((if draw.blend == Blend::Add { src[3] * src[3] } else { src[3] }) + dest[3] * back).clamp(0., 1.);
+                dest[3] = ((if draw.blend == Blend::Add || is_grab { src[3] * src[3] } else { src[3] }) + dest[3] * back).clamp(0., 1.);
                 // The actual target is UNORM, quantized after each draw.
                 for c in dest.iter_mut() {
                     *c = (*c * 255.).round() / 255.
@@ -114,9 +127,15 @@ pub fn render(size: [u32; 2], list: &Sample, textures: &HashMap<String, Texture>
     let mut pixels = Vec::with_capacity(dst.len() * 4);
     for p in dst {
         for c in 0..3 {
-            pixels.push(if p[3] > 0. { (p[c] / p[3] * 255.).round().clamp(0., 255.) as u8 } else { 0 })
+            pixels.push(if list.opaque {
+                (p[c] * 255.).round().clamp(0., 255.) as u8
+            } else if p[3] > 0. {
+                (p[c] / p[3] * 255.).round().clamp(0., 255.) as u8
+            } else {
+                0
+            })
         }
-        pixels.push((p[3] * 255.).round() as u8)
+        pixels.push(if list.opaque { 255 } else { (p[3] * 255.).round() as u8 })
     }
     Ok(crate::rgba(w, h, pixels))
 }

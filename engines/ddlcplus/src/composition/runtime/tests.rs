@@ -136,7 +136,7 @@ fn ddlcplus_runtime_samples() -> Result<()> {
             let mut first_draws = None;
             let mut differing = false;
             for time in [0., 0.5, 2., 10., 1., 1.] {
-                let sample = scene.source.sample(scene::Request { time, seed: 1 }, &task)?;
+                let sample = scene.source.sample(scene::Request { inputs: Vec::new(), time, seed: 1 }, &task)?;
                 if let Some(previous) = &first_draws {
                     differing |= previous != &sample
                 } else {
@@ -151,8 +151,8 @@ fn ddlcplus_runtime_samples() -> Result<()> {
                 }
                 println!("RUNTIME {key} t={time} draws={}", sample.draws.len());
             }
-            let a = scene.source.sample(scene::Request { time: 1., seed: 1 }, &task)?;
-            let b = scene.source.sample(scene::Request { time: 1., seed: 1 }, &task)?;
+            let a = scene.source.sample(scene::Request { inputs: Vec::new(), time: 1., seed: 1 }, &task)?;
+            let b = scene.source.sample(scene::Request { inputs: Vec::new(), time: 1., seed: 1 }, &task)?;
             ensure!(a == b, "paused state changes");
             if ["mask_test2", "veins", "n_rects1", "m_rectstatic", "m_rectstatic2", "m_rectstatic3", "monika 1a / dizzy", "layer:rewind"].contains(&key) {
                 ensure!(differing, "procedural sample never changes")
@@ -165,12 +165,12 @@ fn ddlcplus_runtime_samples() -> Result<()> {
     }
     // Ten minutes of logical playback stores only current noise/ATL state.
     let scene = program.open(raw, vec![Root::image("m_rectstatic")], [1280, 720])?;
-    let initial = scene.source.sample(scene::Request { time: 0., seed: 17 }, &task)?;
+    let initial = scene.source.sample(scene::Request { inputs: Vec::new(), time: 0., seed: 17 }, &task)?;
     for time in (10..=600).step_by(10) {
-        let sample = scene.source.sample(scene::Request { time: time as f64, seed: 17 }, &task)?;
+        let sample = scene.source.sample(scene::Request { inputs: Vec::new(), time: time as f64, seed: 17 }, &task)?;
         ensure!(sample.draws.len() == 32, "noise draw count grew over time")
     }
-    let rewind = scene.source.sample(scene::Request { time: 0., seed: 17 }, &task)?;
+    let rewind = scene.source.sample(scene::Request { inputs: Vec::new(), time: 0., seed: 17 }, &task)?;
     ensure!(initial == rewind, "reset did not reproduce RNG and placement");
     println!("RUNTIME {}/{} samples validated; 600s logical noise loop retained 32 draws", keys.len() - failures.len(), keys.len());
     for f in &failures {

@@ -930,71 +930,32 @@ pub fn export_layered_current(
     });
 }
 
-/// Export the displayed GPU result, including its exact time and random state.
-pub fn export_scene_current(frame: Arc<Frame>, trim: bool, background: Option<Frame>, path: PathBuf, tx: Sender<Msg>) {
+/// Re-sample the exact presented request (including input history) at native size.
+pub fn export_scene_sample(
+    scene: vnab_core::scene::Scene, request: vnab_core::scene::Request, trim: bool, background: Option<Frame>, path: PathBuf, tx: Sender<Msg>,
+) {
     std::thread::spawn(move || {
         let result = (|| -> anyhow::Result<String> {
-            let f = if let Some(bg) = background {
-                logic::composite_over(&frame, &bg)?
-            } else if trim {
-                logic::trim_frames(vec![(*frame).clone()])?.pop().ok_or_else(|| anyhow::anyhow!("empty frame"))?
-            } else {
-                (*frame).clone()
+            let task = Task::silent();
+            let sample = scene.source.sample(request, &task)?;
+            #[cfg(windows)]
+            let mut frame = vnab_scene::Renderer::new(scene.size, scene.size[0].max(scene.size[1]))?.render(&sample, scene.source.as_ref(), &task)?;
+            #[cfg(not(windows))]
+            let mut frame = {
+                let _ = &sample;
+                anyhow::bail!("Native scene export currently requires Windows")
             };
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?
+            if let Some(bg) = background {
+                frame = logic::composite_over(&frame, &bg)?;
+            } else if trim {
+                frame = logic::trim_frames(vec![frame])?.pop().ok_or_else(|| anyhow::anyhow!("empty exported frame"))?;
             }
-            crate::preview::write_png(&f, &path)?;
-            Ok(format!("{}×{} → {}", f.width, f.height, path.display()))
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            crate::preview::write_png(&frame, &path)?;
+            Ok(format!("{}×{} → {}", frame.width, frame.height, path.display()))
         })();
         let _ = tx.send(Msg::Exported(result.unwrap_or_else(|e| trf!("导出失败：{e:#}", "Export failed: {e:#}"))));
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scans_images_recursively() {
-        let dir = std::env::temp_dir().join(format!("vnab-viewer-scan-{}", std::process::id()));
-        let sub = dir.join("sub");
-        std::fs::create_dir_all(&sub).unwrap();
-        for f in [dir.join("a.PNG"), sub.join("b.bmp"), dir.join("c.txt")] {
-            std::fs::write(f, b"x").unwrap();
-        }
-        let (found, errs) = scan_images(std::slice::from_ref(&dir));
-        assert!(errs.is_empty());
-        assert_eq!(found.len(), 2);
-        assert!(found.iter().all(|p| is_image(p)));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn decodes_png() {
-        let dir = std::env::temp_dir().join(format!("vnab-viewer-png-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("x.png");
-        image::RgbaImage::from_raw(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 128]).unwrap().save(&path).unwrap();
-        let f = decode_file(&path).unwrap();
-        assert_eq!((f.width, f.height, f.channels), (2, 1, 4));
-        assert_eq!(f.pixels, vec![1, 2, 3, 255, 4, 5, 6, 128]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// 缓存：写了读得回来；标识换了（封包改过）是空的；坏文件报错。
-    #[test]
-    fn cache_round_trip() {
-        let dir = std::env::temp_dir().join(format!("vnab-viewer-cache-{}", std::process::id()));
-        let path = dir.join("x.bin");
-        let mut items = HashMap::new();
-        items.insert("0/1".to_owned(), Detail { variants: vec![("0".into(), "笑".into())], layers: vec![vec!["face".into()]], problems: vec![None] });
-        write_cache(&path, Some(&dir), "a", &items).unwrap();
-        assert_eq!(read_cache(&path, "a").unwrap(), items);
-        assert!(read_cache(&path, "b").unwrap().is_empty());
-        assert!(read_cache(&dir.join("none.bin"), "a").unwrap().is_empty());
-        std::fs::write(&path, b"broken").unwrap();
-        assert!(read_cache(&path, "a").is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

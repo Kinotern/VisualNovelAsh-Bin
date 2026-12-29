@@ -1,0 +1,36 @@
+RUN	controlled_native_image_probe	Lua 5.1
+TABLE	table	table	image/	cg
+LYC2	function
+EXISTS	baseline	:cg/kcg05_l/kcg05_l_00001	=false;.png=true;.ipt=false;.jpg=false;.jpeg=false;.psb=false
+REQUEST	baseline	:cg/kcg05_l/kcg05_l_00001
+LAYER	baseline	:cg/kcg05_l/kcg05_l_00001	3000	2213
+RESULT	baseline	:cg/kcg05_l/kcg05_l_00001	true	
+EXISTS	baseline	:cg/aci2_m/aci2_m_00001	=false;.png=true;.ipt=false;.jpg=false;.jpeg=false;.psb=false
+REQUEST	baseline	:cg/aci2_m/aci2_m_00001
+LAYER	baseline	:cg/aci2_m/aci2_m_00001	1579	840
+RESULT	baseline	:cg/aci2_m/aci2_m_00001	true	
+EXISTS	negative_control	:cg/__vnab_nonexistent_calibration_20261219	=false;.png=false;.ipt=false;.jpg=false;.jpeg=false;.psb=false
+REQUEST	negative_control	:cg/__vnab_nonexistent_calibration_20261219
+LAYER	negative_control	:cg/__vnab_nonexistent_calibration_20261219	0	0
+RESULT	negative_control	:cg/__vnab_nonexistent_calibration_20261219	true	
+EXISTS	target	:cg/kcg05/kcg05_00001	=false;.png=false;.ipt=false;.jpg=false;.jpeg=false;.psb=false
+REQUEST	target	:cg/kcg05/kcg05_00001
+LAYER	target	:cg/kcg05/kcg05_00001	0	0
+RESULT	target	:cg/kcg05/kcg05_00001	true	
+EXISTS	target	:cg/tci2_m/tci2_m0102	=false;.png=false;.ipt=false;.jpg=false;.jpeg=false;.psb=false
+REQUEST	target	:cg/tci2_m/tci2_m0102
+LAYER	target	:cg/tci2_m/tci2_m0102	0	0
+RESULT	target	:cg/tci2_m/tci2_m0102	true	
+EXISTS	target	:cg/aci2_m/aci2_m_00003	=false;.png=false;.ipt=false;.jpg=false;.jpeg=false;.psb=false
+REQUEST	target	:cg/aci2_m/aci2_m_00003
+LAYER	target	:cg/aci2_m/aci2_m_00003	0	0
+RESULT	target	:cg/aci2_m/aci2_m_00003	true	
+EXISTS	target	:cg/trialend/trialend_00000	=false;.png=false;.ipt=false;.jpg=false;.jpeg=false;.psb=false
+REQUEST	target	:cg/trialend/trialend_00000
+LAYER	target	:cg/trialend/trialend_00000	0	0
+RESULT	target	:cg/trialend/trialend_00000	true	
+EXISTS	target	:cg/hame_head/hame_head_00000	=false;.png=false;.ipt=false;.jpg=false;.jpeg=false;.psb=false
+REQUEST	target	:cg/hame_head/hame_head_00000
+LAYER	target	:cg/hame_head/hame_head_00000	0	0
+RESULT	target	:cg/hame_head/hame_head_00000	true	
+FINISH	true	

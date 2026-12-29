@@ -393,7 +393,9 @@ pub(super) fn tree_of(c: &Content) -> Option<&Arc<Tree>> {
 /// 分层图 / 图片（如 `.pimg` / E-mote）附带的原始结构文本行。
 pub(super) fn aux_lines_of(c: &Content) -> Option<&[String]> {
     match (&c.body, c.merged.as_deref().map(|m| &m.body)) {
-        (Body::Layered(_) | Body::Image(_), Some(Body::Text { lines, .. })) if !lines.is_empty() => Some(lines.as_slice()),
+        (Body::Mesh(_) | Body::Layered(_) | Body::Image(_) | Body::Animation { .. }, Some(Body::Text { lines, .. })) if !lines.is_empty() => {
+            Some(lines.as_slice())
+        }
         _ => None,
     }
 }
@@ -429,7 +431,7 @@ impl<'a> Rows<'a> {
                 Some(t) => Kind::Tree(t, tree_visible_of(p, t)),
                 None => Kind::None,
             },
-            (Mode::Source, Body::Layered(_)) => match aux_lines_of(&p.content) {
+            (Mode::Source, Body::Mesh(_) | Body::Layered(_) | Body::Animation { .. }) => match aux_lines_of(&p.content) {
                 Some(lines) => Kind::Lines(lines),
                 None => Kind::None,
             },
@@ -437,7 +439,8 @@ impl<'a> Rows<'a> {
             (_, Body::Info(lines)) => Kind::Lines(lines),
             _ => Kind::None,
         };
-        let text_like = matches!(&p.content.body, Body::Text { .. }) || (mode == Mode::Source && matches!(&p.content.body, Body::Layered(_)));
+        let text_like = matches!(&p.content.body, Body::Text { .. })
+            || (mode == Mode::Source && matches!(&p.content.body, Body::Mesh(_) | Body::Layered(_) | Body::Animation { .. }));
         let st = match (&kind, text_like) {
             (Kind::Lines(l), true) => structure_of(p, mode, l),
             (Kind::Diff(_), true) => match &p.content.body {
@@ -2336,7 +2339,7 @@ fn body_modes(content: &Content, is_font: bool, is_pe: bool, edit_error: &Option
         // PE 可执行文件 / DLL：默认显示 PE 检测页，另有 Hex。
         _ if is_pe => modes.push((Mode::Read, tr!("PE 检测", "PE Inspect"), true, None)),
         // 分层图 / 附带原始结构数据的图片（如 `.pimg` / E-mote）：先放“预览”，附带结构树或文本时加“结构”与“文本”。
-        Body::Layered(_) | Body::Image(_) if tree_of(content).is_some() || aux_lines_of(content).is_some() => {
+        Body::Layered(_) | Body::Image(_) | Body::Animation { .. } if tree_of(content).is_some() || aux_lines_of(content).is_some() => {
             modes.push((Mode::Read, tr!("预览", "Preview"), true, None));
             if tree_of(content).is_some() {
                 modes.push((Mode::Tree, tr!("结构", "Structure"), true, Some(tr!("查看原始结构字段树", "Inspect raw structure tree").to_owned())));
@@ -2347,6 +2350,12 @@ fn body_modes(content: &Content, is_font: bool, is_pe: bool, edit_error: &Option
         }
         Body::Layered(_) => {
             modes.push((Mode::Read, tr!("预览", "Preview"), true, None));
+        }
+        Body::Mesh(_) => {
+            modes.push((Mode::Read, tr!("三维模型", "3D Model"), true, None));
+            if aux_lines_of(content).is_some() {
+                modes.push((Mode::Source, tr!("结构", "Structure"), true, None));
+            }
         }
         // Live2D：先放“预览”标签，点 Hex 后可点“预览”随时切回。
         Body::Live2d(_) => modes.push((Mode::Read, tr!("预览", "Preview"), true, None)),
@@ -2392,7 +2401,10 @@ fn body_modes(content: &Content, is_font: bool, is_pe: bool, edit_error: &Option
         Body::Info(_) => modes.push((Mode::Read, tr!("信息", "Info"), true, None)),
         _ => {}
     }
-    if !content.bytes.is_empty() && !matches!(&content.body, Body::Image(_) | Body::Animation { .. } | Body::Audio(_) | Body::Video(_)) {
+    if !content.bytes.is_empty()
+        && (!matches!(&content.body, Body::Image(_) | Body::Animation { .. } | Body::Audio(_) | Body::Video(_))
+            || matches!(content.body, Body::Animation { .. }) && aux_lines_of(content).is_some())
+    {
         modes.push((Mode::Hex, "Hex", true, None));
     }
     modes
@@ -2413,6 +2425,9 @@ pub fn mode_tabs(this: &Browser, cx: &mut Context<Browser>) -> Div {
                 let apply = move |this: &mut Browser, cx: &mut Context<Browser>| {
                     this.mode = m;
                     if let Some(p) = &mut this.preview {
+                        if m != Mode::Read && p.clock.synced() {
+                            p.clock.set_playing(false);
+                        }
                         p.sel = None;
                         p.scroll = UniformListScrollHandle::new();
                     }
@@ -2600,7 +2615,7 @@ pub fn search_bar(this: &Browser, cx: &mut Context<Browser>) -> AnyElement {
         _ if p.font.is_some() || p.pe.is_some() => false,
         (Body::Text { .. }, Mode::Compose) => false,
         (Body::Text { .. } | Body::Info(_), _) => true,
-        (Body::Layered(_), Mode::Tree | Mode::Source) => true,
+        (Body::Mesh(_) | Body::Layered(_) | Body::Animation { .. }, Mode::Tree | Mode::Source) => true,
         _ => false,
     };
     if !searchable {

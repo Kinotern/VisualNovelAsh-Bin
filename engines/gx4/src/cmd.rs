@@ -146,7 +146,9 @@ pub fn run(args: &[String], task: &Task) -> Result<()> {
     common.run(|| match cli.cmd {
         Cmd::Info => cmd_info(&root, task),
         Cmd::List { pac, limit } => cmd_list(&root, pac.as_deref(), limit, task),
-        Cmd::Extract { pac, name, raw, png, wav, out } => cmd_extract(&root, pac.as_deref(), name.as_deref(), (raw, png, wav), out.as_deref().unwrap_or(&work), task),
+        Cmd::Extract { pac, name, raw, png, wav, out } => {
+            cmd_extract(&root, pac.as_deref(), name.as_deref(), (raw, png, wav), out.as_deref().unwrap_or(&work), task)
+        }
         Cmd::Spm { name } => cmd_spm(&root, name.as_deref(), task),
         Cmd::Movie { name, out } => cmd_movie(&root, name.as_deref(), out.as_deref().unwrap_or(&work), task),
         Cmd::Verify => cmd_verify(&root, task),
@@ -233,7 +235,8 @@ fn cmd_list(root: &Path, pac_name: Option<&str>, limit: Option<usize>, task: &Ta
         None => {
             for a in g.archives() {
                 task.line(&trf!(
-                    "{:<28} {:>6} 条  {:>10}  {}{}", "{:<28} {:>6} entries  {:>10}  {}{}",
+                    "{:<28} {:>6} 条  {:>10}  {}{}",
+                    "{:<28} {:>6} entries  {:>10}  {}{}",
                     a.label,
                     a.entries,
                     vnab_core::log::size(a.size),
@@ -272,11 +275,15 @@ fn cmd_extract(root: &Path, pac_name: Option<&str>, only: Option<&str>, formats:
         let Some(a) = g.archive(label) else { continue };
         if wav && !raw && !png && only.is_none() {
             let stem = a.stem.to_ascii_lowercase();
-            if !["voice", "bgm", "se"].iter().any(|kind| stem.contains(kind)) { continue; }
+            if !["voice", "bgm", "se"].iter().any(|kind| stem.contains(kind)) {
+                continue;
+            }
         }
         if png && !raw && !wav && only.is_none() {
             let stem = a.stem.to_ascii_lowercase();
-            if ["voice", "bgm", "se", "spm"].iter().any(|kind| stem.contains(kind)) { continue; }
+            if ["voice", "bgm", "se", "spm"].iter().any(|kind| stem.contains(kind)) {
+                continue;
+            }
         }
         let arc = PacArchive::open(&a.path)?;
         let stem = if a.stem.is_empty() { a.label.clone() } else { a.stem.clone() };
@@ -379,22 +386,15 @@ fn cmd_extract(root: &Path, pac_name: Option<&str>, only: Option<&str>, formats:
         anyhow::ensure!(matched > 0, "{}", trf!("没有找到成员 {name}", "member not found: {name}"));
         anyhow::ensure!(failed == 0, "{}", trf!("成员 {name} 导出失败（{failed} 项）", "member {name} export failed ({failed} outputs)"));
     }
-    task.line(&trf!(
-        "{}: {} 成功，{} 失败", "{}: {} ok, {} failed",
-        tr!("导出完成", "Export done"),
-        ok,
-        failed
-    ));
+    task.line(&trf!("{}: {} 成功，{} 失败", "{}: {} ok, {} failed", tr!("导出完成", "Export done"), ok, failed));
     task.end_quiet();
     Ok(())
 }
 
 fn cmd_spm(root: &Path, name: Option<&str>, task: &Task) -> Result<()> {
     let g = Gx4Game::open_task(root, task)?;
-    let a = g
-        .archive("SPM.pac")
-        .or_else(|| g.archives().into_iter().find(|a| a.stem.eq_ignore_ascii_case("spm")))
-        .context(tr!("没有 SPM.pac", "no SPM.pac"))?;
+    let a =
+        g.archive("SPM.pac").or_else(|| g.archives().into_iter().find(|a| a.stem.eq_ignore_ascii_case("spm"))).context(tr!("没有 SPM.pac", "no SPM.pac"))?;
     let arc = PacArchive::open(&a.path)?;
     match name {
         Some(n) => {
@@ -414,7 +414,8 @@ fn cmd_spm(root: &Path, name: Option<&str>, task: &Task) -> Result<()> {
                     Ok(s) => {
                         ok += 1;
                         task.line(&trf!(
-                            "{:<16} {:<12} {:>4} 页 {:>5} 切片 {:>4} 动画{}", "{:<16} {:<12} {:>4} pages {:>5} chips {:>4} anims{}",
+                            "{:<16} {:<12} {:>4} 页 {:>5} 切片 {:>4} 动画{}",
+                            "{:<16} {:<12} {:>4} pages {:>5} chips {:>4} anims{}",
                             e.name,
                             s.version,
                             s.pages.len(),
@@ -493,9 +494,13 @@ fn cmd_repack(root: &Path, pac_name: &str, name: &str, input: &Path, out: &Path,
             let bundle = unity::Bundle::parse(&raw)?;
             let ser_bytes = bundle.serialized()?;
             let ser = unity::Serialized::parse(ser_bytes)?;
-            for o in &ser.objects { ser.object_bytes(ser_bytes, o)?; }
+            for o in &ser.objects {
+                ser.object_bytes(ser_bytes, o)?;
+            }
         }
-        crate::pac::Payload::Spm => { spm::parse(&raw)?; }
+        crate::pac::Payload::Spm => {
+            spm::parse(&raw)?;
+        }
         crate::pac::Payload::Unknown => anyhow::bail!("{}", tr!("源成员格式未知，拒绝回封", "source member format is unknown; repack refused")),
     }
     let dst = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("pac")) {
@@ -503,14 +508,27 @@ fn cmd_repack(root: &Path, pac_name: &str, name: &str, input: &Path, out: &Path,
     } else {
         out.join("gx4").join("repacked").join(info.path.file_name().context(tr!("源封包没有文件名", "source archive has no file name"))?)
     };
-    if let Some(parent) = dst.parent() { std::fs::create_dir_all(parent)?; }
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     pac.repack_one(&dst, Some((name, &replacement)))?;
     let check = PacArchive::open(&dst)?;
-    anyhow::ensure!(check.variant() == pac.variant() && check.len() == pac.len() && check.chain_ok(), "{}", tr!("回封自检失败：封包变体、条目数或链闭合不匹配", "repack verification failed: variant, entry count, or chain mismatch"));
+    anyhow::ensure!(
+        check.variant() == pac.variant() && check.len() == pac.len() && check.chain_ok(),
+        "{}",
+        tr!("回封自检失败：封包变体、条目数或链闭合不匹配", "repack verification failed: variant, entry count, or chain mismatch")
+    );
     let actual = check.payload(index)?;
     let actual_raw = if qlz::is_qlz(actual) { qlz::decompress(actual)? } else { actual.to_vec() };
     anyhow::ensure!(actual_raw == raw, "{}", tr!("回封自检失败：替换成员字节不一致", "repack verification failed: replacement bytes differ"));
-    task.line(&trf!("{} → {}（{:?}，{} 条，链自检通过）", "{} → {} ({:?}, {} entries, chain verified)", info.label, dst.display(), check.variant(), check.len()));
+    task.line(&trf!(
+        "{} → {}（{:?}，{} 条，链自检通过）",
+        "{} → {} ({:?}, {} entries, chain verified)",
+        info.label,
+        dst.display(),
+        check.variant(),
+        check.len()
+    ));
     task.end_quiet();
     Ok(())
 }
@@ -527,11 +545,8 @@ fn cmd_movie(root: &Path, only: Option<&str>, out: &Path, task: &Task) -> Result
     let mut matched = 0usize;
     for dir in dirs {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        let mut files: Vec<PathBuf> = rd
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dat")))
-            .collect();
+        let mut files: Vec<PathBuf> =
+            rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dat"))).collect();
         files.sort();
         for p in files {
             task.check()?;
@@ -539,7 +554,9 @@ fn cmd_movie(root: &Path, only: Option<&str>, out: &Path, task: &Task) -> Result
             if let Some(want) = only {
                 let relative = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('/', "\\");
                 let stem = p.file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                if !label.eq_ignore_ascii_case(want) && !relative.eq_ignore_ascii_case(want) && !stem.eq_ignore_ascii_case(want) { continue; }
+                if !label.eq_ignore_ascii_case(want) && !relative.eq_ignore_ascii_case(want) && !stem.eq_ignore_ascii_case(want) {
+                    continue;
+                }
             }
             matched += 1;
             task.detail(label.clone());
@@ -598,10 +615,8 @@ pub(crate) fn extract_movie(path: &Path) -> Result<(String, Vec<u8>)> {
     let (_, stream) = bundle.stream().context(tr!("束里没有外部码流", "bundle has no external stream"))?;
     let s = usize::try_from(off).context(tr!("码流偏移过大", "stream offset too large"))?;
     let l = usize::try_from(size).context(tr!("码流长度过大", "stream length too large"))?;
-    let data = stream
-        .get(s..s.checked_add(l).context(tr!("码流偏移溢出", "stream offset overflow"))?)
-        .context(tr!("码流越界", "stream out of bounds"))?
-        .to_vec();
+    let data =
+        stream.get(s..s.checked_add(l).context(tr!("码流偏移溢出", "stream offset overflow"))?).context(tr!("码流越界", "stream out of bounds"))?.to_vec();
     Ok((name, data))
 }
 
@@ -618,27 +633,20 @@ pub fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<()> {
 
 /// Convert an archive-supplied name to one safe Windows path component.
 pub(crate) fn export_stem(name: &str) -> String {
-    let mut clean: String = name
-        .chars()
-        .map(|ch| if ch.is_control() || "<>:\"/\\|?*".contains(ch) { '_' } else { ch })
-        .take(120)
-        .collect();
+    let mut clean: String = name.chars().map(|ch| if ch.is_control() || "<>:\"/\\|?*".contains(ch) { '_' } else { ch }).take(120).collect();
     clean = clean.trim_end_matches([' ', '.']).to_owned();
     let device = clean.split('.').next().unwrap_or_default().to_ascii_uppercase();
     let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (device.len() == 4 && (device.starts_with("COM") || device.starts_with("LPT"))
-            && matches!(device.as_bytes()[3], b'1'..=b'9'));
-    if clean.is_empty() || reserved { clean.insert(0, '_'); }
+        || (device.len() == 4 && (device.starts_with("COM") || device.starts_with("LPT")) && matches!(device.as_bytes()[3], b'1'..=b'9'));
+    if clean.is_empty() || reserved {
+        clean.insert(0, '_');
+    }
     if clean != name {
-        let hash = name.as_bytes().iter().fold(0xcbf29ce484222325u64, |h, b| {
-            (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-        });
+        let hash = name.as_bytes().iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3));
         clean.push_str(&format!("_{hash:016x}"));
     }
     clean
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -687,4 +695,3 @@ mod tests {
         assert!(cmd_movie(&root, Some("missing_movie.dat"), &out, &task).is_err());
     }
 }
-

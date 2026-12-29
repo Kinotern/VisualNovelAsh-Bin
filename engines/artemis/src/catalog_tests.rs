@@ -246,3 +246,117 @@ fn explicitly_selected_offline_output_is_pinned_but_dependencies_use_catalog() {
     fs::remove_file(selected).unwrap();
     assert!(direct.render(&name, &task).is_err());
 }
+
+#[test]
+fn animation_subdirectory_reference_is_relative_to_ipt() {
+    let t = Temp::new();
+    fs::create_dir_all(t.0.join("image/anime/frames")).unwrap();
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255])).save(t.0.join("image/anime/frames/a.png")).unwrap();
+    fs::write(t.0.join("image/anime/a.ipt"), b"ipt={mode='anime_full',base={w=1,h=1,time=20},{'frames/a'}}").unwrap();
+    let c = Catalog::open(&t.0, &Task::silent()).unwrap();
+    let out = c.render("image/anime/a.ipt", &Task::silent()).unwrap();
+    assert_eq!(out[0].pixels, [1, 2, 3, 255]);
+    assert_eq!(out[0].delay_ms, 20);
+}
+
+#[test]
+fn missing_composition_source_is_reported_without_aborting_gallery() {
+    use vnab_core::engine::Gallery;
+    let t = Temp::new();
+    fs::create_dir_all(t.0.join("image/ev")).unwrap();
+    fs::write(t.0.join("image/ev/x.ipt"), b"ipt={mode='diff',base={'missing',w=1,h=1}}").unwrap();
+    let task = Task::silent();
+    let lib = crate::gallery::Library::open(&t.0, &task).unwrap();
+    assert!(lib.index().iter().any(|g| g.items.iter().any(|i| i.key == "image/ev/x.ipt")));
+    assert!(lib.info("image/ev/x.ipt", "0").unwrap().problem.unwrap().contains("missing"));
+    assert!(lib.render("image/ev/x.ipt", "0", &task).is_err());
+}
+
+#[test]
+fn sequel_cg_size_folders_require_explicit_game_metadata() {
+    let t = Temp::new();
+    let task = Task::silent();
+    fs::create_dir_all(t.0.join("system/table")).unwrap();
+    fs::write(t.0.join("system/table/list_windows.tbl"), "init={mpath={image={cg='cg'}}};csv={extra_cgmode={ev={1,1,'ev_l','ev_1l','normal'}}}").unwrap();
+    for (folder, file) in [("ev_l", "ev_l"), ("evl", "ev_1l"), ("ev", "normal")] {
+        fs::create_dir_all(t.0.join(format!("image/cg/{folder}"))).unwrap();
+        fs::write(t.0.join(format!("image/cg/{folder}/{file}.png")), b"fixture").unwrap();
+    }
+    let legacy = crate::gallery::declared_cg(&Catalog::open(&t.0, &task).unwrap(), &task).unwrap().unwrap();
+    assert_eq!(legacy.resources.len(), 1);
+    assert_eq!(legacy.missing.len(), 2);
+    fs::write(t.0.join("system/table/list_windows_en.tbl"), "lang={gametitle='NUKITASHI2'}").unwrap();
+    let sequel = crate::gallery::declared_cg(&Catalog::open(&t.0, &task).unwrap(), &task).unwrap().unwrap();
+    assert!(sequel.missing.is_empty());
+    assert_eq!(sequel.resources, ["image/cg/ev_l/ev_l.png", "image/cg/evl/ev_1l.png", "image/cg/ev/normal.png"]);
+}
+
+#[test]
+fn story_cg_uses_explicit_paths_without_aliasing_gallery_names() {
+    use vnab_core::engine::{Gallery, Shelf};
+    let t = Temp::new();
+    let task = Task::silent();
+    for folder in ["system/table", "script", "image/cg/kcg05_l", "image/cg/tci2_m", "image/cg/test", "image/bg"] {
+        fs::create_dir_all(t.0.join(folder)).unwrap();
+    }
+    fs::write(
+        t.0.join("system/table/list_windows.tbl"),
+        "init={mpath={image={cg='cg'}}};csv={extra_cgmode={kcg05={1,1,'kcg05_00001'},tci2_m={1,2,'tci2_m0102'}}}",
+    )
+    .unwrap();
+    fs::write(
+        t.0.join("script/chapter.ast"),
+        r#"ast={
+        {"evset",file="kcg05_00001",set="kcg05_000",path=":ev/kcg05_000/"},
+        {"bg",file="kcg05_l_00001",path=":cg/kcg05_l/"},
+        {"bg",file="kcg05_l_00001",path=":cg/kcg05_l/",style="blur"},
+        {"bg",file="tci2_m0102-1-1",path=":cg/tci2_m/"},
+        {"bg",file="background",path=":bg/"},
+        [[ {"bg",file="test_only",path=":cg/test/"} ]]
+    }"#,
+    )
+    .unwrap();
+    fs::write(t.0.join("script/test3.ast"), "ast={{'bg',file='test_only',path=':cg/test/'}}").unwrap();
+    for name in ["image/cg/kcg05_l/kcg05_l_00001.png", "image/cg/tci2_m/tci2_m0102-1-1.png", "image/cg/test/test_only.png", "image/bg/background.png"] {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([42, 21, 7, 255])).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        fs::write(t.0.join(name), bytes.get_ref()).unwrap();
+    }
+    let catalog = Catalog::open(&t.0, &task).unwrap();
+    let declarations = crate::gallery::declared_cg(&catalog, &task).unwrap().unwrap();
+    assert_eq!(declarations.missing.len(), 2); // A story load is not an alias declaration.
+    let story = crate::cg_story::load(&catalog, &task).unwrap();
+    assert_eq!(story.resources.len(), 2);
+    assert_eq!(story.resources["image/cg/kcg05_l/kcg05_l_00001.png"].iter().collect::<Vec<_>>(), [&"script/chapter.ast".to_owned()]);
+    assert!(story.problems.is_empty());
+    let legacy = crate::gallery::Library::open(&t.0, &task).unwrap();
+    assert!(!legacy.index().iter().any(|g| g.shelf == Shelf::Cg));
+    fs::write(t.0.join("system/table/list_windows_en.tbl"), "lang={gametitle='NUKITASHI2'}").unwrap();
+    let lib = crate::gallery::Library::open(&t.0, &task).unwrap();
+    let groups = lib.index();
+    let cg = groups.iter().find(|g| g.shelf == Shelf::Cg).unwrap();
+    assert_eq!(cg.items.len(), 2);
+    assert!(cg.items.iter().all(|i| lib.preview(&i.key, "0", 128, &task).unwrap()[0].pixels == [42, 21, 7, 255]));
+    assert!(!cg.items.iter().any(|i| i.key.contains("test_only")));
+}
+
+#[test]
+fn story_cg_does_not_guess_missing_names_or_abort_other_scripts() {
+    let t = Temp::new();
+    for folder in ["script", "image/cg/scene"] {
+        fs::create_dir_all(t.0.join(folder)).unwrap();
+    }
+    fs::write(t.0.join("script/a.ast"), "ast={{'bg',file=get_file(),path=':cg/scene/'}}").unwrap();
+    fs::write(
+        t.0.join("script/b.ast"),
+        "ast={{'bg',file='missing',path=':cg/scene/'},{'bg',file='found',path=':cg/scene/'},{'bg',file='found',path=':cg/../scene/'}}",
+    )
+    .unwrap();
+    fs::write(t.0.join("image/cg/scene/found.png"), b"fixture").unwrap();
+    fs::write(t.0.join("image/cg/scene/missing-1.png"), b"similar name must not match").unwrap();
+    let story = crate::cg_story::load(&Catalog::open(&t.0, &Task::silent()).unwrap(), &Task::silent()).unwrap();
+    assert_eq!(story.resources.keys().map(String::as_str).collect::<Vec<_>>(), ["image/cg/scene/found.png"]);
+    assert_eq!(story.problems.len(), 3);
+    assert!(story.problems.iter().any(|p| p.contains("reference unmatched")));
+    assert!(story.problems.iter().any(|p| p.contains("unsafe")));
+}

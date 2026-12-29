@@ -1,0 +1,25 @@
+[package]
+name = "vnab-unityplayer"
+description = "普通 Unity Player 安装的资源查看器"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "vnab_unityplayer"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vnab-core.workspace = true
+vnab-unity-browser.workspace = true
+vnab-unity.workspace = true
+serde_json.workspace = true
+png.workspace = true
+image.workspace = true
+rayon.workspace = true
+anyhow.workspace = true
+
+[lints]
+workspace = true

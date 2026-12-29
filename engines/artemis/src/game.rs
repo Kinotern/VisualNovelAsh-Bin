@@ -58,10 +58,47 @@ fn media(name: &str) -> Media {
         "png" | "jpg" | "jpeg" | "bmp" | "webp" => Media::Image,
         "ogg" | "wav" | "mp3" | "flac" => Media::Audio,
         "ogv" | "mp4" | "wmv" | "webm" => Media::Video,
-        "ast" | "asb" | "lua" | "ipt" | "iet" | "glsl" | "hlsl" => Media::Script,
-        "tbl" | "csv" | "sli" | "ini" | "txt" | "json" => Media::Text,
+        "ast" | "asb" | "lua" | "ipt" | "iet" | "glsl" | "hlsl" | "ps1" | "bat" => Media::Script,
+        "tbl" | "csv" | "sli" | "ini" | "txt" | "json" | "h" => Media::Text,
         _ => Media::Binary,
     }
+}
+/// Preserve malformed UTF-8 and non-printing controls as the core's reversible byte markers.
+pub(crate) fn readable_text(bytes: &[u8]) -> (String, bool) {
+    let decoded = vnab_core::encoding::decode(bytes, vnab_core::encoding::Codepage::Utf8);
+    let mut marked = std::str::from_utf8(bytes).is_err();
+    let mut text = String::with_capacity(decoded.len());
+    for c in decoded.chars() {
+        if c.is_control() && !matches!(c, '\r' | '\n' | '\t' | '\u{feff}') {
+            marked = true;
+            let mut buf = [0u8; 4];
+            text.push_str("{\\x");
+            for b in c.encode_utf8(&mut buf).as_bytes() {
+                text.push_str(&format!("{b:02X}"));
+            }
+            text.push('}');
+        } else {
+            text.push(c);
+        }
+    }
+    (text, marked)
+}
+fn asf_header(b: &[u8]) -> bool {
+    b.starts_with(&[0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c])
+}
+fn stream_asf(input: &mut dyn Read) -> bool {
+    let mut head = [0; 16];
+    input.read_exact(&mut head).is_ok() && asf_header(&head)
+}
+fn file_media(path: &Path, name: &str) -> Media {
+    let kind = media(name);
+    if kind == Media::Binary && std::fs::File::open(path).is_ok_and(|mut f| stream_asf(&mut f)) { Media::Video } else { kind }
+}
+fn resource_body(catalog: &crate::catalog::Catalog, name: &str, task: &Task) -> Result<(Body, Option<String>)> {
+    if let Some(player) = crate::ipt_animation::Player::open(Arc::new(catalog.clone()), name, task)? {
+        return player.browser(task);
+    }
+    Ok((Body::Image(crate::gallery::Library::preview_catalog(catalog, name, "0", 1600, task)?), None))
 }
 impl Browser {
     pub fn new(root: &Path) -> Self {
@@ -174,7 +211,7 @@ impl Game for Browser {
                 size: m.len(),
                 count: None,
                 time: 0,
-                tag: Tag::media(if m.is_dir() { Media::Binary } else { media(&name) }),
+                tag: Tag::media(if kind != ItemKind::File { media(&name) } else { file_media(&p, &name) }),
                 loc: Loc::Path(p),
             });
         }
@@ -198,7 +235,7 @@ impl Game for Browser {
         if let Some(n) = loc.engine::<Node>() {
             let Some(i) = n.entry else { return Ok(c) };
             let pack = n.pack.clone();
-            if media(&c.name) == Media::Video {
+            if media(&c.name) == Media::Video || extension(&c.name) == "dat" && stream_asf(&mut pack.stream(i)?) {
                 c.body = Body::Video(MovieSource::Open(Arc::new(move || Ok(Box::new(pack.stream(i)?)))));
                 return Ok(c);
             }
@@ -209,7 +246,11 @@ impl Game for Browser {
                 // Explicit pack browsing preserves its own top-level member;
                 // dependencies still resolve against the game's effective catalog.
                 let local = library.catalog.with_member(n.pack.clone(), i);
-                c.body = Body::Image(crate::gallery::Library::preview_catalog(&local, name, "0", 1600, task)?);
+                let (body, note) = resource_body(&local, name, task)?;
+                c.body = body;
+                if let Some(note) = note {
+                    c.notes.push(note);
+                }
                 c.info = "Artemis".into();
                 return Ok(c);
             }
@@ -217,7 +258,7 @@ impl Game for Browser {
             if path.is_dir() || probe(path) {
                 return Ok(c);
             }
-            if media(&c.name) == Media::Video {
+            if file_media(path, &c.name) == Media::Video {
                 c.body = Body::Video(MovieSource::File(path.clone()));
                 return Ok(c);
             }
@@ -228,7 +269,11 @@ impl Game for Browser {
                     path.strip_prefix(&self.root).context("resource is outside game root")?.to_str().context("non-Unicode resource path")?.replace('\\', "/");
                 let library = self.library(task)?;
                 let local = library.catalog.with_loose(&relative, path.clone());
-                c.body = Body::Image(crate::gallery::Library::preview_catalog(&local, &relative, "0", 1600, task)?);
+                let (body, note) = resource_body(&local, &relative, task)?;
+                c.body = body;
+                if let Some(note) = note {
+                    c.notes.push(note);
+                }
                 c.info = "Artemis".into();
                 return Ok(c);
             }
@@ -247,8 +292,12 @@ impl Game for Browser {
                 Body::Audio(Arc::new(a))
             }
             Media::Text | Media::Script => {
-                let s = std::str::from_utf8(&c.bytes).context("资源不是有效 UTF-8；可使用 Hex 查看 / invalid UTF-8")?;
-                ensure!(!s.chars().any(|v| v.is_control() && !matches!(v, '\r' | '\n' | '\t' | '\u{feff}')), "binary resource cannot be shown as text");
+                let (s, marked) = readable_text(&c.bytes);
+                if marked {
+                    c.notes.push(
+                        tr!("部分字节无法直接显示，已保留为十六进制标记。", "Some bytes cannot be displayed directly and are preserved as hex markers.").into(),
+                    );
+                }
                 c.info = "UTF-8".into();
                 Body::text(s.trim_start_matches('\u{feff}').lines().map(str::to_owned).collect(), None)
             }
@@ -291,4 +340,47 @@ pub fn frame(bytes: &[u8]) -> Result<vnab_core::browse::Frame> {
     reader.limits(limits);
     let rgba = reader.decode()?.into_rgba8();
     Ok(vnab_core::browse::Frame { width: rgba.width(), height: rgba.height(), channels: 4, pixels: rgba.into_raw(), delay_ms: 0 })
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    #[test]
+    fn malformed_text_and_controls_remain_readable_and_reversible() -> Result<()> {
+        let source = b"normal\n\x00\xff{\\x12}\xc2\x85";
+        let (text, marked) = readable_text(source);
+        assert!(marked && !text.chars().any(|c| c.is_control() && c != '\n'));
+        assert_eq!(vnab_core::encoding::encode(&text, vnab_core::encoding::Codepage::Utf8)?, source);
+        assert_eq!(readable_text(b"plain\ntext"), ("plain\ntext".into(), false));
+        Ok(())
+    }
+    #[test]
+    fn asf_dat_is_streamed_and_unrelated_dat_stays_binary() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "vnab-asf-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()
+        ));
+        std::fs::create_dir(&root)?;
+        let result = (|| -> Result<()> {
+            let header = [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0, 0xaa, 0, 0x62, 0xce, 0x6c];
+            let path = root.join("clip.dat");
+            std::fs::write(&path, header)?;
+            std::fs::write(root.join("other.dat"), b"unrelated binary")?;
+            let b = Browser::new(&root);
+            let settings = EngineSettings::default();
+            let list = b.children(&Loc::Path(root.clone()), &settings)?;
+            let clip = list.iter().find(|i| i.name == "clip.dat").unwrap();
+            let c = b.load(&clip.loc, &settings, &Task::silent())?;
+            assert!(matches!(c.body,Body::Video(MovieSource::File(ref p)) if p==&path));
+            assert!(c.bytes.is_empty());
+            let c = b.load(&Loc::Path(root.join("other.dat")), &settings, &Task::silent())?;
+            assert!(!matches!(c.body, Body::Video(_)));
+            Ok(())
+        })();
+        if root.parent() == Some(std::env::temp_dir().as_path()) {
+            std::fs::remove_dir_all(&root)?;
+        }
+        result
+    }
 }

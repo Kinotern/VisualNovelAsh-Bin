@@ -3,9 +3,9 @@
 extern crate vnab_core;
 
 mod common_strings;
+mod extra_setup_packets;
 pub mod fsb;
 pub mod lz4;
 mod setup_packets;
-mod extra_setup_packets;
 mod unity;
 pub use unity::*;

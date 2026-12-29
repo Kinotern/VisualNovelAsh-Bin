@@ -715,3 +715,59 @@ LightCodec is licensed under LGPL-2.1. AUTHOR: unknowall (sgfree@hotmail.com)
 
 ------------------------------
 ```
+
+## AssetStudio
+
+Unity 对象字段布局核对参考 [AssetStudio](https://github.com/Perfare/AssetStudio)：
+`Classes/ResourceManager.cs`、`Classes/AssetBundle.cs` 的资源映射与 PPtr，以及前期
+`Classes/Sprite.cs`、`Classes/Mesh.cs` 的 Sprite 2018 字段与顶点布局。
+本项目在 `crates/vnab-unity-browser` 中以 Rust 实现有边界检查的读取与预览；未随附游戏资源。
+AssetStudio 使用 [MIT 许可证](https://github.com/Perfare/AssetStudio/blob/master/LICENSE)。
+
+```
+MIT License
+
+Copyright (c) 2016 Radu
+Copyright (c) 2016-2020 Perfare
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### TypeTreeDumps（Unity 字段核对参考）
+
+- 项目：https://github.com/AssetRipper/TypeTreeDumps
+- 核对数据：提交 `790599aa015fe0ad618b8e38abda90a5cc484c41` 的 `InfoJson/2019.4.33f1.json`。
+- 用途：核对 Sprite / SpriteAtlas 的 Player 序列化字段及对齐；本仓库的确切版本 JSON 复用既有已核对的结构元数据，并在 CE/Futuro 主资源上严格验证。没有引入或分发该项目的工具代码；Texture2D / AudioClip 树来自两作自带普通 UnityFS。
+
+### oozextract（Unreal 资源块解压）
+
+`engines/unreal` 使用 [oozextract 0.5.8](https://docs.rs/crate/oozextract/0.5.8) 读取 Oodle 压缩块。
+[上游仓库](https://github.com/lvlvllvlvllvlvl/oozextract) 的该版本 Cargo 清单声明 MIT 许可。插件未附带游戏中的 Oodle DLL。
+
+### Unreal SoundWave / BINKA
+
+Rust 实现用 [RustFFT 6.4.1](https://github.com/ejmahler/RustFFT)（MIT OR Apache-2.0）计算逆变换。
+格式核对参考 [vgmstream 的 UEBA 头部](https://github.com/vgmstream/vgmstream/blob/master/src/meta/ueba.c)
+和 FFmpeg 9.1 的 `libavformat/binka.c`、`libavcodec/binkaudio.c`、`libavcodec/wma_freqs.c`（见上文 FFmpeg）。
+波形验证使用独立的 FFmpeg 测试构建，不作为此解码器的运行时依赖。
+
+### Unreal 图像预览
+
+- [resvg 0.45.1](https://github.com/linebender/resvg)（Apache-2.0 OR MIT）：在内存中渲染独立 SVG 图标，禁用外部图片引用。
+- [half 2.7.1](https://github.com/VoidStarKat/half-rs)（MIT OR Apache-2.0）：读取 PF_FloatRGBA 纹理的半精度浮点通道。

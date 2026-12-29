@@ -7,8 +7,7 @@
 use super::bitreader::BitWriter;
 use super::cipher::cipher_init;
 use super::decoder::{
-    assign_stereo_channel_types, crc16_checksum, ChannelType, HCA_MAX_CHANNELS,
-    HCA_SAMPLES_PER_FRAME, HCA_SAMPLES_PER_SUBFRAME, HCA_SUBFRAMES, HCA_VERSION_200,
+    assign_stereo_channel_types, crc16_checksum, ChannelType, HCA_MAX_CHANNELS, HCA_SAMPLES_PER_FRAME, HCA_SAMPLES_PER_SUBFRAME, HCA_SUBFRAMES, HCA_VERSION_200,
 };
 use super::tables::{DEQUANTIZER_SCALING_TABLE, IMDCT_WINDOW, MAX_BIT_TABLE};
 use std::f32::consts::{PI, SQRT_2};
@@ -35,15 +34,12 @@ const VALID_CHANNEL_MAPPINGS: [[u8; 8]; 8] = [
 ];
 
 const SCALE_TO_RESOLUTION_CURVE: [u8; 59] = [
-    0x0F, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0C, 0x0C, 0x0C,
-    0x0C, 0x0C, 0x0C, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A,
-    0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x07, 0x06, 0x06, 0x05,
-    0x04, 0x04, 0x04, 0x03, 0x03, 0x03, 0x02, 0x02, 0x02, 0x02, 0x01,
+    0x0F, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0A,
+    0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x07, 0x06, 0x06, 0x05, 0x04, 0x04, 0x04, 0x03,
+    0x03, 0x03, 0x02, 0x02, 0x02, 0x02, 0x01,
 ];
 
-const QUANTIZER_INVERSE_STEP_SIZE: [f32; 16] = [
-    0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 15.5, 31.5, 63.5, 127.5, 255.5, 511.5, 1023.5, 2047.5,
-];
+const QUANTIZER_INVERSE_STEP_SIZE: [f32; 16] = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 15.5, 31.5, 63.5, 127.5, 255.5, 511.5, 1023.5, 2047.5];
 
 const QUANTIZE_SPECTRUM_BITS: [[u8; 16]; 8] = [
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -57,37 +53,20 @@ const QUANTIZE_SPECTRUM_BITS: [[u8; 16]; 8] = [
 ];
 
 const QUANTIZE_SPECTRUM_VALUE: [[u32; 16]; 8] = [
-    [
-        0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
-    ],
-    [
-        0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x3, 0x0, 0x2, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
-    ],
-    [
-        0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x7, 0x2, 0x0, 0x1, 0x6, 0x0, 0x0, 0x0, 0x0, 0x0,
-    ],
-    [
-        0x0, 0x0, 0x0, 0x0, 0x0, 0x7, 0x5, 0x3, 0x0, 0x2, 0x4, 0x6, 0x0, 0x0, 0x0, 0x0,
-    ],
-    [
-        0x0, 0x0, 0x0, 0x0, 0xF, 0x6, 0x4, 0x2, 0x0, 0x1, 0x3, 0x5, 0xE, 0x0, 0x0, 0x0,
-    ],
-    [
-        0x0, 0x0, 0x0, 0xF, 0xD, 0xB, 0x4, 0x2, 0x0, 0x1, 0x3, 0xA, 0xC, 0xE, 0x0, 0x0,
-    ],
-    [
-        0x0, 0x0, 0xF, 0xD, 0xB, 0x9, 0x7, 0x2, 0x0, 0x1, 0x6, 0x8, 0xA, 0xC, 0xE, 0x0,
-    ],
-    [
-        0x0, 0xF, 0xD, 0xB, 0x9, 0x7, 0x5, 0x3, 0x0, 0x2, 0x4, 0x6, 0x8, 0xA, 0xC, 0xE,
-    ],
+    [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0],
+    [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x3, 0x0, 0x2, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0],
+    [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x7, 0x2, 0x0, 0x1, 0x6, 0x0, 0x0, 0x0, 0x0, 0x0],
+    [0x0, 0x0, 0x0, 0x0, 0x0, 0x7, 0x5, 0x3, 0x0, 0x2, 0x4, 0x6, 0x0, 0x0, 0x0, 0x0],
+    [0x0, 0x0, 0x0, 0x0, 0xF, 0x6, 0x4, 0x2, 0x0, 0x1, 0x3, 0x5, 0xE, 0x0, 0x0, 0x0],
+    [0x0, 0x0, 0x0, 0xF, 0xD, 0xB, 0x4, 0x2, 0x0, 0x1, 0x3, 0xA, 0xC, 0xE, 0x0, 0x0],
+    [0x0, 0x0, 0xF, 0xD, 0xB, 0x9, 0x7, 0x2, 0x0, 0x1, 0x6, 0x8, 0xA, 0xC, 0xE, 0x0],
+    [0x0, 0xF, 0xD, 0xB, 0x9, 0x7, 0x5, 0x3, 0x0, 0x2, 0x4, 0x6, 0x8, 0xA, 0xC, 0xE],
 ];
 
 static QUANTIZER_DEAD_ZONE: LazyLock<[f32; 16]> = LazyLock::new(|| {
     let hex: [u32; 16] = [
-        0x00000000, 0x3EAAAAAB, 0x3E4CCCCD, 0x3E124925, 0x3DE38E39, 0x3DBA2E8C, 0x3D9D89D9,
-        0x3D888889, 0x3D042108, 0x3C820821, 0x3C010204, 0x3B808081, 0x3B004020, 0x3A802008,
-        0x3A001002, 0x39800801,
+        0x00000000, 0x3EAAAAAB, 0x3E4CCCCD, 0x3E124925, 0x3DE38E39, 0x3DBA2E8C, 0x3D9D89D9, 0x3D888889, 0x3D042108, 0x3C820821, 0x3C010204, 0x3B808081,
+        0x3B004020, 0x3A802008, 0x3A001002, 0x39800801,
     ];
     let mut result = [0.0f32; 16];
     for i in 0..16 {
@@ -98,8 +77,8 @@ static QUANTIZER_DEAD_ZONE: LazyLock<[f32; 16]> = LazyLock::new(|| {
 
 static INTENSITY_RATIO_BOUNDS: LazyLock<[f32; 14]> = LazyLock::new(|| {
     let hex: [u32; 14] = [
-        0x3FF6DB6E, 0x3FE49249, 0x3FD24925, 0x3FC00000, 0x3FADB6DB, 0x3F9B6DB7, 0x3F892492,
-        0x3F6DB6DB, 0x3F492492, 0x3F249249, 0x3F000000, 0x3EB6DB6E, 0x3E5B6DB7, 0x3D924925,
+        0x3FF6DB6E, 0x3FE49249, 0x3FD24925, 0x3FC00000, 0x3FADB6DB, 0x3F9B6DB7, 0x3F892492, 0x3F6DB6DB, 0x3F492492, 0x3F249249, 0x3F000000, 0x3EB6DB6E,
+        0x3E5B6DB7, 0x3D924925,
     ];
     let mut result = [0.0f32; 14];
     for i in 0..14 {
@@ -135,24 +114,13 @@ pub struct HcaEncoderConfig {
 
 impl Default for HcaEncoderConfig {
     fn default() -> Self {
-        Self {
-            sample_rate: 44100,
-            channels: 2,
-            bitrate: 256000,
-            encryption_key: None,
-            loop_start: None,
-            loop_end: None,
-        }
+        Self { sample_rate: 44100, channels: 2, bitrate: 256000, encryption_key: None, loop_start: None, loop_end: None }
     }
 }
 
 impl HcaEncoderConfig {
     pub fn new(sample_rate: u32, channels: u32) -> Self {
-        Self {
-            sample_rate,
-            channels,
-            ..Default::default()
-        }
+        Self { sample_rate, channels, ..Default::default() }
     }
 
     pub fn with_bitrate(mut self, bitrate: u32) -> Self {
@@ -212,11 +180,7 @@ fn quantize_intensity(left: f32, right: f32, total: f32) -> (u8, f32) {
     }
 
     let stored_value = 2.0 * left / combined;
-    let energy_ratio = if total > 0.0 {
-        (combined / total).clamp(0.5, SQRT_2 / 2.0)
-    } else {
-        1.0
-    };
+    let energy_ratio = if total > 0.0 { (combined / total).clamp(0.5, SQRT_2 / 2.0) } else { 1.0 };
     let mut value = 1;
     while value < 13 && INTENSITY_RATIO_BOUNDS[value] >= stored_value {
         value += 1;
@@ -224,11 +188,7 @@ fn quantize_intensity(left: f32, right: f32, total: f32) -> (u8, f32) {
     (value as u8, energy_ratio)
 }
 
-fn hfr_spectra_average(
-    channel: &ChannelEncodeState,
-    mut band: usize,
-    group_size: usize,
-) -> (f32, usize) {
+fn hfr_spectra_average(channel: &ChannelEncodeState, mut band: usize, group_size: usize) -> (f32, usize) {
     let mut sum = 0.0;
     let mut count = 0;
     for _ in 0..group_size {
@@ -245,13 +205,7 @@ fn hfr_spectra_average(
     (average, band)
 }
 
-fn hfr_source_average(
-    channel: &ChannelEncodeState,
-    hfr_start_band: usize,
-    hfr_band_count: usize,
-    mut band: usize,
-    group_size: usize,
-) -> (f32, usize) {
+fn hfr_source_average(channel: &ChannelEncodeState, hfr_start_band: usize, hfr_band_count: usize, mut band: usize, group_size: usize) -> (f32, usize) {
     let mut sum = 0.0;
     let mut count = 0;
     for _ in 0..group_size {
@@ -273,10 +227,7 @@ fn spectral_bit_count(channel: &ChannelEncodeState, band: usize, resolution: usi
     if resolution >= 8 {
         let base_bits = MAX_BIT_TABLE[resolution] as usize - 1;
         let dead_zone = QUANTIZER_DEAD_ZONE[resolution];
-        return channel.scaled_spectra[band]
-            .iter()
-            .map(|value| base_bits + usize::from(value.abs() >= dead_zone))
-            .sum();
+        return channel.scaled_spectra[band].iter().map(|value| base_bits + usize::from(value.abs() >= dead_zone)).sum();
     }
 
     let step_size = QUANTIZER_INVERSE_STEP_SIZE[resolution];
@@ -319,8 +270,7 @@ impl HcaEncoder {
         }
 
         let frame_size = Self::calculate_frame_size(config.bitrate, config.sample_rate);
-        let (total_band_count, base_band_count, stereo_band_count, bands_per_hfr_group) =
-            Self::calculate_band_counts(&config, frame_size);
+        let (total_band_count, base_band_count, stereo_band_count, bands_per_hfr_group) = Self::calculate_band_counts(&config, frame_size);
         let hfr_band_count = total_band_count - base_band_count - stereo_band_count;
         let hfr_group_count = ceil_div(hfr_band_count, bands_per_hfr_group);
         let track_count = DEFAULT_TRACK_COUNT;
@@ -367,50 +317,26 @@ impl HcaEncoder {
         let mut cutoff_frequency = config.sample_rate / 2;
         let bitrate = config.bitrate.max(1);
         let pcm_bitrate = config.sample_rate * config.channels * 16;
-        let (hfr_ratio, cutoff_ratio) = if config.channels <= 1 || pcm_bitrate / bitrate <= 6 {
-            (6, 12)
-        } else {
-            (8, 16)
-        };
+        let (hfr_ratio, cutoff_ratio) = if config.channels <= 1 || pcm_bitrate / bitrate <= 6 { (6, 12) } else { (8, 16) };
 
         if bitrate < pcm_bitrate / cutoff_ratio {
-            cutoff_frequency =
-                cutoff_frequency.min(cutoff_ratio * bitrate / (32 * config.channels));
+            cutoff_frequency = cutoff_frequency.min(cutoff_ratio * bitrate / (32 * config.channels));
         }
 
-        let total_band_count = ((cutoff_frequency as f64 * 256.0 / config.sample_rate as f64)
-            .round() as u32)
-            .clamp(1, HCA_SAMPLES_PER_SUBFRAME as u32);
-        let hfr_start_band = total_band_count
-            .min(((hfr_ratio as f64 * bitrate as f64 * 128.0) / pcm_bitrate as f64).round() as u32);
-        let stereo_start_band = if hfr_ratio == 6 {
-            hfr_start_band
-        } else {
-            hfr_start_band.div_ceil(2)
-        };
+        let total_band_count = ((cutoff_frequency as f64 * 256.0 / config.sample_rate as f64).round() as u32).clamp(1, HCA_SAMPLES_PER_SUBFRAME as u32);
+        let hfr_start_band = total_band_count.min(((hfr_ratio as f64 * bitrate as f64 * 128.0) / pcm_bitrate as f64).round() as u32);
+        let stereo_start_band = if hfr_ratio == 6 { hfr_start_band } else { hfr_start_band.div_ceil(2) };
 
         let hfr_band_count = total_band_count - hfr_start_band;
         let bands_per_hfr_group = hfr_band_count.div_ceil(8);
 
-        (
-            total_band_count,
-            stereo_start_band,
-            hfr_start_band - stereo_start_band,
-            bands_per_hfr_group,
-        )
+        (total_band_count, stereo_start_band, hfr_start_band - stereo_start_band, bands_per_hfr_group)
     }
 
     fn default_channel_config(channels: u32, track_count: u32) -> Result<u32, HcaEncoderError> {
         let channels_per_track = channels / track_count;
-        let channel_config = DEFAULT_CHANNEL_MAPPING
-            .get(channels_per_track as usize)
-            .copied()
-            .unwrap_or(0) as u32;
-        let valid = VALID_CHANNEL_MAPPINGS
-            .get((channels_per_track - 1) as usize)
-            .and_then(|row| row.get(channel_config as usize))
-            .copied()
-            .unwrap_or(0);
+        let channel_config = DEFAULT_CHANNEL_MAPPING.get(channels_per_track as usize).copied().unwrap_or(0) as u32;
+        let valid = VALID_CHANNEL_MAPPINGS.get((channels_per_track - 1) as usize).and_then(|row| row.get(channel_config as usize)).copied().unwrap_or(0);
         if valid == 0 {
             Err(HcaEncoderError::InvalidChannelCount(channels))
         } else {
@@ -426,11 +352,7 @@ impl HcaEncoder {
             for track in 0..self.track_count as usize {
                 let base = track * channels_per_track as usize;
                 let end = base + channels_per_track as usize;
-                assign_stereo_channel_types(
-                    &mut types[base..end],
-                    channels_per_track as usize,
-                    self.channel_config,
-                );
+                assign_stereo_channel_types(&mut types[base..end], channels_per_track as usize, self.channel_config);
             }
         }
 
@@ -445,11 +367,7 @@ impl HcaEncoder {
     }
 
     /// Encode interleaved f32 PCM samples to HCA.
-    pub fn encode<W: Write + Seek>(
-        &mut self,
-        samples: &[f32],
-        writer: &mut W,
-    ) -> Result<(), HcaEncoderError> {
+    pub fn encode<W: Write + Seek>(&mut self, samples: &[f32], writer: &mut W) -> Result<(), HcaEncoderError> {
         if samples.is_empty() {
             return Err(HcaEncoderError::NoSamples);
         }
@@ -460,10 +378,8 @@ impl HcaEncoder {
 
         let channels = self.config.channels as usize;
         let sample_frames = samples.len().div_ceil(channels);
-        let frame_count =
-            (sample_frames as u32 + self.encoder_delay).div_ceil(HCA_SAMPLES_PER_FRAME as u32);
-        self.encoder_padding =
-            frame_count * HCA_SAMPLES_PER_FRAME as u32 - self.encoder_delay - sample_frames as u32;
+        let frame_count = (sample_frames as u32 + self.encoder_delay).div_ceil(HCA_SAMPLES_PER_FRAME as u32);
+        self.encoder_padding = frame_count * HCA_SAMPLES_PER_FRAME as u32 - self.encoder_delay - sample_frames as u32;
 
         self.write_header(writer, frame_count)?;
 
@@ -483,11 +399,7 @@ impl HcaEncoder {
         Ok(())
     }
 
-    fn write_header<W: Write + Seek>(
-        &self,
-        writer: &mut W,
-        frame_count: u32,
-    ) -> Result<(), HcaEncoderError> {
+    fn write_header<W: Write + Seek>(&self, writer: &mut W, frame_count: u32) -> Result<(), HcaEncoderError> {
         let mut header = vec![0u8; HEADER_SIZE];
 
         header[0..4].copy_from_slice(b"HCA\0");
@@ -519,8 +431,7 @@ impl HcaEncoder {
             let loop_start_frame = loop_start / HCA_SAMPLES_PER_FRAME as u32;
             let loop_start_delay = loop_start % HCA_SAMPLES_PER_FRAME as u32;
             let mut loop_end_frame = loop_end / HCA_SAMPLES_PER_FRAME as u32;
-            let mut loop_end_padding =
-                HCA_SAMPLES_PER_FRAME as u32 - (loop_end % HCA_SAMPLES_PER_FRAME as u32);
+            let mut loop_end_padding = HCA_SAMPLES_PER_FRAME as u32 - (loop_end % HCA_SAMPLES_PER_FRAME as u32);
             if loop_end_padding == HCA_SAMPLES_PER_FRAME as u32 {
                 loop_end_frame = loop_end_frame.saturating_sub(1);
                 loop_end_padding = 0;
@@ -535,15 +446,7 @@ impl HcaEncoder {
         }
 
         header[position..position + 4].copy_from_slice(b"ciph");
-        write_be_u16(
-            &mut header,
-            position + 4,
-            if self.config.encryption_key.is_some() {
-                56
-            } else {
-                0
-            },
-        );
+        write_be_u16(&mut header, position + 4, if self.config.encryption_key.is_some() { 56 } else { 0 });
         position += 6;
 
         header[position..position + 4].copy_from_slice(b"pad\0");
@@ -559,11 +462,7 @@ impl HcaEncoder {
         Ok(())
     }
 
-    fn encode_frame<W: Write>(
-        &mut self,
-        writer: &mut W,
-        samples: &[f32],
-    ) -> Result<(), HcaEncoderError> {
+    fn encode_frame<W: Write>(&mut self, writer: &mut W, samples: &[f32]) -> Result<(), HcaEncoderError> {
         self.pcm_to_float(samples);
         self.run_mdct();
         self.encode_intensity_stereo();
@@ -599,11 +498,7 @@ impl HcaEncoder {
                 for i in 0..HCA_SAMPLES_PER_SUBFRAME {
                     let frame_index = sf * HCA_SAMPLES_PER_SUBFRAME + i;
                     let sample_index = frame_index * channels + c;
-                    self.channel[c].wave[sf][i] = samples
-                        .get(sample_index)
-                        .copied()
-                        .unwrap_or(0.0)
-                        .clamp(-1.0, 1.0);
+                    self.channel[c].wave[sf][i] = samples.get(sample_index).copied().unwrap_or(0.0).clamp(-1.0, 1.0);
                 }
             }
         }
@@ -623,16 +518,13 @@ impl HcaEncoder {
         }
 
         for c in 0..self.config.channels as usize {
-            if self.channel[c].channel_type != ChannelType::StereoPrimary
-                || c + 1 >= self.config.channels as usize
-            {
+            if self.channel[c].channel_type != ChannelType::StereoPrimary || c + 1 >= self.config.channels as usize {
                 continue;
             }
 
             for sf in 0..HCA_SUBFRAMES {
                 let (energy_l, energy_r, energy_total) = self.stereo_energy(c, sf);
-                let (quantized, energy_ratio) =
-                    quantize_intensity(energy_l, energy_r, energy_total);
+                let (quantized, energy_ratio) = quantize_intensity(energy_l, energy_r, energy_total);
                 self.channel[c + 1].intensity[sf] = quantized;
                 self.mix_stereo_bands(c, sf, energy_ratio);
             }
@@ -655,9 +547,7 @@ impl HcaEncoder {
 
     fn mix_stereo_bands(&mut self, channel: usize, subframe: usize, energy_ratio: f32) {
         for band in self.base_band_count as usize..self.total_band_count as usize {
-            let mixed = (self.channel[channel].spectra[subframe][band]
-                + self.channel[channel + 1].spectra[subframe][band])
-                * energy_ratio;
+            let mixed = (self.channel[channel].spectra[subframe][band] + self.channel[channel + 1].spectra[subframe][band]) * energy_ratio;
             self.channel[channel].spectra[subframe][band] = mixed;
             self.channel[channel + 1].spectra[subframe][band] = 0.0;
         }
@@ -685,11 +575,7 @@ impl HcaEncoder {
                 let scale = quantizer_scaling(scale_factor);
                 for sf in 0..HCA_SUBFRAMES {
                     let value = self.channel[c].spectra[sf][b] * scale;
-                    self.channel[c].scaled_spectra[b][sf] = if scale_factor == 0 {
-                        0.0
-                    } else {
-                        value.clamp(-0.999_999_9, 0.999_999_9)
-                    };
+                    self.channel[c].scaled_spectra[b][sf] = if scale_factor == 0 { 0.0 } else { value.clamp(-0.999_999_9, 0.999_999_9) };
                 }
             }
         }
@@ -711,11 +597,7 @@ impl HcaEncoder {
 
     fn calculate_channel_hfr_averages(&mut self, channel: usize, mut band: usize) {
         for group in 0..self.hfr_group_count as usize {
-            let (average, next_band) = hfr_spectra_average(
-                &self.channel[channel],
-                band,
-                self.bands_per_hfr_group as usize,
-            );
+            let (average, next_band) = hfr_spectra_average(&self.channel[channel], band, self.bands_per_hfr_group as usize);
             self.channel[channel].hfr_group_average_spectra[group] = average;
             band = next_band;
         }
@@ -727,9 +609,7 @@ impl HcaEncoder {
         }
 
         let hfr_start_band = (self.stereo_band_count + self.base_band_count) as usize;
-        let hfr_band_count = self
-            .hfr_band_count
-            .min(self.total_band_count - self.hfr_band_count) as usize;
+        let hfr_band_count = self.hfr_band_count.min(self.total_band_count - self.hfr_band_count) as usize;
 
         for c in 0..self.config.channels as usize {
             if self.channel[c].channel_type == ChannelType::StereoSecondary {
@@ -739,21 +619,10 @@ impl HcaEncoder {
         }
     }
 
-    fn calculate_channel_hfr_scale(
-        &mut self,
-        channel: usize,
-        hfr_start_band: usize,
-        hfr_band_count: usize,
-    ) {
+    fn calculate_channel_hfr_scale(&mut self, channel: usize, hfr_start_band: usize, hfr_band_count: usize) {
         let mut band = 0;
         for group in 0..self.hfr_group_count as usize {
-            let (average, next_band) = hfr_source_average(
-                &self.channel[channel],
-                hfr_start_band,
-                hfr_band_count,
-                band,
-                self.bands_per_hfr_group as usize,
-            );
+            let (average, next_band) = hfr_source_average(&self.channel[channel], hfr_start_band, hfr_band_count, band, self.bands_per_hfr_group as usize);
             let mut group_spectra = self.channel[channel].hfr_group_average_spectra[group];
             if average > 0.0 {
                 group_spectra *= (1.0 / average).min(SQRT_2);
@@ -777,9 +646,7 @@ impl HcaEncoder {
     fn calculate_optimal_delta_length(&mut self, channel_index: usize) {
         let channel = &mut self.channel[channel_index];
         let coded_count = channel.coded_count;
-        let empty_channel = channel.scale_factors[..coded_count]
-            .iter()
-            .all(|&scale| scale == 0);
+        let empty_channel = channel.scale_factors[..coded_count].iter().all(|&scale| scale == 0);
 
         if empty_channel {
             channel.header_length_bits = 3;
@@ -794,13 +661,8 @@ impl HcaEncoder {
             let max_delta = (1 << (delta_bits - 1)) - 1;
             let mut length = 3 + 6;
             for band in 1..coded_count {
-                let delta =
-                    channel.scale_factors[band] as i32 - channel.scale_factors[band - 1] as i32;
-                length += if delta.unsigned_abs() as usize > max_delta {
-                    delta_bits + 6
-                } else {
-                    delta_bits
-                };
+                let delta = channel.scale_factors[band] as i32 - channel.scale_factors[band - 1] as i32;
+                length += if delta.unsigned_abs() as usize > max_delta { delta_bits + 6 } else { delta_bits };
             }
 
             if length < min_length {
@@ -861,17 +723,13 @@ impl HcaEncoder {
         }
     }
 
-    fn calculate_evaluation_boundary(
-        &self,
-        acceptable_noise_level: u32,
-    ) -> Result<u32, HcaEncoderError> {
+    fn calculate_evaluation_boundary(&self, acceptable_noise_level: u32) -> Result<u32, HcaEncoderError> {
         if acceptable_noise_level == 0 {
             return Ok(0);
         }
 
         let available_bits = self.frame_size as usize * 8;
-        let level =
-            self.binary_search_boundary(available_bits, acceptable_noise_level as i32, 0, 127);
+        let level = self.binary_search_boundary(available_bits, acceptable_noise_level as i32, 0, 127);
 
         if level < 0 {
             Err(HcaEncoderError::FrameTooLarge)
@@ -880,13 +738,7 @@ impl HcaEncoder {
         }
     }
 
-    fn binary_search_boundary(
-        &self,
-        available_bits: usize,
-        noise_level: i32,
-        mut low: i32,
-        mut high: i32,
-    ) -> i32 {
+    fn binary_search_boundary(&self, available_bits: usize, noise_level: i32, mut low: i32, mut high: i32) -> i32 {
         let max = high;
 
         while (high - low).abs() > 1 {
@@ -919,11 +771,7 @@ impl HcaEncoder {
             length += channel.header_length_bits;
 
             for band in 0..channel.coded_count {
-                let noise = if (band as i32) < eval_boundary {
-                    noise_level - 1
-                } else {
-                    noise_level
-                };
+                let noise = if (band as i32) < eval_boundary { noise_level - 1 } else { noise_level };
                 let resolution = calculate_resolution(channel.scale_factors[band], noise) as usize;
                 length += spectral_bit_count(channel, band, resolution);
             }
@@ -936,13 +784,8 @@ impl HcaEncoder {
         for c in 0..self.config.channels as usize {
             let coded_count = self.channel[c].coded_count;
             for band in 0..coded_count {
-                let noise = if band < evaluation_boundary as usize {
-                    noise_level.saturating_sub(1)
-                } else {
-                    noise_level
-                };
-                self.channel[c].resolutions[band] =
-                    calculate_resolution(self.channel[c].scale_factors[band], noise as i32);
+                let noise = if band < evaluation_boundary as usize { noise_level.saturating_sub(1) } else { noise_level };
+                self.channel[c].resolutions[band] = calculate_resolution(self.channel[c].scale_factors[band], noise as i32);
             }
             self.channel[c].resolutions[coded_count..HCA_SAMPLES_PER_SUBFRAME].fill(0);
         }
@@ -958,9 +801,7 @@ impl HcaEncoder {
                 let shift_down = (step_size + 0.5) as i32;
 
                 for sf in 0..HCA_SUBFRAMES {
-                    let quantized = (self.channel[c].scaled_spectra[band][sf] * step_size
-                        + shift_up) as i32
-                        - shift_down;
+                    let quantized = (self.channel[c].scaled_spectra[band][sf] * step_size + shift_up) as i32 - shift_down;
                     self.channel[c].quantized_spectra[sf][band] = if resolution < 8 {
                         quantized.clamp(-8, 7)
                     } else {
@@ -973,11 +814,7 @@ impl HcaEncoder {
         }
     }
 
-    fn pack_frame(
-        &self,
-        acceptable_noise_level: u32,
-        evaluation_boundary: u32,
-    ) -> Result<Vec<u8>, HcaEncoderError> {
+    fn pack_frame(&self, acceptable_noise_level: u32, evaluation_boundary: u32) -> Result<Vec<u8>, HcaEncoderError> {
         let mut bits = BitWriter::new(self.frame_size as usize);
         bits.write(0xFFFF, 16);
         bits.write(acceptable_noise_level, 9);
@@ -1077,8 +914,7 @@ fn mdct_transform(channel: &mut ChannelEncodeState, subframe: usize) {
         let a = IMDCT_WINDOW[half - i - 1] * -channel.wave[subframe][half + i];
         let b = -IMDCT_WINDOW[half + i] * channel.wave[subframe][half - i - 1];
         let c = IMDCT_WINDOW[i] * channel.mdct_previous[i];
-        let d = -IMDCT_WINDOW[HCA_SAMPLES_PER_SUBFRAME - i - 1]
-            * channel.mdct_previous[HCA_SAMPLES_PER_SUBFRAME - i - 1];
+        let d = -IMDCT_WINDOW[HCA_SAMPLES_PER_SUBFRAME - i - 1] * channel.mdct_previous[HCA_SAMPLES_PER_SUBFRAME - i - 1];
 
         scratch[i] = a - b;
         scratch[half + i] = c - d;
@@ -1093,9 +929,7 @@ fn mdct_transform(channel: &mut ChannelEncodeState, subframe: usize) {
         channel.spectra[subframe][k] = sum * 0.125;
     }
 
-    channel
-        .mdct_previous
-        .copy_from_slice(&channel.wave[subframe]);
+    channel.mdct_previous.copy_from_slice(&channel.wave[subframe]);
 }
 
 fn find_scale_factor(value: f32) -> u8 {
@@ -1166,12 +1000,7 @@ fn mask_header(header: &mut [u8]) {
 }
 
 fn unmasked_chunk(header: &[u8], offset: usize) -> [u8; 4] {
-    [
-        header[offset] & 0x7F,
-        header[offset + 1] & 0x7F,
-        header[offset + 2] & 0x7F,
-        header[offset + 3] & 0x7F,
-    ]
+    [header[offset] & 0x7F, header[offset + 1] & 0x7F, header[offset + 2] & 0x7F, header[offset + 3] & 0x7F]
 }
 
 fn xor_chunk_id(header: &mut [u8], offset: usize, count: usize) {
@@ -1181,11 +1010,7 @@ fn xor_chunk_id(header: &mut [u8], offset: usize, count: usize) {
 }
 
 /// Convenience function to encode WAV to HCA.
-pub fn encode_wav_to_hca<W: Write + Seek>(
-    wav_data: &[u8],
-    writer: &mut W,
-    config: Option<HcaEncoderConfig>,
-) -> Result<(), HcaEncoderError> {
+pub fn encode_wav_to_hca<W: Write + Seek>(wav_data: &[u8], writer: &mut W, config: Option<HcaEncoderConfig>) -> Result<(), HcaEncoderError> {
     if wav_data.len() < 44 || &wav_data[0..4] != b"RIFF" || &wav_data[8..12] != b"WAVE" {
         return Err(HcaEncoderError::NoSamples);
     }
@@ -1199,21 +1024,11 @@ pub fn encode_wav_to_hca<W: Write + Seek>(
 
     while pos + 8 <= wav_data.len() {
         let chunk_id = &wav_data[pos..pos + 4];
-        let chunk_size = u32::from_le_bytes([
-            wav_data[pos + 4],
-            wav_data[pos + 5],
-            wav_data[pos + 6],
-            wav_data[pos + 7],
-        ]) as usize;
+        let chunk_size = u32::from_le_bytes([wav_data[pos + 4], wav_data[pos + 5], wav_data[pos + 6], wav_data[pos + 7]]) as usize;
 
         if chunk_id == b"fmt " && chunk_size >= 16 {
             channels = u16::from_le_bytes([wav_data[pos + 10], wav_data[pos + 11]]) as u32;
-            sample_rate = u32::from_le_bytes([
-                wav_data[pos + 12],
-                wav_data[pos + 13],
-                wav_data[pos + 14],
-                wav_data[pos + 15],
-            ]);
+            sample_rate = u32::from_le_bytes([wav_data[pos + 12], wav_data[pos + 13], wav_data[pos + 14], wav_data[pos + 15]]);
             bits_per_sample = u16::from_le_bytes([wav_data[pos + 22], wav_data[pos + 23]]) as u32;
         } else if chunk_id == b"data" {
             data_start = pos + 8;
@@ -1244,19 +1059,10 @@ pub fn encode_wav_to_hca<W: Write + Seek>(
                 raw as f32 / 32768.0
             }
             24 => {
-                let raw = ((wav_data[offset] as i32)
-                    | ((wav_data[offset + 1] as i32) << 8)
-                    | ((wav_data[offset + 2] as i32) << 16))
-                    << 8
-                    >> 8;
+                let raw = ((wav_data[offset] as i32) | ((wav_data[offset + 1] as i32) << 8) | ((wav_data[offset + 2] as i32) << 16)) << 8 >> 8;
                 raw as f32 / 8_388_608.0
             }
-            32 => f32::from_le_bytes([
-                wav_data[offset],
-                wav_data[offset + 1],
-                wav_data[offset + 2],
-                wav_data[offset + 3],
-            ]),
+            32 => f32::from_le_bytes([wav_data[offset], wav_data[offset + 1], wav_data[offset + 2], wav_data[offset + 3]]),
             _ => 0.0,
         };
         samples.push(sample);
@@ -1336,10 +1142,7 @@ mod tests {
         encoder.bands_per_hfr_group = 1;
         encoder.channel[0] = channel;
         encoder.calculate_channel_hfr_averages(0, 126);
-        assert_eq!(
-            encoder.channel[0].hfr_group_average_spectra[..2],
-            [2.0, 4.0]
-        );
+        assert_eq!(encoder.channel[0].hfr_group_average_spectra[..2], [2.0, 4.0]);
         encoder.calculate_channel_hfr_scale(0, 4, 4);
         assert!(encoder.channel[0].hfr_scales[0] > 0);
         assert!(encoder.channel[0].hfr_scales[1] > 0);
@@ -1368,9 +1171,7 @@ mod tests {
         let config = HcaEncoderConfig::new(44100, 1);
         let mut encoder = HcaEncoder::new(config).unwrap();
 
-        let samples: Vec<f32> = (0..HCA_SAMPLES_PER_FRAME)
-            .map(|i| (2.0 * PI * 440.0 * i as f32 / 44100.0).sin() * 0.5)
-            .collect();
+        let samples: Vec<f32> = (0..HCA_SAMPLES_PER_FRAME).map(|i| (2.0 * PI * 440.0 * i as f32 / 44100.0).sin() * 0.5).collect();
 
         let mut output = std::io::Cursor::new(Vec::new());
         let result = encoder.encode(&samples, &mut output);
@@ -1387,9 +1188,7 @@ mod tests {
         let config = HcaEncoderConfig::new(44100, 1).with_encryption(key);
         let mut encoder = HcaEncoder::new(config).unwrap();
 
-        let samples: Vec<f32> = (0..HCA_SAMPLES_PER_FRAME * 2)
-            .map(|i| (2.0 * PI * 330.0 * i as f32 / 44100.0).sin() * 0.4)
-            .collect();
+        let samples: Vec<f32> = (0..HCA_SAMPLES_PER_FRAME * 2).map(|i| (2.0 * PI * 330.0 * i as f32 / 44100.0).sin() * 0.4).collect();
 
         let mut output = std::io::Cursor::new(Vec::new());
         encoder.encode(&samples, &mut output).unwrap();
@@ -1433,9 +1232,7 @@ mod tests {
         let multiplier = ((subkey as u64) << 16) | ((!subkey as u64).wrapping_add(2));
         let effective = keycode.wrapping_mul(multiplier);
 
-        let samples: Vec<f32> = (0..HCA_SAMPLES_PER_FRAME * 2)
-            .map(|i| (2.0 * PI * 440.0 * i as f32 / 44100.0).sin() * 0.3)
-            .collect();
+        let samples: Vec<f32> = (0..HCA_SAMPLES_PER_FRAME * 2).map(|i| (2.0 * PI * 440.0 * i as f32 / 44100.0).sin() * 0.3).collect();
 
         let encrypted = enc(&samples, Some(effective));
         assert_eq!(encrypted[0], 0xC8); // encrypted HCA magic (high bit set)
@@ -1446,27 +1243,17 @@ mod tests {
 
         assert!(!decrypted.is_empty());
         assert_eq!(plain.len(), decrypted.len());
-        let max_diff = plain
-            .iter()
-            .zip(&decrypted)
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0f32, f32::max);
+        let max_diff = plain.iter().zip(&decrypted).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         assert!(max_diff == 0.0, "keycode+subkey must recover identical PCM");
     }
 
     #[test]
     fn test_encode_wav_formats_and_invalid_inputs() {
-        assert!(matches!(
-            encode_wav_to_hca(&[], &mut std::io::Cursor::new(Vec::new()), None),
-            Err(HcaEncoderError::NoSamples)
-        ));
+        assert!(matches!(encode_wav_to_hca(&[], &mut std::io::Cursor::new(Vec::new()), None), Err(HcaEncoderError::NoSamples)));
 
         let mut no_data = make_test_wav(16);
         no_data.truncate(no_data.len() - 12);
-        assert!(matches!(
-            encode_wav_to_hca(&no_data, &mut std::io::Cursor::new(Vec::new()), None),
-            Err(HcaEncoderError::NoSamples)
-        ));
+        assert!(matches!(encode_wav_to_hca(&no_data, &mut std::io::Cursor::new(Vec::new()), None), Err(HcaEncoderError::NoSamples)));
 
         for bits in [8, 16, 24, 32] {
             let wav = make_test_wav(bits);

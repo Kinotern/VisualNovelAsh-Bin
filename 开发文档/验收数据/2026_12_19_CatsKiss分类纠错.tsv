@@ -1,0 +1,1243 @@
+shelf	group	name
+Sprite	Maid	m01
+Sprite	Maid	m02
+Sprite	Maid	m03
+Sprite	Maid	m04
+Sprite	Maid	m05
+Sprite	Maid	m06
+Sprite	Suzu	s11111
+Sprite	Suzu	s11111
+Sprite	Suzu	s11111
+Sprite	Suzu	s11211
+Sprite	Suzu	s11211
+Sprite	Suzu	s11211
+Sprite	Suzu	s11351
+Sprite	Suzu	s11351
+Sprite	Suzu	s11351
+Sprite	Suzu	s11361
+Sprite	Suzu	s11361
+Sprite	Suzu	s11361
+Sprite	Suzu	s11371
+Sprite	Suzu	s11371
+Sprite	Suzu	s11371
+Sprite	Suzu	s11611
+Sprite	Suzu	s11611
+Sprite	Suzu	s11611
+Sprite	Suzu	s11612
+Sprite	Suzu	s11612
+Sprite	Suzu	s11612
+Sprite	Suzu	s12103
+Sprite	Suzu	s12103
+Sprite	Suzu	s12103
+Sprite	Suzu	s12151
+Sprite	Suzu	s12151
+Sprite	Suzu	s12151
+Sprite	Suzu	s12152
+Sprite	Suzu	s12152
+Sprite	Suzu	s12152
+Sprite	Suzu	s12171
+Sprite	Suzu	s12171
+Sprite	Suzu	s12171
+Sprite	Suzu	s12172
+Sprite	Suzu	s12172
+Sprite	Suzu	s12172
+Sprite	Suzu	s13132
+Sprite	Suzu	s13132
+Sprite	Suzu	s13132
+Sprite	Suzu	s13381
+Sprite	Suzu	s13381
+Sprite	Suzu	s13381
+Sprite	Suzu	s13482
+Sprite	Suzu	s13482
+Sprite	Suzu	s13482
+Sprite	Suzu	s14111
+Sprite	Suzu	s14111
+Sprite	Suzu	s14111
+Sprite	Suzu	s14131
+Sprite	Suzu	s14131
+Sprite	Suzu	s14131
+Sprite	Suzu	s14492
+Sprite	Suzu	s14492
+Sprite	Suzu	s14492
+Sprite	Suzu	s15111
+Sprite	Suzu	s15111
+Sprite	Suzu	s15111
+Sprite	Suzu	s15161
+Sprite	Suzu	s15161
+Sprite	Suzu	s15161
+Sprite	Suzu	s15162
+Sprite	Suzu	s15162
+Sprite	Suzu	s15162
+Sprite	Suzu	s15181
+Sprite	Suzu	s15181
+Sprite	Suzu	s15181
+Sprite	Suzu	s15182
+Sprite	Suzu	s15182
+Sprite	Suzu	s15182
+Sprite	Suzu	s15361
+Sprite	Suzu	s15361
+Sprite	Suzu	s15361
+Sprite	Suzu	s15452
+Sprite	Suzu	s15452
+Sprite	Suzu	s15452
+Sprite	Suzu	s15461
+Sprite	Suzu	s15461
+Sprite	Suzu	s15461
+Sprite	Suzu	s15462
+Sprite	Suzu	s15462
+Sprite	Suzu	s15462
+Sprite	Suzu	s15472
+Sprite	Suzu	s15472
+Sprite	Suzu	s15472
+Sprite	Suzu	s15481
+Sprite	Suzu	s15481
+Sprite	Suzu	s15481
+Sprite	Suzu	s21111
+Sprite	Suzu	s21111
+Sprite	Suzu	s21111
+Sprite	Suzu	s21211
+Sprite	Suzu	s21211
+Sprite	Suzu	s21211
+Sprite	Suzu	s21351
+Sprite	Suzu	s21351
+Sprite	Suzu	s21351
+Sprite	Suzu	s21361
+Sprite	Suzu	s21361
+Sprite	Suzu	s21361
+Sprite	Suzu	s21371
+Sprite	Suzu	s21371
+Sprite	Suzu	s21371
+Sprite	Suzu	s21611
+Sprite	Suzu	s21611
+Sprite	Suzu	s21611
+Sprite	Suzu	s21612
+Sprite	Suzu	s21612
+Sprite	Suzu	s21612
+Sprite	Suzu	s22103
+Sprite	Suzu	s22103
+Sprite	Suzu	s22103
+Sprite	Suzu	s22151
+Sprite	Suzu	s22151
+Sprite	Suzu	s22151
+Sprite	Suzu	s22152
+Sprite	Suzu	s22152
+Sprite	Suzu	s22152
+Sprite	Suzu	s22171
+Sprite	Suzu	s22171
+Sprite	Suzu	s22171
+Sprite	Suzu	s22172
+Sprite	Suzu	s22172
+Sprite	Suzu	s22172
+Sprite	Suzu	s23132
+Sprite	Suzu	s23132
+Sprite	Suzu	s23132
+Sprite	Suzu	s23381
+Sprite	Suzu	s23381
+Sprite	Suzu	s23381
+Sprite	Suzu	s23482
+Sprite	Suzu	s23482
+Sprite	Suzu	s23482
+Sprite	Suzu	s24111
+Sprite	Suzu	s24111
+Sprite	Suzu	s24111
+Sprite	Suzu	s24131
+Sprite	Suzu	s24131
+Sprite	Suzu	s24131
+Sprite	Suzu	s24492
+Sprite	Suzu	s24492
+Sprite	Suzu	s24492
+Sprite	Suzu	s25111
+Sprite	Suzu	s25111
+Sprite	Suzu	s25111
+Sprite	Suzu	s25161
+Sprite	Suzu	s25161
+Sprite	Suzu	s25161
+Sprite	Suzu	s25162
+Sprite	Suzu	s25162
+Sprite	Suzu	s25162
+Sprite	Suzu	s25181
+Sprite	Suzu	s25181
+Sprite	Suzu	s25181
+Sprite	Suzu	s25182
+Sprite	Suzu	s25182
+Sprite	Suzu	s25182
+Sprite	Suzu	s25361
+Sprite	Suzu	s25361
+Sprite	Suzu	s25361
+Sprite	Suzu	s25452
+Sprite	Suzu	s25452
+Sprite	Suzu	s25452
+Sprite	Suzu	s25461
+Sprite	Suzu	s25461
+Sprite	Suzu	s25461
+Sprite	Suzu	s25462
+Sprite	Suzu	s25462
+Sprite	Suzu	s25462
+Sprite	Suzu	s25472
+Sprite	Suzu	s25472
+Sprite	Suzu	s25472
+Sprite	Suzu	s25481
+Sprite	Suzu	s25481
+Sprite	Suzu	s25481
+Cg	AC05	ac05a
+Cg	AC05	ac05b
+Cg	AC05	ac05b2
+Cg	AC05	ac05c
+Cg	AC05	ac05d
+Cg	AC05	ac05d2
+Cg	AC05	ac05e
+Cg	AC05	ac05f
+Cg	AC05	ac05g
+Cg	AC05	ac05h
+Cg	AC05	ac05i
+Cg	AC05	ac05j
+Cg	AC07	ac07
+Cg	AC07	ac07a
+Cg	AC07	ac07b
+Cg	AC07	ac07c
+Cg	AC07	ac07d
+Cg	AC07	ac07e
+Cg	AC08	ac08-a1
+Cg	AC08	ac08-a2
+Cg	AC08	ac08-a3
+Cg	AC08	ac08-a4
+Cg	AC08	ac08-a5
+Cg	AC08	ac08-a6
+Cg	AC08	ac08-a7
+Cg	AC08	ac08-b1
+Cg	AC08	ac08-b2
+Cg	AC08	ac08-b3
+Cg	AC08	ac08-b4
+Cg	AC08	ac08-b5
+Cg	AC08	ac08-b6
+Cg	AC08	ac08-b7
+Cg	AC08	ac08-c1
+Cg	AC08	ac08-c10
+Cg	AC08	ac08-c2
+Cg	AC08	ac08-c3
+Cg	AC08	ac08-c4
+Cg	AC08	ac08-c5
+Cg	AC08	ac08-c6
+Cg	AC08	ac08-c7
+Cg	AC08	ac08-c8
+Cg	AC08	ac08-c9
+Cg	AC08	ac08-o1
+Cg	AC08	ac08-o2
+Cg	AC08	ac08-o3
+Cg	AC08	ac08-o4
+Cg	AC08	ac08-o5
+Cg	AC08	ac08-o6
+Cg	AC09	ac09a
+Cg	AC09	ac09a2
+Cg	AC09	ac09b
+Cg	AC09	ac09c
+Cg	AC09	ac09d
+Cg	AC09	ac09e
+Cg	AC09	ac09f
+Cg	AC09	ac09f2
+Cg	AC09	ac09g
+Cg	AC09	ac09g2
+Cg	AC09	ac09h
+Cg	AC09	ac09i
+Cg	AC09	ac09i2
+Cg	AC09	ac09j
+Cg	AC09	ac09j2
+Cg	AC10	ac10a
+Cg	AC10	ac10a
+Cg	AC10	ac10a
+Cg	AC10	ac10b
+Cg	AC10	ac10c
+Cg	AC10	ac10d
+Cg	AC10	ac10e
+Cg	AC10	ac10f
+Cg	AC10	ac10g
+Cg	AC10	ac10h
+Cg	AC10	ac10i
+Cg	AC10	ac10j
+Cg	AC10	ac10k
+Cg	AC10	ac10l
+Cg	AC14	ac14a1
+Cg	AC14	ac14a2
+Cg	AC14	ac14a3
+Cg	AC14	ac14b1
+Cg	AC14	ac14b2
+Cg	AC14	ac14b3
+Cg	AC15	ac15-112ba
+Cg	AC15	ac15-125db
+Cg	AC15	ac15-127ab
+Cg	AC15	ac15-134ca
+Cg	AC15	ac15-135ba
+Cg	AC15	ac15-137ab
+Cg	AC15	ac15-152aa
+Cg	AC15	ac15-152cb
+Cg	AC15	ac15-152da
+Cg	AC15	ac15-154aa
+Cg	AC15	ac15-211ca
+Cg	AC15	ac15-213ca
+Cg	AC15	ac15-222ca
+Cg	AC15	ac15-223aa
+Cg	AC15	ac15-223ca
+Cg	AC15	ac15-225ca
+Cg	AC15	ac15-225da
+Cg	AC15	ac15-227ca
+Cg	AC15	ac15-231aa
+Cg	AC15	ac15-233db
+Cg	AC15	ac15-237ca
+Cg	AC15	ac15-237da
+Cg	AC15	ac15-243ca
+Cg	AC15	ac15-243da
+Cg	AC15	ac15-244ab
+Cg	AC15	ac15-244db
+Cg	AC15	ac15-255ca
+Cg	AC15	ac15-264ca
+Cg	AC15	ac15-264da
+Cg	AC15	ac15-265ba
+Cg	AC15	ac15-265ca
+Cg	AC15	ac15-266ca
+Cg	AC15	ac15-267cb
+Cg	AC15	ac15-267db
+Cg	CG01	cg01145a
+Cg	CG01	cg01151a
+Cg	CG01	cg01214a
+Cg	CG01	cg01231b
+Cg	CG01	cg01236c
+Cg	CG01	cg01242a
+Cg	CG01	cg01242c
+Cg	CG01	cg01243a
+Cg	CG01	cg01243c
+Cg	CG01	cg01244b
+Cg	CG01	cg01254b
+Cg	CG01	cg01254c
+Cg	CG01	cg01362g
+Cg	CG01	cg01412g
+Cg	CG01	cg01414c
+Cg	CG01	cg01414e
+Cg	CG01	cg01414f
+Cg	CG01	cg01423c
+Cg	CG01	cg01436f
+Cg	CG01	cg01436g
+Cg	CG01	cg01436i
+Cg	CG01	cg01443b
+Cg	CG01	cg01443g
+Cg	CG01	cg01446i
+Cg	CG01	cg01452g
+Cg	CG01	cg01455d
+Cg	CG01	cg01455g
+Cg	CG01	cg01463g
+Cg	CG01	cg01465h
+Cg	CG01	cg01531g
+Cg	CG01	cg01535b
+Cg	CG01	cg01535i
+Cg	CG01	cg01552i
+Cg	CG01	cg01555g
+Cg	CG01	cg01555i
+Cg	CG01	cg01565b
+Cg	CG01	cg01565g
+Cg	CG01	cg01622b
+Cg	CG01	cg01643b
+Cg	CG01	cg01652b
+Cg	CG01	cg01a
+Cg	CG01	cg01b
+Cg	CG01	cg01c
+Cg	CG02	cg02a
+Cg	CG02	cg02b
+Cg	CG02	cg02c
+Cg	CG02	cg02s
+Cg	CG03	cg03
+Cg	CG03	cg03233z
+Cg	CG03	cg03236d
+Cg	CG03	cg03242d
+Cg	CG03	cg03243z
+Cg	CG03	cg03245d
+Cg	CG03	cg03253z
+Cg	CG03	cg03285a
+Cg	CG03	cg03336a
+Cg	CG03	cg03336c
+Cg	CG03	cg03366b
+Cg	CG03	cg03423a
+Cg	CG03	cg03434a
+Cg	CG03	cg03444b
+Cg	CG03	cg03451d
+Cg	CG03	cg03454d
+Cg	CG03	cg03455c
+Cg	CG03	cg03465d
+Cg	CG03	cg03466d
+Cg	CG03	cg03515d
+Cg	CG03	cg03535b
+Cg	CG03	cg03535c
+Cg	CG03	cg03565d
+Cg	CG04	cg04
+Cg	CG04	cg04112a
+Cg	CG04	cg04112b
+Cg	CG04	cg04121b
+Cg	CG04	cg04124e
+Cg	CG04	cg04124f
+Cg	CG04	cg04151d
+Cg	CG04	cg04152c
+Cg	CG04	cg04153b
+Cg	CG04	cg04153c
+Cg	CG04	cg04231b
+Cg	CG04	cg04234e
+Cg	CG04	cg04253c
+Cg	CG04	cg04253e
+Cg	CG04	cg04255c
+Cg	CG04	cg04345e
+Cg	CG04	cg04422b
+Cg	CG04	cg04424c
+Cg	CG04	cg04521e
+Cg	CG04	cg04552c
+Cg	CG04	cg04621b
+Cg	CG04	cg04621c
+Cg	CG04	cg04653e
+Cg	CG04	cg04721e
+Cg	CG04	cg04734c
+Cg	CG04	cg04745b
+Cg	CG04	cg04755e
+Cg	CG11	cg11122b
+Cg	CG11	cg11122bs
+Cg	CG11	cg11122bu
+Cg	CG11	cg11122bus
+Cg	CG11	cg11123b
+Cg	CG11	cg11123bs
+Cg	CG11	cg11123bu
+Cg	CG11	cg11212b
+Cg	CG11	cg11212bus
+Cg	CG11	cg11222bs
+Cg	CG11	cg11222bu
+Cg	CG11	cg11222bus
+Cg	CG11	cg11322b
+Cg	CG11	cg11322bs
+Cg	CG11	cg11413bs
+Cg	CG11	cg11414bus
+Cg	CG11	cg11421b
+Cg	CG11	cg11421bus
+Cg	CG11	cg11423b
+Cg	CG11	cg11423bs
+Cg	CG11	cg11423bu
+Cg	CG11	cg11515bs
+Cg	CG11	cg11521b
+Cg	CG11	cg11521bs
+Cg	CG11	cg11521bu
+Cg	CG11	cg11521bus
+Cg	CG11	cg11522b
+Cg	CG11	cg11522bs
+Cg	CG11	cg11522bu
+Cg	CG11	cg11522bus
+Cg	CG11	cg11523b
+Cg	CG11	cg11523bs
+Cg	CG11	cg11523bu
+Cg	CG11	cg11523bus
+Cg	CG11	cg11a
+Cg	CG11	cg11b
+Cg	CG11	cg11c
+Cg	CG11	cg11d
+Cg	CG12	cg12a
+Cg	CG12	cg12b
+Cg	CG12	cg12c
+Cg	CG14	cg14a1a
+Cg	CG14	cg14a1b
+Cg	CG14	cg14a2a
+Cg	CG14	cg14a2b
+Cg	CG14	cg14a3a
+Cg	CG14	cg14b1a
+Cg	CG14	cg14b1b
+Cg	CG14	cg14b1b-2
+Cg	CG14	cg14b2a
+Cg	CG14	cg14b2b
+Cg	CG14	cg14b3a
+Other	Sprite · resources.assets	messagewindow
+Other	Sprite · resources.assets	bar_01
+Other	Sprite · resources.assets	bar_02
+Other	Sprite · resources.assets	icon_000
+Other	Sprite · resources.assets	icon_001
+Other	Sprite · resources.assets	number0
+Other	Sprite · resources.assets	number1
+Other	Sprite · resources.assets	number2
+Other	Sprite · resources.assets	number3
+Other	Sprite · resources.assets	number4
+Other	Sprite · resources.assets	number5
+Other	Sprite · resources.assets	number6
+Other	Sprite · resources.assets	number7
+Other	Sprite · resources.assets	number8
+Other	Sprite · resources.assets	number9
+Other	Sprite · resources.assets	store_btna_c
+Other	Sprite · resources.assets	store_btna_n
+Other	Sprite · resources.assets	store_btnb_c
+Other	Sprite · resources.assets	store_btnb_f
+Other	Sprite · resources.assets	store_btnb_n
+Other	Sprite · resources.assets	store_btnc_c
+Other	Sprite · resources.assets	store_btnc_f
+Other	Sprite · resources.assets	store_btnc_n
+Other	Sprite · sharedassets0.assets	14-確認視窗
+Other	Sprite · sharedassets0.assets	allowup
+Other	Sprite · sharedassets0.assets	background
+Other	Sprite · sharedassets0.assets	btn01_c
+Other	Sprite · sharedassets0.assets	btn01_f
+Other	Sprite · sharedassets0.assets	btn01_n
+Other	Sprite · sharedassets0.assets	closeicon
+Other	Sprite · sharedassets0.assets	narrator_logo
+Other	Sprite · sharedassets0.assets	sleep01cat1
+Other	Sprite · sharedassets0.assets	soundicon
+Other	Sprite · sharedassets0.assets	systembuttonss
+Other	Sprite · sharedassets0.assets	uisprite
+Other	Sprite · sharedassets0.assets	c_01
+Other	Sprite · sharedassets0.assets	c_l01
+Other	Sprite · sharedassets0.assets	c_l02
+Other	Sprite · sharedassets0.assets	c_btn01_c
+Other	Sprite · sharedassets0.assets	c_btn01_n
+Other	Sprite · sharedassets0.assets	c_btn02_c
+Other	Sprite · sharedassets0.assets	c_btn02_f
+Other	Sprite · sharedassets0.assets	c_btn02_n
+Other	Sprite · sharedassets0.assets	calendar
+Other	Sprite · sharedassets0.assets	icon_01
+Other	Sprite · sharedassets0.assets	icon_02
+Other	Sprite · sharedassets0.assets	icon_03
+Other	Sprite · sharedassets0.assets	icon_04
+Other	Sprite · sharedassets0.assets	icon_05
+Other	Sprite · sharedassets0.assets	icon_06
+Other	Sprite · sharedassets0.assets	sleep1
+Other	Sprite · sharedassets0.assets	sleep2
+Other	Sprite · sharedassets0.assets	talk_00
+Other	Sprite · sharedassets0.assets	top_btn_c
+Other	Sprite · sharedassets0.assets	top_btn_f
+Other	Sprite · sharedassets0.assets	top_btn_n
+Other	Sprite · sharedassets0.assets	top_win
+Other	Sprite · sharedassets0.assets	white
+Other	Sprite · sharedassets0.assets	window_savedata
+Other	Sprite · sharedassets0.assets	xbtn_c
+Other	Sprite · sharedassets0.assets	xbtn_f
+Other	Sprite · sharedassets0.assets	xbtn_n
+Other	Sprite · sharedassets1.assets	btn_m_f
+Other	Sprite · sharedassets1.assets	btn_m_n
+Other	Sprite · sharedassets1.assets	m_01
+Other	Sprite · sharedassets1.assets	m_02
+Other	Sprite · sharedassets1.assets	m_03
+Other	Sprite · sharedassets1.assets	m_04
+Other	Sprite · sharedassets1.assets	m_05
+Other	Sprite · sharedassets1.assets	m_06
+Other	Sprite · sharedassets1.assets	m_07
+Other	Sprite · sharedassets1.assets	m_08
+Other	Sprite · sharedassets1.assets	save01_c
+Other	Sprite · sharedassets1.assets	save01_f
+Other	Sprite · sharedassets1.assets	save01_n
+Other	Sprite · sharedassets1.assets	top_bg
+Other	Sprite · sharedassets3.assets	btn01_disabled
+Other	Sprite · sharedassets3.assets	btn02_c_l
+Other	Sprite · sharedassets3.assets	btn02_c_r
+Other	Sprite · sharedassets3.assets	btn02_f_l
+Other	Sprite · sharedassets3.assets	btn02_f_r
+Other	Sprite · sharedassets3.assets	btn02_n_l
+Other	Sprite · sharedassets3.assets	btn02_n_r
+Other	Sprite · sharedassets3.assets	uimask
+Other	Sprite · sharedassets3.assets	bg
+Other	Sprite · sharedassets3.assets	bg2
+Other	Sprite · sharedassets3.assets	btn_back_c
+Other	Sprite · sharedassets3.assets	btn_back_f
+Other	Sprite · sharedassets3.assets	btn_back_n
+Other	Sprite · sharedassets3.assets	btn_close_c
+Other	Sprite · sharedassets3.assets	btn_close_f
+Other	Sprite · sharedassets3.assets	btn_close_n
+Other	Sprite · sharedassets3.assets	btn_tool_c
+Other	Sprite · sharedassets3.assets	btn_tool_f
+Other	Sprite · sharedassets3.assets	btn_tool_n
+Other	Sprite · sharedassets3.assets	coin
+Other	Sprite · sharedassets3.assets	coin_bg
+Other	Sprite · sharedassets3.assets	icon_002
+Other	Sprite · sharedassets3.assets	store_bar01
+Other	Sprite · sharedassets3.assets	time01
+Other	Sprite · sharedassets3.assets	time02
+Other	Sprite · sharedassets3.assets	time03
+Other	Sprite · sharedassets3.assets	top02_
+Other	Sprite · sharedassets3.assets	w_bg01
+Other	Sprite · sharedassets3.assets	w_bg02
+Other	Sprite · sharedassets3.assets	win_bg
+Other	Sprite · sharedassets4.assets	circlemask
+Other	Sprite · sharedassets4.assets	h_backbtn_n
+Other	Sprite · sharedassets4.assets	h_boy_bar02
+Other	Sprite · sharedassets4.assets	h_btn01_c
+Other	Sprite · sharedassets4.assets	h_btn01_f
+Other	Sprite · sharedassets4.assets	h_btn01_n
+Other	Sprite · sharedassets4.assets	h_btnbk
+Other	Sprite · sharedassets4.assets	h_girl_bar01
+Other	Sprite · sharedassets4.assets	h_girl_bar02
+Other	Sprite · sharedassets4.assets	h_icon01
+Other	Sprite · sharedassets4.assets	h_icon02
+Other	Sprite · sharedassets4.assets	h_icon03
+Other	Sprite · sharedassets4.assets	h_toolbtn01_c
+Other	Sprite · sharedassets4.assets	h_toolbtn01_f
+Other	Sprite · sharedassets4.assets	h_toolbtn01_n
+Other	Sprite · sharedassets4.assets	h_toolbtn02_c
+Other	Sprite · sharedassets4.assets	h_toolbtn02_f
+Other	Sprite · sharedassets4.assets	h_toolbtn02_n
+Other	Sprite · sharedassets4.assets	h_toolbtn03_c
+Other	Sprite · sharedassets4.assets	h_toolbtn03_f
+Other	Sprite · sharedassets4.assets	h_toolbtn03_n
+Other	Sprite · sharedassets4.assets	h_toolbtn_on
+Other	Sprite · sharedassets4.assets	h_window
+Other	Sprite · sharedassets4.assets	h_z01
+Other	Sprite · sharedassets4.assets	h_z02
+Other	Sprite · sharedassets4.assets	h_z03
+Other	Texture2D · resources.assets	messagewindow
+Other	Texture2D · resources.assets	bar_01
+Other	Texture2D · resources.assets	bar_02
+Other	Texture2D · resources.assets	hand
+Other	Texture2D · resources.assets	icon_000
+Other	Texture2D · resources.assets	icon_001
+Other	Texture2D · resources.assets	m02
+Other	Texture2D · resources.assets	number0
+Other	Texture2D · resources.assets	number1
+Other	Texture2D · resources.assets	number2
+Other	Texture2D · resources.assets	number3
+Other	Texture2D · resources.assets	number4
+Other	Texture2D · resources.assets	number5
+Other	Texture2D · resources.assets	number6
+Other	Texture2D · resources.assets	number7
+Other	Texture2D · resources.assets	number8
+Other	Texture2D · resources.assets	number9
+Other	Texture2D · resources.assets	store_btna_c
+Other	Texture2D · resources.assets	store_btna_n
+Other	Texture2D · resources.assets	store_btnb_c
+Other	Texture2D · resources.assets	store_btnb_f
+Other	Texture2D · resources.assets	store_btnb_n
+Other	Texture2D · resources.assets	store_btnc_c
+Other	Texture2D · resources.assets	store_btnc_f
+Other	Texture2D · resources.assets	store_btnc_n
+Other	Texture2D · sharedassets0.assets	14-確認視窗
+Other	Texture2D · sharedassets0.assets	allowup
+Other	Texture2D · sharedassets0.assets	background
+Other	Texture2D · sharedassets0.assets	btn01_c
+Other	Texture2D · sharedassets0.assets	btn01_f
+Other	Texture2D · sharedassets0.assets	btn01_n
+Other	Texture2D · sharedassets0.assets	closeicon
+Other	Texture2D · sharedassets0.assets	narrator_logo
+Other	Texture2D · sharedassets0.assets	sleep01cat1
+Other	Texture2D · sharedassets0.assets	soundicon
+Other	Texture2D · sharedassets0.assets	systembuttonss
+Other	Texture2D · sharedassets0.assets	uisprite
+Other	Texture2D · sharedassets0.assets	c_01
+Other	Texture2D · sharedassets0.assets	c_l01
+Other	Texture2D · sharedassets0.assets	c_l02
+Other	Texture2D · sharedassets0.assets	c_btn01_c
+Other	Texture2D · sharedassets0.assets	c_btn01_n
+Other	Texture2D · sharedassets0.assets	c_btn02_c
+Other	Texture2D · sharedassets0.assets	c_btn02_f
+Other	Texture2D · sharedassets0.assets	c_btn02_n
+Other	Texture2D · sharedassets0.assets	calendar
+Other	Texture2D · sharedassets0.assets	icon_01
+Other	Texture2D · sharedassets0.assets	icon_02
+Other	Texture2D · sharedassets0.assets	icon_03
+Other	Texture2D · sharedassets0.assets	icon_04
+Other	Texture2D · sharedassets0.assets	icon_05
+Other	Texture2D · sharedassets0.assets	icon_06
+Other	Texture2D · sharedassets0.assets	rule1
+Other	Texture2D · sharedassets0.assets	rule10
+Other	Texture2D · sharedassets0.assets	rule11
+Other	Texture2D · sharedassets0.assets	rule12
+Other	Texture2D · sharedassets0.assets	rule13
+Other	Texture2D · sharedassets0.assets	rule16
+Other	Texture2D · sharedassets0.assets	rule17
+Other	Texture2D · sharedassets0.assets	rule18
+Other	Texture2D · sharedassets0.assets	rule19
+Other	Texture2D · sharedassets0.assets	rule2
+Other	Texture2D · sharedassets0.assets	rule20
+Other	Texture2D · sharedassets0.assets	rule21
+Other	Texture2D · sharedassets0.assets	rule22
+Other	Texture2D · sharedassets0.assets	rule3
+Other	Texture2D · sharedassets0.assets	rule4
+Other	Texture2D · sharedassets0.assets	rule5
+Other	Texture2D · sharedassets0.assets	rule6
+Other	Texture2D · sharedassets0.assets	rule7
+Other	Texture2D · sharedassets0.assets	rule8
+Other	Texture2D · sharedassets0.assets	rule9
+Other	Texture2D · sharedassets0.assets	sleep1
+Other	Texture2D · sharedassets0.assets	sleep2
+Other	Texture2D · sharedassets0.assets	talk_00
+Other	Texture2D · sharedassets0.assets	top_btn_c
+Other	Texture2D · sharedassets0.assets	top_btn_f
+Other	Texture2D · sharedassets0.assets	top_btn_n
+Other	Texture2D · sharedassets0.assets	top_win
+Other	Texture2D · sharedassets0.assets	white
+Other	Texture2D · sharedassets0.assets	window_savedata
+Other	Texture2D · sharedassets0.assets	xbtn_c
+Other	Texture2D · sharedassets0.assets	xbtn_f
+Other	Texture2D · sharedassets0.assets	xbtn_n
+Other	Texture2D · sharedassets1.assets	btn_m_f
+Other	Texture2D · sharedassets1.assets	btn_m_n
+Other	Texture2D · sharedassets1.assets	m_01
+Other	Texture2D · sharedassets1.assets	m_02
+Other	Texture2D · sharedassets1.assets	m_03
+Other	Texture2D · sharedassets1.assets	m_04
+Other	Texture2D · sharedassets1.assets	m_05
+Other	Texture2D · sharedassets1.assets	m_06
+Other	Texture2D · sharedassets1.assets	m_07
+Other	Texture2D · sharedassets1.assets	m_08
+Other	Texture2D · sharedassets1.assets	save01_c
+Other	Texture2D · sharedassets1.assets	save01_f
+Other	Texture2D · sharedassets1.assets	save01_n
+Other	Texture2D · sharedassets1.assets	top_bg
+Other	Texture2D · sharedassets3.assets	btn01_disabled
+Other	Texture2D · sharedassets3.assets	btn02_c_l
+Other	Texture2D · sharedassets3.assets	btn02_c_r
+Other	Texture2D · sharedassets3.assets	btn02_f_l
+Other	Texture2D · sharedassets3.assets	btn02_f_r
+Other	Texture2D · sharedassets3.assets	btn02_n_l
+Other	Texture2D · sharedassets3.assets	btn02_n_r
+Other	Texture2D · sharedassets3.assets	uimask
+Other	Texture2D · sharedassets3.assets	bg
+Other	Texture2D · sharedassets3.assets	bg2
+Other	Texture2D · sharedassets3.assets	btn_back_c
+Other	Texture2D · sharedassets3.assets	btn_back_f
+Other	Texture2D · sharedassets3.assets	btn_back_n
+Other	Texture2D · sharedassets3.assets	btn_close_c
+Other	Texture2D · sharedassets3.assets	btn_close_f
+Other	Texture2D · sharedassets3.assets	btn_close_n
+Other	Texture2D · sharedassets3.assets	btn_tool_c
+Other	Texture2D · sharedassets3.assets	btn_tool_f
+Other	Texture2D · sharedassets3.assets	btn_tool_n
+Other	Texture2D · sharedassets3.assets	coin
+Other	Texture2D · sharedassets3.assets	coin_bg
+Other	Texture2D · sharedassets3.assets	icon_002
+Other	Texture2D · sharedassets3.assets	store_bar01
+Other	Texture2D · sharedassets3.assets	talk
+Other	Texture2D · sharedassets3.assets	time01
+Other	Texture2D · sharedassets3.assets	time02
+Other	Texture2D · sharedassets3.assets	time03
+Other	Texture2D · sharedassets3.assets	top02_
+Other	Texture2D · sharedassets3.assets	w_bg01
+Other	Texture2D · sharedassets3.assets	w_bg02
+Other	Texture2D · sharedassets3.assets	win_bg
+Other	Texture2D · sharedassets4.assets	circlemask
+Other	Texture2D · sharedassets4.assets	h_backbtn_n
+Other	Texture2D · sharedassets4.assets	h_boy_bar02
+Other	Texture2D · sharedassets4.assets	h_btn01_c
+Other	Texture2D · sharedassets4.assets	h_btn01_f
+Other	Texture2D · sharedassets4.assets	h_btn01_n
+Other	Texture2D · sharedassets4.assets	h_btnbk
+Other	Texture2D · sharedassets4.assets	h_girl_bar01
+Other	Texture2D · sharedassets4.assets	h_girl_bar02
+Other	Texture2D · sharedassets4.assets	h_icon01
+Other	Texture2D · sharedassets4.assets	h_icon02
+Other	Texture2D · sharedassets4.assets	h_icon03
+Other	Texture2D · sharedassets4.assets	h_toolbtn01_c
+Other	Texture2D · sharedassets4.assets	h_toolbtn01_f
+Other	Texture2D · sharedassets4.assets	h_toolbtn01_n
+Other	Texture2D · sharedassets4.assets	h_toolbtn02_c
+Other	Texture2D · sharedassets4.assets	h_toolbtn02_f
+Other	Texture2D · sharedassets4.assets	h_toolbtn02_n
+Other	Texture2D · sharedassets4.assets	h_toolbtn03_c
+Other	Texture2D · sharedassets4.assets	h_toolbtn03_f
+Other	Texture2D · sharedassets4.assets	h_toolbtn03_n
+Other	Texture2D · sharedassets4.assets	h_toolbtn_on
+Other	Texture2D · sharedassets4.assets	h_window
+Other	Texture2D · sharedassets4.assets	h_z01
+Other	Texture2D · sharedassets4.assets	h_z02
+Other	Texture2D · sharedassets4.assets	h_z03
+Other	Backgrounds	01
+Other	Backgrounds	01
+Other	Backgrounds	02
+Other	Backgrounds	02
+Other	Backgrounds	03
+Other	Backgrounds	03
+Other	Backgrounds	ac06a
+Other	Backgrounds	ac06ah
+Other	Backgrounds	ac06b
+Other	Backgrounds	ac06bh
+Other	Backgrounds	ac06c
+Other	Backgrounds	ac06d
+Other	Backgrounds	ac06e
+Other	Backgrounds	ac06eh
+Other	Backgrounds	ac06f
+Other	Backgrounds	ac06fh
+Other	Backgrounds	ac06g
+Other	Backgrounds	ac06gh
+Other	Backgrounds	ac06h
+Other	Backgrounds	ac06i
+Other	Backgrounds	bg00
+Other	Backgrounds	bg01a
+Other	Backgrounds	bg01b
+Other	Backgrounds	bg01b
+Other	Backgrounds	bg01b
+Other	Backgrounds	bg01c
+Other	Backgrounds	bg01c
+Other	Backgrounds	bg01c
+Other	Backgrounds	bg01d
+Other	Backgrounds	bg01d
+Other	Backgrounds	bg01d
+Other	Backgrounds	bg02a
+Other	Backgrounds	bg02b
+Other	Backgrounds	bg03a
+Other	Backgrounds	bg03b
+Other	Backgrounds	bg03c
+Other	Backgrounds	bg04a
+Other	Backgrounds	bg04b
+Other	Backgrounds	bg04c
+Other	Backgrounds	bg04r
+Other	Backgrounds	bg05a
+Other	Backgrounds	bg05b
+Other	Backgrounds	bg05r
+Other	Backgrounds	bg06a
+Other	Backgrounds	bk
+Other	Backgrounds	bgred
+Other	Backgrounds	a_cat
+Other	Backgrounds	a_cat
+Other	Backgrounds	a_cat
+Other	Backgrounds	a_cat
+Other	Backgrounds	a_nor
+Other	Backgrounds	a_nor
+Other	Backgrounds	a_nor
+Other	Backgrounds	a_nor
+Other	Backgrounds	a_paj
+Other	Backgrounds	a_paj
+Other	Backgrounds	a_paj
+Other	Backgrounds	a_paj
+Other	Backgrounds	b_cat
+Other	Backgrounds	b_cat
+Other	Backgrounds	b_cat
+Other	Backgrounds	b_cat
+Other	Backgrounds	b_nor
+Other	Backgrounds	b_nor
+Other	Backgrounds	b_nor
+Other	Backgrounds	b_nor
+Other	Backgrounds	b_paj
+Other	Backgrounds	b_paj
+Other	Backgrounds	b_paj
+Other	Backgrounds	b_paj
+Other	Backgrounds	c_cat
+Other	Backgrounds	c_cat
+Other	Backgrounds	c_cat
+Other	Backgrounds	c_cat
+Other	Backgrounds	c_normal
+Other	Backgrounds	c_normal
+Other	Backgrounds	c_normal
+Other	Backgrounds	c_normal
+Other	Backgrounds	c_paj
+Other	Backgrounds	c_paj
+Other	Backgrounds	c_paj
+Other	Backgrounds	c_paj
+Other	Backgrounds	d_cat
+Other	Backgrounds	d_cat
+Other	Backgrounds	d_cat
+Other	Backgrounds	d_cat
+Other	Backgrounds	d_normal
+Other	Backgrounds	d_normal
+Other	Backgrounds	d_normal
+Other	Backgrounds	d_normal
+Other	Backgrounds	d_paj
+Other	Backgrounds	d_paj
+Other	Backgrounds	d_paj
+Other	Backgrounds	d_paj
+Other	Backgrounds	t0
+Other	Backgrounds	t0_e
+Other	Backgrounds	t1
+Other	Backgrounds	t1_e
+Other	Backgrounds	t2
+Other	Backgrounds	t2_e
+Other	Backgrounds	t3
+Other	Backgrounds	t3_e
+Other	Backgrounds	t4
+Other	Backgrounds	t4_e
+Other	Backgrounds	zonec1
+Other	Backgrounds	zonec2
+Other	Backgrounds	zonec3
+Other	Backgrounds	住宅區0
+Other	Backgrounds	住宅區0
+Other	Backgrounds	住宅區1
+Other	Backgrounds	住宅區1
+Other	Backgrounds	住宅區2
+Other	Backgrounds	住宅區2
+Other	Backgrounds	商業區0
+Other	Backgrounds	商業區0
+Other	Backgrounds	商業區1
+Other	Backgrounds	商業區1
+Other	Backgrounds	商業區2
+Other	Backgrounds	商業區2
+Other	Backgrounds	學校0
+Other	Backgrounds	學校0
+Other	Backgrounds	學校1
+Other	Backgrounds	學校1
+Other	Backgrounds	學校2
+Other	Backgrounds	學校2
+Other	Backgrounds	新案測試
+Other	Backgrounds	百貨店
+Other	Backgrounds	百貨店
+Other	Backgrounds	跑單-馬路
+Other	Backgrounds	跑單-馬路
+Other	Backgrounds	郊區0
+Other	Backgrounds	郊區0
+Other	Backgrounds	郊區1
+Other	Backgrounds	郊區1
+Other	Backgrounds	郊區2
+Other	Backgrounds	郊區2
+Other	CG parts and unverified assets	ac03f111
+Other	CG parts and unverified assets	ac03f111
+Other	CG parts and unverified assets	ac03f115
+Other	CG parts and unverified assets	ac03f115
+Other	CG parts and unverified assets	ac03f115
+Other	CG parts and unverified assets	ac03f115
+Other	CG parts and unverified assets	ac03f144b
+Other	CG parts and unverified assets	ac03f144b
+Other	CG parts and unverified assets	ac03f144b
+Other	CG parts and unverified assets	ac03f144b
+Other	CG parts and unverified assets	ac03f155b
+Other	CG parts and unverified assets	ac03f155b
+Other	CG parts and unverified assets	ac03f155b
+Other	CG parts and unverified assets	ac03f155b
+Other	CG parts and unverified assets	ac03f165a
+Other	CG parts and unverified assets	ac03f165a
+Other	CG parts and unverified assets	ac03f165a
+Other	CG parts and unverified assets	ac03f165a
+Other	CG parts and unverified assets	ac03f165b
+Other	CG parts and unverified assets	ac03f165b
+Other	CG parts and unverified assets	ac03f165b
+Other	CG parts and unverified assets	ac03f165b
+Other	CG parts and unverified assets	ac03f212
+Other	CG parts and unverified assets	ac03f212
+Other	CG parts and unverified assets	ac03f212
+Other	CG parts and unverified assets	ac03f212
+Other	CG parts and unverified assets	ac03f212a
+Other	CG parts and unverified assets	ac03f212a
+Other	CG parts and unverified assets	ac03f212a
+Other	CG parts and unverified assets	ac03f212a
+Other	CG parts and unverified assets	ac03f245b
+Other	CG parts and unverified assets	ac03f245b
+Other	CG parts and unverified assets	ac03f245b
+Other	CG parts and unverified assets	ac03f245b
+Other	CG parts and unverified assets	ac03f262b
+Other	CG parts and unverified assets	ac03f262b
+Other	CG parts and unverified assets	ac03f262b
+Other	CG parts and unverified assets	ac03f262b
+Other	CG parts and unverified assets	ac03f321a
+Other	CG parts and unverified assets	ac03f321a
+Other	CG parts and unverified assets	ac03f321a
+Other	CG parts and unverified assets	ac03f321a
+Other	CG parts and unverified assets	ac03f336
+Other	CG parts and unverified assets	ac03f336
+Other	CG parts and unverified assets	ac03f336
+Other	CG parts and unverified assets	ac03f336
+Other	CG parts and unverified assets	ac03f344a
+Other	CG parts and unverified assets	ac03f344a
+Other	CG parts and unverified assets	ac03f344a
+Other	CG parts and unverified assets	ac03f344a
+Other	CG parts and unverified assets	ac03f354b
+Other	CG parts and unverified assets	ac03f354b
+Other	CG parts and unverified assets	ac03f354b
+Other	CG parts and unverified assets	ac03f354b
+Other	CG parts and unverified assets	ac03f356a
+Other	CG parts and unverified assets	ac03f356a
+Other	CG parts and unverified assets	ac03f356a
+Other	CG parts and unverified assets	ac03f356a
+Other	CG parts and unverified assets	ac03f364b
+Other	CG parts and unverified assets	ac03f364b
+Other	CG parts and unverified assets	ac03f364b
+Other	CG parts and unverified assets	ac03f364b
+Other	CG parts and unverified assets	ac03f442b
+Other	CG parts and unverified assets	ac03f442b
+Other	CG parts and unverified assets	ac03f442b
+Other	CG parts and unverified assets	ac03f442b
+Other	CG parts and unverified assets	ac03f454b
+Other	CG parts and unverified assets	ac03f454b
+Other	CG parts and unverified assets	ac03f454b
+Other	CG parts and unverified assets	ac03f454b
+Other	CG parts and unverified assets	ac03f474
+Other	CG parts and unverified assets	ac03f474
+Other	CG parts and unverified assets	ac03f474
+Other	CG parts and unverified assets	ac03f474
+Other	CG parts and unverified assets	ac03f474a
+Other	CG parts and unverified assets	ac03f474a
+Other	CG parts and unverified assets	ac03f474a
+Other	CG parts and unverified assets	ac03f474a
+Other	CG parts and unverified assets	ac03f535b
+Other	CG parts and unverified assets	ac03f535b
+Other	CG parts and unverified assets	ac03f535b
+Other	CG parts and unverified assets	ac03f535b
+Other	CG parts and unverified assets	ac03f536
+Other	CG parts and unverified assets	ac03f536
+Other	CG parts and unverified assets	ac03f536
+Other	CG parts and unverified assets	ac03f536
+Other	CG parts and unverified assets	ac03f556
+Other	CG parts and unverified assets	ac03f556
+Other	CG parts and unverified assets	ac03f556
+Other	CG parts and unverified assets	ac03f556
+Other	CG parts and unverified assets	ac03f566
+Other	CG parts and unverified assets	ac03f566
+Other	CG parts and unverified assets	ac03f566
+Other	CG parts and unverified assets	ac03f566
+Other	CG parts and unverified assets	ac03f566b
+Other	CG parts and unverified assets	ac03f566b
+Other	CG parts and unverified assets	ac03f566b
+Other	CG parts and unverified assets	ac03f566b
+Other	CG parts and unverified assets	ac03f575a
+Other	CG parts and unverified assets	ac03f575a
+Other	CG parts and unverified assets	ac03f575a
+Other	CG parts and unverified assets	ac03f575a
+Other	CG parts and unverified assets	ac03f575b
+Other	CG parts and unverified assets	ac03f575b
+Other	CG parts and unverified assets	ac03f575b
+Other	CG parts and unverified assets	ac03f575b
+Other	CG parts and unverified assets	ac03f636
+Other	CG parts and unverified assets	ac03f636
+Other	CG parts and unverified assets	ac03f636
+Other	CG parts and unverified assets	ac03f636
+Other	CG parts and unverified assets	ac03f636a
+Other	CG parts and unverified assets	ac03f636a
+Other	CG parts and unverified assets	ac03f636a
+Other	CG parts and unverified assets	ac03f636a
+Other	CG parts and unverified assets	ac03f643a
+Other	CG parts and unverified assets	ac03f643a
+Other	CG parts and unverified assets	ac03f643a
+Other	CG parts and unverified assets	ac03f643a
+Other	CG parts and unverified assets	ac03f644b
+Other	CG parts and unverified assets	ac03f644b
+Other	CG parts and unverified assets	ac03f644b
+Other	CG parts and unverified assets	ac03f644b
+Other	CG parts and unverified assets	ac03f664b
+Other	CG parts and unverified assets	ac03f664b
+Other	CG parts and unverified assets	ac03f664b
+Other	CG parts and unverified assets	ac03f664b
+Other	CG parts and unverified assets	ac03f731b
+Other	CG parts and unverified assets	ac03f731b
+Other	CG parts and unverified assets	ac03f731b
+Other	CG parts and unverified assets	ac03f731b
+Other	CG parts and unverified assets	ac03f764b
+Other	CG parts and unverified assets	ac03f764b
+Other	CG parts and unverified assets	ac03f764b
+Other	CG parts and unverified assets	ac03f764b
+Other	CG parts and unverified assets	ac03f784b
+Other	CG parts and unverified assets	ac03f784b
+Other	CG parts and unverified assets	ac03f784b
+Other	CG parts and unverified assets	ac03f784b
+Other	CG parts and unverified assets	ac11122b
+Other	CG parts and unverified assets	ac11122b
+Other	CG parts and unverified assets	ac11123b
+Other	CG parts and unverified assets	ac11123b
+Other	CG parts and unverified assets	ac11212b
+Other	CG parts and unverified assets	ac11212b
+Other	CG parts and unverified assets	ac11222b
+Other	CG parts and unverified assets	ac11222b
+Other	CG parts and unverified assets	ac11322b
+Other	CG parts and unverified assets	ac11322b
+Other	CG parts and unverified assets	ac11414a
+Other	CG parts and unverified assets	ac11414a
+Other	CG parts and unverified assets	ac11421b
+Other	CG parts and unverified assets	ac11421b
+Other	CG parts and unverified assets	ac11423b
+Other	CG parts and unverified assets	ac11423b
+Other	CG parts and unverified assets	ac11515b
+Other	CG parts and unverified assets	ac11515b
+Other	CG parts and unverified assets	ac11521b
+Other	CG parts and unverified assets	ac11521b
+Other	CG parts and unverified assets	ac11522b
+Other	CG parts and unverified assets	ac11522b
+Other	CG parts and unverified assets	ac11523b
+Other	CG parts and unverified assets	ac11523b
+Other	CG parts and unverified assets	cg01244a
+Other	CG parts and unverified assets	cg01346c
+Other	CG parts and unverified assets	cg03282a
+Other	CG parts and unverified assets	cg04751e
+Other	CG parts and unverified assets	cg04dildo前
+Other	CG parts and unverified assets	cg04dildo前
+Other	CG parts and unverified assets	cg04dildo後
+Other	CG parts and unverified assets	cg04dildo後
+Other	CG parts and unverified assets	cg04上衣
+Other	CG parts and unverified assets	cg04上衣
+Other	CG parts and unverified assets	cg04下身濕
+Other	CG parts and unverified assets	cg04下身濕
+Other	CG parts and unverified assets	cg04下身開
+Other	CG parts and unverified assets	cg04下身開
+Other	CG parts and unverified assets	cg04內射1
+Other	CG parts and unverified assets	cg04內射1
+Other	CG parts and unverified assets	cg04內射2
+Other	CG parts and unverified assets	cg04內射2
+Other	CG parts and unverified assets	cg04內褲
+Other	CG parts and unverified assets	cg04內褲
+Other	CG parts and unverified assets	cg04外射
+Other	CG parts and unverified assets	cg04外射
+Other	CG parts and unverified assets	cg04底
+Other	CG parts and unverified assets	cg04底
+Other	CG parts and unverified assets	cg04生殖器前
+Other	CG parts and unverified assets	cg04生殖器前
+Other	CG parts and unverified assets	cg04生殖器後
+Other	CG parts and unverified assets	cg04生殖器後
+Other	CG parts and unverified assets	cg04褲子
+Other	CG parts and unverified assets	cg04褲子
+Other	CG parts and unverified assets	cg04跳蛋後門內
+Other	CG parts and unverified assets	cg04跳蛋後門內
+Other	CG parts and unverified assets	cg04跳蛋陰部內
+Other	CG parts and unverified assets	cg04跳蛋陰部內
+Other	CG parts and unverified assets	cg04跳蛋陰部外
+Other	CG parts and unverified assets	cg04跳蛋陰部外
+Other	CG parts and unverified assets	cg11212bs
+Other	CG parts and unverified assets	cg11212bu
+Other	CG parts and unverified assets	cg11222b
+Other	CG parts and unverified assets	cg11322bu
+Other	CG parts and unverified assets	cg11414b
+Other	CG parts and unverified assets	cg11414bu
+Other	CG parts and unverified assets	cg11421bu
+Other	CG parts and unverified assets	cg11423bus
+Other	CG parts and unverified assets	cg11432bs
+Other	CG parts and unverified assets	cg11515b
+Other	CG parts and unverified assets	cg11515bu
+Other	CG parts and unverified assets	上半身素體
+Other	CG parts and unverified assets	上半身素體
+Other	CG parts and unverified assets	上半身衣服(關)
+Other	CG parts and unverified assets	上半身衣服(關)
+Other	CG parts and unverified assets	下半身2衣服(開)
+Other	CG parts and unverified assets	下半身2衣服(開)
+Other	CG parts and unverified assets	下半身2衣服(關)
+Other	CG parts and unverified assets	下半身2衣服(關)
+Other	CG parts and unverified assets	下半身素體(打開)
+Other	CG parts and unverified assets	下半身素體(打開)
+Other	CG parts and unverified assets	下半身素體(閉合)
+Other	CG parts and unverified assets	下半身素體(閉合)
+Other	CG parts and unverified assets	下半身落
+Other	CG parts and unverified assets	下半身落
+Other	CG parts and unverified assets	假屌(肛門)
+Other	CG parts and unverified assets	假屌(肛門)
+Other	CG parts and unverified assets	假屌(陰部)
+Other	CG parts and unverified assets	假屌(陰部)
+Other	CG parts and unverified assets	內褲(穿)
+Other	CG parts and unverified assets	內褲(穿)
+Other	CG parts and unverified assets	內褲(脫)
+Other	CG parts and unverified assets	內褲(脫)
+Other	CG parts and unverified assets	底圖（起）
+Other	CG parts and unverified assets	底圖（起）
+Other	CG parts and unverified assets	愛液
+Other	CG parts and unverified assets	愛液
+Other	CG parts and unverified assets	汗水
+Other	CG parts and unverified assets	汗水
+Other	CG parts and unverified assets	清醒
+Other	CG parts and unverified assets	清醒
+Other	CG parts and unverified assets	清醒
+Other	CG parts and unverified assets	清醒
+Other	CG parts and unverified assets	潮吹
+Other	CG parts and unverified assets	潮吹
+Other	CG parts and unverified assets	濕床單1
+Other	CG parts and unverified assets	濕床單1
+Other	CG parts and unverified assets	濕床單2
+Other	CG parts and unverified assets	濕床單2
+Other	CG parts and unverified assets	熱氣
+Other	CG parts and unverified assets	熱氣
+Other	CG parts and unverified assets	熱氣
+Other	CG parts and unverified assets	熱氣
+Other	CG parts and unverified assets	生殖器(肛門)
+Other	CG parts and unverified assets	生殖器(肛門)
+Other	CG parts and unverified assets	生殖器(陰部)
+Other	CG parts and unverified assets	生殖器(陰部)
+Other	CG parts and unverified assets	窗外光源
+Other	CG parts and unverified assets	窗外光源
+Other	CG parts and unverified assets	精液（落）
+Other	CG parts and unverified assets	精液（落）
+Other	CG parts and unverified assets	精液（起）
+Other	CG parts and unverified assets	精液（起）
+Other	CG parts and unverified assets	素體 衣服(開)
+Other	CG parts and unverified assets	素體 衣服(開)
+Other	CG parts and unverified assets	背景
+Other	CG parts and unverified assets	背景
+Other	CG parts and unverified assets	衣服(有胖次時)
+Other	CG parts and unverified assets	衣服(有胖次時)
+Other	CG parts and unverified assets	衣服(有褲子時)
+Other	CG parts and unverified assets	衣服(有褲子時)
+Other	CG parts and unverified assets	衣服(無褲子胖次)
+Other	CG parts and unverified assets	衣服(無褲子胖次)
+Other	CG parts and unverified assets	衣服(脫)
+Other	CG parts and unverified assets	衣服(脫)
+Other	CG parts and unverified assets	褲子(穿)
+Other	CG parts and unverified assets	褲子(穿)
+Other	CG parts and unverified assets	褲子(脫)
+Other	CG parts and unverified assets	褲子(脫)
+Other	CG parts and unverified assets	跳蛋(肛門)
+Other	CG parts and unverified assets	跳蛋(肛門)
+Other	CG parts and unverified assets	跳蛋(胸部)
+Other	CG parts and unverified assets	跳蛋(胸部)
+Other	CG parts and unverified assets	跳蛋(陰部內)
+Other	CG parts and unverified assets	跳蛋(陰部內)
+Other	CG parts and unverified assets	跳蛋(陰部外)
+Other	CG parts and unverified assets	跳蛋(陰部外)
+Other	CG parts and unverified assets	透明
+Other	CG parts and unverified assets	透明
+Other	CG parts and unverified assets	閉眼
+Other	CG parts and unverified assets	閉眼
+Other	CG parts and unverified assets	閉眼
+Other	CG parts and unverified assets	閉眼
+Other	CG parts and unverified assets	陰影加深
+Other	CG parts and unverified assets	陰影加深
+Other	CG parts and unverified assets	陰部(開)
+Other	CG parts and unverified assets	陰部(開)
+Other	Credits	crdit_1
+Other	Credits	crdit_2
+Other	Credits	crdit_3
+Other	Masks and effects	black
+Other	Minigame illustrations	game01cat1
+Other	Minigame illustrations	game01cat1
+Other	Minigame illustrations	game01cat2
+Other	Minigame illustrations	game01cat2
+Other	Minigame illustrations	game01hum1
+Other	Minigame illustrations	game01hum1
+Other	Minigame illustrations	game01hum2
+Other	Minigame illustrations	game01hum2
+Other	Minigame illustrations	game02cat1
+Other	Minigame illustrations	game02cat1
+Other	Minigame illustrations	game02cat2
+Other	Minigame illustrations	game02cat2
+Other	Minigame illustrations	game02hum1
+Other	Minigame illustrations	game02hum1
+Other	Minigame illustrations	game02hum2
+Other	Minigame illustrations	game02hum2
+Other	Minigame illustrations	game04cat1
+Other	Minigame illustrations	game04cat1
+Other	Minigame illustrations	game04cat2
+Other	Minigame illustrations	game04cat2
+Other	Minigame illustrations	game04hum1
+Other	Minigame illustrations	game04hum1
+Other	Minigame illustrations	game04hum2
+Other	Minigame illustrations	game04hum2
+Other	Minigame illustrations	game05cat1
+Other	Minigame illustrations	game05cat1
+Other	Minigame illustrations	game05cat2
+Other	Minigame illustrations	game05cat2
+Other	Minigame illustrations	game05hum1
+Other	Minigame illustrations	game05hum1
+Other	Minigame illustrations	game05hum2
+Other	Minigame illustrations	game05hum2
+Other	Minigame illustrations	catplay1
+Other	Minigame illustrations	catplay2
+Other	Minigame illustrations	catplay3
+Other	Minigame illustrations	catplay4
+Other	Event overlays	event01
+Other	Event overlays	event02
+Other	Skeleton atlases	cat_cg
+Other	Skeleton atlases	cat_cg_2
+Other	Skeleton atlases	cat_cg_3
+Other	Gallery thumbnails	rule1
+Other	Gallery thumbnails	rule10
+Other	Gallery thumbnails	rule11
+Other	Gallery thumbnails	rule12
+Other	Gallery thumbnails	rule13
+Other	Gallery thumbnails	rule16
+Other	Gallery thumbnails	rule17
+Other	Gallery thumbnails	rule18
+Other	Gallery thumbnails	rule19
+Other	Gallery thumbnails	rule2
+Other	Gallery thumbnails	rule20
+Other	Gallery thumbnails	rule21
+Other	Gallery thumbnails	rule22
+Other	Gallery thumbnails	rule3
+Other	Gallery thumbnails	rule4
+Other	Gallery thumbnails	rule5
+Other	Gallery thumbnails	rule6
+Other	Gallery thumbnails	rule7
+Other	Gallery thumbnails	rule8
+Other	Gallery thumbnails	rule9
+Other	UI assets	mobile00
+Other	UI assets	mobile01
+Other	UI assets	mobile02
+Other	UI assets	mobile03
+Other	UI assets	mobile04
+Other	UI assets	mobile05
+Other	UI assets	mobile06
+Other	UI assets	gameover
+Other	UI assets	guide1
+Other	UI assets	guide2
+Other	UI assets	guide3
+Other	UI assets	guide4
+Other	UI assets	guide5

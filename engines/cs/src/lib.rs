@@ -11,8 +11,8 @@ extern crate vnab_media;
 pub use vnab_core::{fsx, i18n};
 
 pub mod anm;
-pub mod boot;
 mod background_roster;
+pub mod boot;
 pub mod browse;
 pub mod cglist;
 pub mod charlist;
@@ -28,6 +28,11 @@ pub mod game;
 pub mod hg;
 pub mod int;
 pub use vnab_kit::bytes as io;
+mod charlist3;
+#[cfg(test)]
+mod compatibility_samples;
+#[cfg(test)]
+mod cs_coverage;
 pub mod ir;
 pub mod kcs;
 pub mod kinds;
@@ -35,9 +40,9 @@ pub mod kx2;
 pub mod lip;
 pub mod markup;
 pub mod merged;
+pub mod mixed_selector;
 pub mod model_binding;
 pub mod model_gallery;
-pub mod mixed_selector;
 pub mod picture;
 pub mod picwork;
 pub mod port;
@@ -47,18 +52,13 @@ pub mod refs;
 pub mod resnotes;
 #[cfg(test)]
 mod samples;
-#[cfg(test)]
-mod compatibility_samples;
-#[cfg(test)]
-mod ss_audit;
-#[cfg(test)]
-mod cs_coverage;
-mod charlist3;
 pub mod save;
 pub mod set;
+#[cfg(test)]
+mod ss_audit;
 pub mod stand;
-pub mod tag;
 pub mod tables;
+pub mod tag;
 pub mod text;
 pub use vnab_kit::tomlfmt;
 pub mod viewer;

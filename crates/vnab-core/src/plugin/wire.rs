@@ -25,6 +25,7 @@ pub mod method {
     pub const RUN: u32 = 8;
     pub const HELP: u32 = 9;
     pub const MENU: u32 = 10;
+    pub const LOCAL_LAYOUT: u32 = 11;
     // 游戏实例方法。
     /// 列出，带任务（建合并视图、读 exe 的列表报进度、能取消）。
     pub const CHILDREN: u32 = 20;
@@ -225,12 +226,26 @@ pub struct Live2dOut {
     pub export_dir: Option<PathBuf>,
 }
 
+/// Packed native-endian 5*f32 vertices and 3*u32 faces. The DLL and
+/// host run on the same machine. Pixel payloads also bypass MessagePack.
+#[derive(Serialize, Deserialize)]
+pub struct MeshOut {
+    pub environment: crate::browse::mesh::Environment,
+    pub viewpoints: Vec<crate::browse::mesh::Viewpoint>,
+    pub layout: Option<crate::browse::mesh::LayoutSelect>,
+    pub vertices: u32,
+    pub faces: u32,
+    pub sections: Vec<crate::browse::mesh::Section>,
+    pub textures: Vec<(String, FrameOut)>,
+    pub scene: bool,
+}
 #[derive(Serialize, Deserialize)]
 pub enum BodyOut {
+    Mesh(MeshOut),
     Image(Vec<FrameOut>),
     Layered(LayeredOut),
     Live2d(Live2dOut),
-    Animation { frames: Vec<FrameOut>, anim: Animation },
+    Animation { frames: Vec<FrameOut>, anim: Animation, audio: Option<AudioOut> },
     Audio(AudioOut),
     Text { lines: Vec<String>, table: Option<Table>, tree: Option<Tree>, syntax: crate::browse::TextSyntax },
     Video(MovieOut),
@@ -243,7 +258,7 @@ pub enum GalleryMediaOut {
     Scene { size: [u32; 2], fps: u32, source: u64 },
     Layered(LayeredOut),
     Live2d { live2d: Live2dOut, motion: Option<String> },
-    Animation { frames: Vec<FrameOut>, anim: Animation },
+    Animation { frames: Vec<FrameOut>, anim: Animation, audio: Option<AudioOut> },
     Video(MovieOut),
 }
 
@@ -361,7 +376,9 @@ impl Sender<'_> {
                 },
                 motion,
             },
-            crate::engine::GalleryMedia::Animation { frames, anim } => GalleryMediaOut::Animation { frames: self.frames(frames), anim },
+            crate::engine::GalleryMedia::Animation { frames, mut anim } => {
+                GalleryMediaOut::Animation { audio: anim.audio.take().map(|a| self.audio(&a)), frames: self.frames(frames), anim }
+            }
             crate::engine::GalleryMedia::Video(v) => GalleryMediaOut::Video(self.movie(&v)),
         }
     }
@@ -379,6 +396,31 @@ impl Sender<'_> {
 
     fn body(&mut self, body: Body) -> BodyOut {
         match body {
+            Body::Mesh(m) => {
+                let vertices = self.blob(Blob::MeshVertices(m.clone()));
+                let faces = self.blob(Blob::MeshFaces(m.clone()));
+                let textures = m
+                    .textures
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| {
+                        (
+                            t.name.clone(),
+                            FrameOut { width: t.width, height: t.height, channels: 4, delay_ms: 0, pixels: self.blob(Blob::MeshTexture(m.clone(), i)) },
+                        )
+                    })
+                    .collect();
+                BodyOut::Mesh(MeshOut {
+                    vertices,
+                    faces,
+                    sections: m.sections.clone(),
+                    textures,
+                    scene: m.scene,
+                    environment: m.environment.clone(),
+                    viewpoints: m.viewpoints.clone(),
+                    layout: m.layout.clone(),
+                })
+            }
             Body::Image(f) => BodyOut::Image(self.frames(f)),
             Body::Layered(l) => BodyOut::Layered(self.layered(l)),
             Body::Live2d(l) => BodyOut::Live2d(Live2dOut {
@@ -388,7 +430,7 @@ impl Sender<'_> {
                 premultiplied: l.premultiplied,
                 export_dir: l.export_dir,
             }),
-            Body::Animation { frames, anim } => BodyOut::Animation { frames: self.frames(frames), anim },
+            Body::Animation { frames, mut anim } => BodyOut::Animation { audio: anim.audio.take().map(|a| self.audio(&a)), frames: self.frames(frames), anim },
             Body::Audio(a) => BodyOut::Audio(self.audio(&a)),
             Body::Text { lines, table, tree, syntax } => BodyOut::Text { lines, table, tree: tree.map(Arc::unwrap_or_clone), syntax },
             Body::Video(m) => BodyOut::Video(self.movie(&m)),

@@ -58,6 +58,24 @@ pub fn sniff(b: &[u8]) -> Option<Container> {
     }
 }
 
+/// 预览时取出 UE .ufont 中按长度存放的字体。尾部的可选记录不属于
+/// sfnt，不能交给字体解析器；原始字节仍留给十六进制和原件导出。
+#[must_use]
+pub fn preview_bytes(name: &str, data: &Arc<Vec<u8>>) -> Option<Arc<Vec<u8>>> {
+    if name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ufont")) {
+        let (size, rest) = data.split_at_checked(4)?;
+        let len = u32::from_le_bytes(size.try_into().ok()?) as usize;
+        if len as u64 <= MAX_TOTAL_BYTES
+            && let Some((sfnt, tail)) = rest.split_at_checked(len)
+            && (tail == [0; 4] || (tail.len() >= 20 && tail.starts_with(&1u32.to_le_bytes())))
+            && matches!(sniff(sfnt), Some(Container::Sfnt | Container::Collection))
+        {
+            return Some(Arc::new(sfnt.to_vec()));
+        }
+    }
+    sniff(data).map(|_| data.clone())
+}
+
 /// WOFF / WOFF2 的头。
 #[derive(Debug, Clone)]
 pub enum Wrapper {

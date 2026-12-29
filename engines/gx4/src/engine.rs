@@ -80,13 +80,7 @@ impl Engine for Gx4Engine {
             return Ok(None);
         }
         let update = if dir.join("Update").is_dir() { tr!("，含 Update 覆盖包", ", with Update overlay") } else { "" };
-        Ok(Some(trf!(
-            "GX4 封包 {}（{}{}）",
-            "GX4 archives {} ({}{})",
-            pacs.join("、"),
-            pacs.len(),
-            update
-        )))
+        Ok(Some(trf!("GX4 封包 {}（{}{}）", "GX4 archives {} ({}{})", pacs.join("、"), pacs.len(), update)))
     }
 
     fn subdirs(&self) -> &'static [&'static str] {
@@ -105,7 +99,10 @@ impl Engine for Gx4Engine {
         Support {
             archive: vec![".pac", "head(\"PAC VER-1.00\")", "Update/*Update*.pac", "movie/*.dat"],
             audio: vec![tr!("AudioClip: Vorbis (FSB5, 束内资源)", "AudioClip: Vorbis (FSB5, bundled resource)")],
-            image: vec!["Texture2D: RGBA32 / RGB24 / ARGB32 / BC1 / BC3 / BC7", tr!("Sprite（随束同名的 Texture2D）", "Sprite (Texture2D with matching bundle name)")],
+            image: vec![
+                "Texture2D: RGBA32 / RGB24 / ARGB32 / BC1 / BC3 / BC7",
+                tr!("Sprite（随束同名的 Texture2D）", "Sprite (Texture2D with matching bundle name)"),
+            ],
             script: vec!["SPM VER-2.00", "SPM VER-2.02"],
             video: vec![tr!("VideoClip: mp4 (束内 .resource)", "VideoClip: mp4 (bundled .resource)")],
         }
@@ -131,7 +128,9 @@ mod tests {
     #[test]
     fn support_table_is_current() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/support.md");
-        if !path.is_file() { return; }
+        if !path.is_file() {
+            return;
+        }
         let doc = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let zh = vnab_core::i18n::with_zh(true, || vnab_core::engine::support_section(&Gx4Engine));
         let en = vnab_core::i18n::with_zh(false, || vnab_core::engine::support_section(&Gx4Engine));

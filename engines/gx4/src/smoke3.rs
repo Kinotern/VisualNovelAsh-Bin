@@ -18,7 +18,10 @@ fn smoke_thumbnail_bc1_pixels() {
     assert_eq!(opaque, (frame.width * frame.height) as usize);
     let game = crate::game::Gx4Game::open(&dir).expect("open game");
     let loc = vnab_core::browse::Loc::Engine(std::sync::Arc::new(crate::game::Gx4Loc::member(
-        dir.join("Thumbnail.pac"), dir.clone(), "Thumbnail.pac".into(), "T_EV_KOTONE_03D".into(),
+        dir.join("Thumbnail.pac"),
+        dir.clone(),
+        "Thumbnail.pac".into(),
+        "T_EV_KOTONE_03D".into(),
     )));
     let preview = vnab_core::engine::Game::load(&game, &loc, &Default::default(), &Task::silent()).expect("load thumbnail preview");
     assert!(preview.notes.iter().any(|note| note.contains("EV_KOTONE_03D") && note.contains("ZEV_KOTONE_03D")));
@@ -49,8 +52,13 @@ fn smoke_stand_expression_composites_from_spm() {
     let Some(dir) = root() else { return };
     let game = crate::game::Gx4Game::open(&dir).expect("open game");
     let gallery = crate::gallery::Gx4Gallery::build(&dir, &game.archives(), &Task::silent()).expect("build gallery");
-    let sprite_variants: usize = gallery.index().into_iter().filter(|group| group.shelf == vnab_core::engine::Shelf::Sprite)
-        .flat_map(|group| group.items).map(|item| gallery.variants(&item.key).len()).sum();
+    let sprite_variants: usize = gallery
+        .index()
+        .into_iter()
+        .filter(|group| group.shelf == vnab_core::engine::Shelf::Sprite)
+        .flat_map(|group| group.items)
+        .map(|item| gallery.variants(&item.key).len())
+        .sum();
     assert_eq!(sprite_variants, 2378, "the sprite viewer should contain complete SPM expressions only");
     let item = "sprite::MIKI";
     let variants = gallery.variants(item);
@@ -65,7 +73,9 @@ fn smoke_stand_expression_composites_from_spm() {
     let base = layered.source.layer(1).expect("base layer");
     let mut changed = 0usize;
     for (i, (a, b)) in layered.composite.pixels.as_chunks::<4>().0.iter().zip(base.pixels.as_chunks::<4>().0).enumerate() {
-        if a == b || (a[3] == 0 && b[3] == 0) { continue }
+        if a == b || (a[3] == 0 && b[3] == 0) {
+            continue;
+        }
         let (x, y) = (i as u32 % layered.width, i as u32 / layered.width);
         assert!((278..421).contains(&x) && (143..251).contains(&y), "expression changed pixel outside its SPM rectangle");
         changed += 1;
@@ -75,7 +85,9 @@ fn smoke_stand_expression_composites_from_spm() {
     let kotone = gallery.variants("sprite::KOTONE");
     assert!(!kotone.iter().any(|(key, _)| key.contains(":KOTONE_U101DY:")), "nested overlay SPM must not appear as a full stand");
     let (key, _) = kotone.iter().find(|(key, _)| key.contains(":KOTONE_U101BS:001")).expect("Kotone parent expression");
-    let Some(GalleryMedia::Layered(parent)) = gallery.media("sprite::KOTONE", key, &Task::silent()).expect("load Kotone expression") else { panic!("Kotone expression is not layered") };
+    let Some(GalleryMedia::Layered(parent)) = gallery.media("sprite::KOTONE", key, &Task::silent()).expect("load Kotone expression") else {
+        panic!("Kotone expression is not layered")
+    };
     assert_eq!(parent.layers.len(), 2);
     assert_eq!((parent.width, parent.height), (1123, 2791));
     if let Some(path) = std::env::var_os("VNAB_GX4_STAND_OUTPUT") {
@@ -118,11 +130,7 @@ fn smoke_audio_fsb_header() {
     let bundle = crate::unity::Bundle::parse(payload).expect("bundle");
     let ser_bytes = bundle.serialized().expect("ser");
     let ser = crate::unity::Serialized::parse(ser_bytes).expect("parse");
-    let obj = ser
-        .objects
-        .iter()
-        .find(|o| ser.type_of(o).is_some_and(|t| t.class_id == crate::unity::class_id::AUDIO_CLIP))
-        .expect("AudioClip");
+    let obj = ser.objects.iter().find(|o| ser.type_of(o).is_some_and(|t| t.class_id == crate::unity::class_id::AUDIO_CLIP)).expect("AudioClip");
     let node = ser.type_of(obj).and_then(|t| t.node.as_ref()).expect("node");
     let v = crate::unity::read_object(node, ser.object_bytes(ser_bytes, obj).unwrap()).expect("read");
     let res = v.get("m_Resource").expect("m_Resource");
@@ -166,14 +174,16 @@ fn smoke_audio_setup_ids() {
             let Some(pos) = stream.windows(4).position(|b| b == b"FSB5") else { continue };
             let fsb = &stream[pos..];
             if let Ok(h) = crate::fsb::parse(fsb)
-                && h.mode == 15 && fsb.get(0x48..0x4c).is_some() {
-                    let id = u32::from_le_bytes(fsb[0x48..0x4c].try_into().unwrap());
-                    if !ids.contains_key(&id) {
-                        let ogg = crate::fsb::to_ogg(fsb).expect("remux setup ID");
-                        let mut reader = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(&ogg)).expect("read Ogg setup ID");
-                        assert!(reader.read_dec_packet_itl().expect("decode setup ID").is_some());
-                    }
-                    *ids.entry(id).or_default() += 1;
+                && h.mode == 15
+                && fsb.get(0x48..0x4c).is_some()
+            {
+                let id = u32::from_le_bytes(fsb[0x48..0x4c].try_into().unwrap());
+                if !ids.contains_key(&id) {
+                    let ogg = crate::fsb::to_ogg(fsb).expect("remux setup ID");
+                    let mut reader = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(&ogg)).expect("read Ogg setup ID");
+                    assert!(reader.read_dec_packet_itl().expect("decode setup ID").is_some());
+                }
+                *ids.entry(id).or_default() += 1;
             }
         }
     }
@@ -198,9 +208,12 @@ fn smoke_resources_assets() {
         if textures <= 10 {
             let b = ser.object_bytes(&data, o).unwrap();
             let n = u32::from_le_bytes(b[..4].try_into().unwrap()) as usize;
-            let name = String::from_utf8_lossy(&b[4..4+n]);
-            let at = (4+n+3)&!3;
-            let fields = (at..(at+112).min(b.len())).step_by(4).map(|i| format!("+{}={:08X}", i-at, u32::from_le_bytes(b[i..i+4].try_into().unwrap()))).collect::<Vec<_>>();
+            let name = String::from_utf8_lossy(&b[4..4 + n]);
+            let at = (4 + n + 3) & !3;
+            let fields = (at..(at + 112).min(b.len()))
+                .step_by(4)
+                .map(|i| format!("+{}={:08X}", i - at, u32::from_le_bytes(b[i..i + 4].try_into().unwrap())))
+                .collect::<Vec<_>>();
             println!("texture {name:?} {}/{} bytes: {}", textures, b.len(), fields.join(" "));
         }
     }
@@ -215,11 +228,11 @@ fn smoke_resources_assets() {
     for o in ser.objects.iter().filter(|o| ser.type_of(o).is_some_and(|t| t.class_id == 28)) {
         let b = ser.object_bytes(&data, o).unwrap();
         let n = u32::from_le_bytes(b[..4].try_into().unwrap()) as usize;
-        let at = (4+n+3)&!3;
-        let off = u64::from_le_bytes(b[at+88..at+96].try_into().unwrap());
-        let size = u32::from_le_bytes(b[at+96..at+100].try_into().unwrap());
-        if off == 0 && size == 0 && b.len() > at+120 {
-            println!("inline texture {:?}: {} bytes, tail {:?}", String::from_utf8_lossy(&b[4..4+n]), b.len(), &b[(at+96)..(at+136).min(b.len())]);
+        let at = (4 + n + 3) & !3;
+        let off = u64::from_le_bytes(b[at + 88..at + 96].try_into().unwrap());
+        let size = u32::from_le_bytes(b[at + 96..at + 100].try_into().unwrap());
+        if off == 0 && size == 0 && b.len() > at + 120 {
+            println!("inline texture {:?}: {} bytes, tail {:?}", String::from_utf8_lossy(&b[4..4 + n]), b.len(), &b[(at + 96)..(at + 136).min(b.len())]);
             break;
         }
     }
@@ -229,13 +242,22 @@ fn smoke_resources_assets() {
     for i in 0..spm_arc.len() {
         let s = crate::spm::parse(spm_arc.payload(i).unwrap()).unwrap();
         for name in &s.images {
-            if assets.has(name) { found += 1; } else { missing.insert(name.clone()); }
+            if assets.has(name) {
+                found += 1;
+            } else {
+                missing.insert(name.clone());
+            }
         }
     }
     println!("SPM atlas references found {found}, missing {}: {:?}", missing.len(), missing.iter().take(20).collect::<Vec<_>>());
     for i in 0..5.min(spm_arc.len()) {
         let s = crate::spm::parse(spm_arc.payload(i).unwrap()).unwrap();
-        println!("SPM {} images {:?}, first page {:?}", spm_arc.entries()[i].name, s.images, s.pages.first().map(|p| (p.width,p.height,p.chip_rows.iter().take(3).map(|c| (c.image_no,c.src,c.dst,c.width,c.height)).collect::<Vec<_>>())));
+        println!(
+            "SPM {} images {:?}, first page {:?}",
+            spm_arc.entries()[i].name,
+            s.images,
+            s.pages.first().map(|p| (p.width, p.height, p.chip_rows.iter().take(3).map(|c| (c.image_no, c.src, c.dst, c.width, c.height)).collect::<Vec<_>>()))
+        );
     }
 }
 
@@ -263,7 +285,8 @@ fn smoke_spm_pages_are_browsable() {
     let pages = vnab_core::engine::Game::children(&game, &loc, &Default::default()).unwrap();
     assert_eq!(pages.len(), 34);
     assert!(pages[0].loc.key() != pages[1].loc.key());
-    let back = vnab_core::browse::Loc::Engine(std::sync::Arc::new(crate::game::Gx4Loc::member(dir.join("SPM.pac"), dir.clone(), "SPM.pac".into(), "BackLog".into())));
+    let back =
+        vnab_core::browse::Loc::Engine(std::sync::Arc::new(crate::game::Gx4Loc::member(dir.join("SPM.pac"), dir.clone(), "SPM.pac".into(), "BackLog".into())));
     let back_pages = vnab_core::engine::Game::children(&game, &back, &Default::default()).unwrap();
     let content = vnab_core::engine::Game::load(&game, &back_pages[0].loc, &Default::default(), &Task::silent()).unwrap();
     assert!(matches!(content.body, vnab_core::browse::Body::Layered(_)));
@@ -367,7 +390,12 @@ fn smoke_english_viewer_text() {
     vnab_core::i18n::with_zh(false, || {
         let game = crate::game::Gx4Game::open(&dir).unwrap();
         let info = game.describe().join("\n");
-        let loc = vnab_core::browse::Loc::Engine(std::sync::Arc::new(crate::game::Gx4Loc::member(dir.join("SPM.pac"), dir.clone(), "SPM.pac".into(), "BackLog".into())));
+        let loc = vnab_core::browse::Loc::Engine(std::sync::Arc::new(crate::game::Gx4Loc::member(
+            dir.join("SPM.pac"),
+            dir.clone(),
+            "SPM.pac".into(),
+            "BackLog".into(),
+        )));
         let pages = vnab_core::engine::Game::children(&game, &loc, &Default::default()).unwrap();
         let content = vnab_core::engine::Game::load(&game, &loc, &Default::default(), &Task::silent()).unwrap();
         let gallery = crate::gallery::create(&dir, &game.archives(), &Task::silent()).unwrap();

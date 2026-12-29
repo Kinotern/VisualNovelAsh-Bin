@@ -24,10 +24,7 @@ impl<'a> BitReader<'a> {
 
     /// Create BitReader starting at byte offset
     pub fn with_offset(data: &'a [u8], byte_offset: usize) -> Self {
-        Self {
-            data,
-            position: byte_offset * 8,
-        }
+        Self { data, position: byte_offset * 8 }
     }
 
     /// Get current bit position
@@ -232,10 +229,7 @@ pub struct BitWriter {
 
 impl BitWriter {
     pub fn new(capacity: usize) -> Self {
-        Self {
-            data: vec![0; capacity],
-            position: 0,
-        }
+        Self { data: vec![0; capacity], position: 0 }
     }
 
     pub fn write(&mut self, value: u32, bits: usize) {
@@ -292,14 +286,7 @@ pub(crate) struct BitAcc<'a> {
 impl<'a> BitAcc<'a> {
     #[inline]
     fn new(data: &'a [u8], start: usize) -> Self {
-        let mut s = Self {
-            data,
-            byte_pos: start >> 3,
-            acc: 0,
-            nbits: 0,
-            consumed: 0,
-            base: start,
-        };
+        let mut s = Self { data, byte_pos: start >> 3, acc: 0, nbits: 0, consumed: 0, base: start };
         s.refill();
         // Drop the already-consumed bits in the leading byte.
         let lead = (start & 7) as u32;

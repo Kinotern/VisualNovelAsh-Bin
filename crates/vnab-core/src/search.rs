@@ -803,9 +803,17 @@ pub fn run_with_lister(
     }
     let mut stack: Vec<(Item, Vec<String>)> = starts.into_iter().rev().map(|s| (s.item, s.chain)).collect();
     let mut batch: Vec<(Item, Vec<String>)> = Vec::with_capacity(PAR_FILE_BATCH);
+    let mut expanded = std::collections::HashSet::new();
+    let mut files = std::collections::HashSet::new();
+    // Content-only queries share work across aliases. Name queries must still
+    // inspect genuinely different labels, even when their object identity agrees.
+    let file_identity = |item: &Item| (item.loc.key(), q.names.then(|| (item.name.clone(), item.loc.name())));
     while let Some((item, chain)) = stack.pop() {
         task.check()?;
         if is_container(&item) {
+            if !expanded.insert(item.loc.key()) {
+                continue;
+            }
             if flush_file_batch(&mut batch, game.as_ref(), es, &pq, limit, progress, task, found)? {
                 return Ok(());
             }
@@ -822,14 +830,16 @@ pub fn run_with_lister(
             if flush_file_batch(&mut batch, game.as_ref(), es, &pq, limit, progress, task, found)? {
                 return Ok(());
             }
-            if let Some(children) = task.each(item.loc.name(), || list_fn(&item.loc))? {
+            if expanded.insert(item.loc.key())
+                && let Some(children) = task.each(item.loc.name(), || list_fn(&item.loc))?
+            {
                 for c in children.into_iter().rev() {
                     let mut ch = chain.clone();
                     ch.push(c.name.clone());
                     stack.push((c, ch));
                 }
             }
-            if pq.matches_target(&item) {
+            if pq.matches_target(&item) && files.insert(file_identity(&item)) {
                 batch.push((item, chain));
                 if flush_file_batch(&mut batch, game.as_ref(), es, &pq, limit, progress, task, found)? {
                     return Ok(());
@@ -837,7 +847,7 @@ pub fn run_with_lister(
             }
             continue;
         }
-        if !pq.matches_target(&item) {
+        if !pq.matches_target(&item) || !files.insert(file_identity(&item)) {
             continue;
         }
         batch.push((item, chain));
@@ -1010,6 +1020,47 @@ mod tests {
         let (hits, _) = check_file_prepared(&item, Some(&game_none), &es, &pq_raw, &task).unwrap();
         assert!(hits.iter().any(|h| matches!(h, Where::Offset { offset: 2, form } if form == "UTF-8")));
         assert_eq!(reads.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn aliased_objects_are_searched_once_after_target_filtering() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let loc = Loc::Engine(Arc::new(CountingLoc { name: "script.txt".into(), bytes: b"needle".to_vec(), reads: reads.clone() }));
+        let item = |name: &str| Item { name: name.into(), kind: ItemKind::File, size: 6, count: None, time: 0, loc: loc.clone(), tag: Tag::media(Media::Text) };
+        for target in ["", "matching-view"] {
+            let query = Query { text: "needle".into(), names: false, content: true, target: target.into(), target_regex: false, ..Query::default() };
+            let progress = Progress::default();
+            let hits = std::sync::Mutex::new(Vec::new());
+            let starts = [item("all-objects"), item("matching-view"), item("matching-view")].into_iter().map(|item| Start { item, chain: vec![] }).collect();
+            reads.store(0, Ordering::Relaxed);
+            run_with_lister(starts, None, &EngineSettings::new(), &query, &progress, &Task::silent(), &|_| Ok(vec![]), &|hit| hits.lock().unwrap().push(hit))
+                .unwrap();
+            assert_eq!(hits.into_inner().unwrap().len(), 1);
+            assert_eq!(reads.load(Ordering::Relaxed), 1);
+            assert_eq!(progress.files.load(Ordering::Relaxed), 1);
+            assert_eq!(progress.found.load(Ordering::Relaxed), 1);
+        }
+    }
+
+    #[test]
+    fn a_later_object_alias_can_still_match_a_name_query() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let loc = Loc::Engine(Arc::new(CountingLoc { name: "script.txt".into(), bytes: b"needle".to_vec(), reads: reads.clone() }));
+        let starts = ["all-objects", "matching-view", "matching-view"]
+            .into_iter()
+            .map(|name| Start {
+                item: Item { name: name.into(), kind: ItemKind::File, size: 6, count: None, time: 0, loc: loc.clone(), tag: Tag::media(Media::Text) },
+                chain: vec![],
+            })
+            .collect();
+        let query = Query { text: "matching-view".into(), names: true, content: false, ..Query::default() };
+        let hits = std::sync::Mutex::new(Vec::new());
+        run_with_lister(starts, None, &EngineSettings::new(), &query, &Progress::default(), &Task::silent(), &|_| Ok(vec![]), &|hit| {
+            hits.lock().unwrap().push(hit)
+        })
+        .unwrap();
+        assert_eq!(hits.into_inner().unwrap().len(), 1);
+        assert_eq!(reads.load(Ordering::Relaxed), 0);
     }
 
     #[test]

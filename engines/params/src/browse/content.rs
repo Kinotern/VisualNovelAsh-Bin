@@ -36,7 +36,7 @@ fn animation_of(t: &Timeline, frames: usize) -> Animation {
         .map(|(i, s)| AnimStep { frame: usize::try_from(t.image(i)).ok().filter(|&k| k < frames), ticks: s.ticks })
         .collect::<Vec<_>>();
     let looping = t.loop_from < steps.len();
-    Animation { steps, ticks_per_second: f64::from(pic::program::TICKS_PER_SECOND), looping, loop_from: if looping { t.loop_from } else { 0 } }
+    Animation { audio: None, steps, ticks_per_second: f64::from(pic::program::TICKS_PER_SECOND), looping, loop_from: if looping { t.loop_from } else { 0 } }
 }
 
 /// 帧 → 浏览帧：有播放程序时成 [`Body::Animation`]（各帧不带时长，按程序播）；
@@ -60,7 +60,7 @@ fn rendered_body(r: &Rendered) -> Result<Body> {
     }
     let looping = r.steps.last().is_some_and(|s| s.1 > 0);
     let steps = r.steps.iter().map(|&(i, ticks)| AnimStep { frame: Some(i), ticks }).collect();
-    let anim = Animation { steps, ticks_per_second: f64::from(pic::program::TICKS_PER_SECOND), looping, loop_from: 0 };
+    let anim = Animation { audio: None, steps, ticks_per_second: f64::from(pic::program::TICKS_PER_SECOND), looping, loop_from: 0 };
     Ok(Body::Animation { frames, anim })
 }
 

@@ -3,6 +3,7 @@
 //! 前端在 [`Loc`] 下列出 [`Item`]，向所属 [`crate::engine::Game`] 请求 [`load`](crate::engine::Game::load)
 //! 加载为 [`Content`]，并渲染其 [`Body`]。本模块不感知任何具体引擎。
 
+pub mod mesh;
 use std::any::Any;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -482,6 +483,9 @@ impl std::fmt::Debug for MovieScore {
 /// 动画播放程序：作用在帧序列上的步骤表。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Animation {
+    /// Optional synchronized, full-duration PCM. The plugin wire sends samples as blobs.
+    #[serde(skip)]
+    pub audio: Option<Arc<Audio>>,
     pub steps: Vec<AnimStep>,
     /// `AnimStep::ticks` 的每秒 tick 数。
     pub ticks_per_second: f64,
@@ -776,6 +780,8 @@ fn syntax_from_table(table: Option<&Table>) -> TextSyntax {
 /// 预览区展示的主体内容。
 #[derive(Debug, Clone)]
 pub enum Body {
+    /// 可旋转的静态三角网格，原始封包字节独立保留。
+    Mesh(Arc<mesh::Mesh>),
     /// 静图（单帧）或按各帧 `delay_ms` 播放的帧序列。
     Image(Vec<Frame>),
     /// 分层图：显示合成图，另有图层面板（显隐重新合成、单层像素经 [`LayerSource`] 回到引擎）。

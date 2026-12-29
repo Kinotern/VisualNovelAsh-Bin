@@ -171,7 +171,7 @@ impl Movie {
             }
         }
         let steps = (0..frames.len()).map(|i| AnimStep { frame: Some(i), ticks: 1 }).collect();
-        Ok((frames, Animation { steps, ticks_per_second: f64::from(self.rate), looping: true, loop_from: 0 }))
+        Ok((frames, Animation { audio: None, steps, ticks_per_second: f64::from(self.rate), looping: true, loop_from: 0 }))
     }
 
     /// 生成 YSMV（`.ymv`）的结构化检视报告（alpha 原值、`unk1`/`unk2`、预览截断说明、各帧彩色/透明 JPEG 大小统计与尾部字节）。

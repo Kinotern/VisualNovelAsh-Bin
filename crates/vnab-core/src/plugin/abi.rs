@@ -18,7 +18,7 @@ use crate::browse::Audio;
 use crate::task::{Cancelled, ItemError, is_cancelled};
 
 /// 插件 ABI 版本号：每次方法或消息变更均递增，版本不符的插件拒绝加载。
-pub const ABI: u32 = 15;
+pub const ABI: u32 = 21;
 /// 插件 DLL 导出的 C 入口符号名。
 pub const ENTRY: &[u8] = b"vnab_plugin\0";
 
@@ -99,6 +99,9 @@ pub enum Blob {
     Shared(Arc<Vec<u8>>),
     /// 音频的单声道采样数据。
     Samples(Arc<Audio>, usize),
+    MeshVertices(Arc<crate::browse::mesh::Mesh>),
+    MeshFaces(Arc<crate::browse::mesh::Mesh>),
+    MeshTexture(Arc<crate::browse::mesh::Mesh>, usize),
 }
 
 impl Blob {
@@ -113,6 +116,9 @@ impl Blob {
         match self {
             Blob::Bytes(b) => Slice::new(b),
             Blob::Shared(b) => Slice::new(b),
+            Blob::MeshTexture(m, n) => Slice::new(m.textures.get(*n).map(|t| t.rgba.as_slice()).unwrap_or_default()),
+            Blob::MeshVertices(m) => Slice { ptr: m.vertices.as_ptr().cast(), len: std::mem::size_of_val(m.vertices.as_slice()) },
+            Blob::MeshFaces(m) => Slice { ptr: m.faces.as_ptr().cast(), len: std::mem::size_of_val(m.faces.as_slice()) },
             Blob::Samples(a, n) => {
                 // 声道必然存在：已由唯一发送入口 `Out::with` 校验。
                 let c = a.channels.get(*n).map(Vec::as_slice).unwrap_or_default();
@@ -138,6 +144,9 @@ impl Out {
         for b in &blobs {
             if let Blob::Samples(a, n) = b {
                 anyhow::ensure!(*n < a.channels.len(), "sound channel {n} of {}", a.channels.len());
+            }
+            if let Blob::MeshTexture(m, n) = b {
+                anyhow::ensure!(*n < m.textures.len(), "mesh texture index");
             }
         }
         Ok(Self { data: rmp_serde::to_vec_named(v)?, blobs })

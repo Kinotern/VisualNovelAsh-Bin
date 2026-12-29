@@ -1,0 +1,19 @@
+项目	覆盖	内容	状态	依据	边界
+原视图来源	295	270 场景引用 + 25 独立登记	通过	来源审计及剩余登记核对	25 条未在当前场景/配置中引用；不认定为废弃
+静态表情	3 根 / 90 选择项	87 表情状态含别名 + 3 默认	通过	installed_scene_compositions	未对 90 项逐项做全尺寸人工检查
+数据读取	18 表 / 51 事件 / 9459 行	使用实际 dataList；Odin 数值和道具字典	通过	installed_runtime_metadata	读取全部行不等于支持全部剧情
+夜间回放	51 行 / 174 路径	seed=1,2,13；可达选项	通过	replay_all_declared_events	不穷举全部种子/数值
+点击动作	40	当前模型的睡眠/清醒代表上下文	通过	replay_declared_controls	不代表所有游戏存档组合
+道具动作	16	已装备项，面板控制器→数据集→根绑定	通过	replay_declared_controls	不推定玩家拥有的道具
+动作反馈	303 组合	模型/表行/标签；含部分首次记录	通过	replay_action_feedback	不是 303 张独立图片
+同段条件	349+4→353	好感变化后读取并仅选择正确表情	通过	affection_effect_drives_one_correct_face	完整存档模拟不在范围内
+GPU 对照	AC04/AC03/AC11	平均差 .00750/.02668/.00347；最大差均2	通过	gpu_current_frame_replay	与 CPU 参考对照，不是游戏截图逐像素对比
+真实定时帧	0.000→0.050 秒	像素变化及 1920×1080 重采样一致	通过	gpu_timed_story_frame	不覆盖所有动态时刻
+不同状态导出	2 幅 PNG	独立文件；均为 1920×1080	通过	gpu_current_frame_replay	区分状态首帧与用户所见当前帧
+暖缓存绘制	1280 宽 / 90 请求每根	p95 AC04 4.658ms / AC03 5.488ms / AC11 3.646ms	通过	gpu_current_frame_replay	待机渲染基线，不是整窗端到端帧率
+常规单元	31	CatsKiss18 + UnityBrowser11 + Scene2	通过	unit-regression	实物忽略测试另列
+消息与输入	2	旧请求/Sample默认值、输入时间往返与边界	通过	core-wire	不保证任意新旧二进制插件混用
+查看器状态	3	暂停、重选、重置、取消/旧结果、导出上下文	通过	生产 scene.rs 定向测试	不等同完整 GUI 人工验收
+GPU 回归	4	原有遮罩、普通合成、SharedGrab、UNORM、缓存基线	通过	gpu-regression	当前机器 D3D11
+最终静态检查	Core/Scene/CatsKiss/UnityBrowser/GUI	Core/Scene/GUI 与 CatsKiss/UnityBrowser 正常严格 Clippy（lib/tests，-D warnings）；GUI/CatsKiss/DDLCPlus/Artemis 集成 --tests	通过	主流程最终正常复查	最终集成22.21秒通过；不代替GUI人工操作验收
+GUI 人工操作	窗口缩放/触控/端到端流畅性	实际应用复测	未验收	用户实机复测	不计为自动测试通过

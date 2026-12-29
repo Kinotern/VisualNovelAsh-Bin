@@ -347,6 +347,7 @@ fn run(engine: &'static dyn Engine, version: &str, i: &In<'_>, task: &Task) -> R
             Out::of(&found)
         }
         method::LAYOUT => Out::of(&engine.layout_evidence(&i.args::<PathBuf>()?)?),
+        method::LOCAL_LAYOUT => Out::of(&engine.local_layout_evidence(&i.args::<PathBuf>()?)?),
         method::OPEN => opened(engine.open_task(&i.args::<PathBuf>()?, task)?),
         method::SUPPORT => {
             let s = engine.support();

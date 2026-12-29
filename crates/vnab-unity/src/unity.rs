@@ -75,6 +75,7 @@ pub mod class_id {
     pub const AUDIO_CLIP: i32 = 83;
     pub const VIDEO_CLIP: i32 = 329;
     pub const ASSET_BUNDLE: i32 = 142;
+    pub const RESOURCE_MANAGER: i32 = 147;
     #[must_use]
     pub fn label(id: i32) -> &'static str {
         match id {
@@ -85,6 +86,7 @@ pub mod class_id {
             AUDIO_CLIP => "AudioClip",
             VIDEO_CLIP => "VideoClip",
             ASSET_BUNDLE => "AssetBundle",
+            RESOURCE_MANAGER => "ResourceManager",
             21 => "Material",
             48 => "Shader",
             1 => "GameObject",
@@ -275,9 +277,16 @@ pub fn fallback_tree(version: &str, class_id: i32) -> Option<&'static TypeNode> 
     static MODERN: OnceLock<Vec<SerType>> = OnceLock::new();
     static DDLCPLUS: OnceLock<Vec<SerType>> = OnceLock::new();
     static CATSKISS: OnceLock<Vec<SerType>> = OnceLock::new();
+    static TRICOLOUR: OnceLock<Vec<SerType>> = OnceLock::new();
     let trees = match version {
         "6000.2.15f1" => MODERN.get_or_init(|| serde_json::from_str(include_str!("../data/unity_6000_2_15f1.json")).unwrap_or_default()),
         "2019.4.20f1" => DDLCPLUS.get_or_init(|| serde_json::from_str(include_str!("../data/unity_2019_4_20f1.json")).unwrap_or_default()),
+        // Catboys Steam embeds the same Texture2D tree. Its stripped Sprite
+        // and AudioClip records also match this schema byte-for-byte.
+        "2019.4.28f1" if matches!(class_id, 28 | 83 | 213) => {
+            TRICOLOUR.get_or_init(|| serde_json::from_str(include_str!("../data/unity_2019_4_33f1.json")).unwrap_or_default())
+        }
+        "2019.4.33f1" => TRICOLOUR.get_or_init(|| serde_json::from_str(include_str!("../data/unity_2019_4_33f1.json")).unwrap_or_default()),
         "2018.4.19f1" => CATSKISS.get_or_init(|| serde_json::from_str(include_str!("../data/unity_2018_4_19f1.json")).unwrap_or_default()),
         _ => return None,
     };
@@ -617,8 +626,10 @@ pub fn read_object(root: &TypeNode, bytes: &[u8]) -> Result<Value> {
 
 /// Parse a fixed, verified object layout and reject any unconsumed tail.
 pub fn read_object_exact(root: &TypeNode, bytes: &[u8]) -> Result<Value> {
-    let mut c=Cur { d:bytes,p:0 };let value=read_value(root,&mut c)?;
-    anyhow::ensure!(c.p==bytes.len(),"Unity object layout mismatch: consumed {} of {}",c.p,bytes.len());Ok(value)
+    let mut c = Cur { d: bytes, p: 0 };
+    let value = read_value(root, &mut c)?;
+    anyhow::ensure!(c.p == bytes.len(), "Unity object layout mismatch: consumed {} of {}", c.p, bytes.len());
+    Ok(value)
 }
 
 fn read_value(node: &TypeNode, c: &mut Cur<'_>) -> Result<Value> {
@@ -1024,5 +1035,21 @@ mod unity_lzma_tests {
         assert_eq!(super::lzma_prefix(&encoded, data.len(), 9).unwrap(), &data[..9]);
         assert!(super::lzma_block(&encoded[..4], data.len()).is_err());
         assert!(super::lzma_block(&encoded, 257 * 1024 * 1024).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tricolour_schema_tests {
+    #[test]
+    fn exact_version_schema_is_auditable_and_limited_to_verified_classes() -> anyhow::Result<()> {
+        let types: Vec<super::SerType> = serde_json::from_str(include_str!("../data/unity_2019_4_33f1.json"))?;
+        let classes: Vec<_> = types.iter().map(|t| t.class_id).collect();
+        assert_eq!(classes, [28, 83, 213, 687078895]);
+        for class in classes {
+            assert!(super::fallback_tree("2019.4.33f1", class).is_some());
+            assert!(super::fallback_tree("2019.4.34f1", class).is_none());
+        }
+        assert!(super::fallback_tree("2019.4.33f1", 114).is_none());
+        Ok(())
     }
 }

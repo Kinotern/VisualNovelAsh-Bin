@@ -202,7 +202,7 @@ fn part(name: &str, place: Place, b: &[u8]) -> Result<Part> {
     Ok(Part { name: name.to_owned(), left: 0, top: 0, size, opacity: 255, blend: ALPHA, place })
 }
 
-fn member_part(game: &Game, name: &str, a: usize, i: usize) -> Result<Part> {
+pub(crate) fn member_part(game: &Game, name: &str, a: usize, i: usize) -> Result<Part> {
     let head = game.picture_head(a, i, 4096)?;
     if let Some(size) = images::size(&head) {
         return Ok(Part { name: name.to_owned(), left: 0, top: 0, size, opacity: 255, blend: ALPHA, place: Place::Member(a, i) });

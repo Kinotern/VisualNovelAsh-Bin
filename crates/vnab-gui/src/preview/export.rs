@@ -15,6 +15,7 @@ use vnab_core::log::{Cat, Line};
 use vnab_media::transcode::{AudioFormat, VideoAudioChoice, VideoFormat};
 
 use super::Preview;
+#[cfg(test)]
 use super::anim::Clock;
 use crate::app::Browser;
 
@@ -46,6 +47,7 @@ pub enum ExportKind {
     Live2dPng,
     /// Live2D：导出原始 `.l2d` 包。
     Live2dPackage,
+    MeshObj,
 }
 
 /// 清洗导出文件名中的非法 Windows 字符（含 `>`、`:` 等虚拟路径分隔符）。
@@ -75,6 +77,7 @@ impl ExportKind {
             Self::Video(fmt) => fmt.extension(),
             Self::Font => "ttf",
             Self::Live2dPackage => "l2d",
+            Self::MeshObj => "obj",
         }
     }
 }
@@ -168,6 +171,7 @@ fn export_items_for(
                 out.push((fmt.export_label().to_owned(), note.to_owned(), ExportKind::Video(fmt)));
             }
         }
+        Body::Mesh(_) => out.push((tr!("导出模型 OBJ…", "Export mesh as OBJ…").to_owned(), "UV0".into(), ExportKind::MeshObj)),
         Body::Live2d(_) => {
             if has_live2d_frame {
                 out.push((tr!("导出当前姿态 PNG…", "Export current pose as PNG…").to_owned(), String::new(), ExportKind::Live2dPng));
@@ -184,7 +188,7 @@ pub struct ExportJob {
     content: Arc<Content>,
     kind: ExportKind,
     frame: usize,
-    clock: Clock,
+    timing: GifTiming,
     /// 编辑模式下的修改文本（有改动时优先于原文本导出）。
     lines: Option<Vec<String>>,
     /// 分层图：各层自己的显示状态（点导出时的）。
@@ -216,7 +220,7 @@ pub fn export_job(p: &Preview, kind: ExportKind) -> Option<ExportJob> {
         content: p.content.clone(),
         kind,
         frame: p.clock.frame,
-        clock: p.clock.clone(),
+        timing: p.clock.sequence(),
         lines: p.dirty.then(|| p.lines.clone()),
         own: p.layers.as_ref().map(|s| s.own.clone()).unwrap_or_default(),
         live2d_frame: p.live2d.as_ref().and_then(|l| l.current_frame()),
@@ -274,7 +278,7 @@ impl ExportJob {
                 })
             }
             ExportKind::Gif => {
-                let (bytes, summary) = gif_bytes(frames, &self.clock)?;
+                let (bytes, summary) = gif_with_timing(frames, &self.timing)?;
                 vnab_core::fsx::write(path, &bytes)?;
                 Ok(summary)
             }
@@ -331,6 +335,12 @@ impl ExportJob {
                 write_png(f, path)?;
                 Ok(format!("{}×{}", f.width, f.height))
             }
+            ExportKind::MeshObj => {
+                let Body::Mesh(mesh) = &self.content.body else { bail!("No mesh") };
+                let bytes = mesh.obj(task)?;
+                vnab_core::fsx::write(path, &bytes)?;
+                Ok(vnab_core::log::size(bytes.len() as u64))
+            }
             ExportKind::Live2dPackage => {
                 let Body::Live2d(l) = &self.content.body else { bail!(tr!("不是 Live2D 包", "Not a Live2D package")) };
                 vnab_core::fsx::write(path, &l.bytes)?;
@@ -375,11 +385,18 @@ pub(crate) fn write_png(f: &Frame, path: &Path) -> Result<()> {
 }
 
 /// 按 `clock` 时序将帧序列编码为 GIF，返回字节数据与摘要（帧数、总时长、是否循环）。
-pub fn gif_bytes(frames: &[Frame], clock: &Clock) -> Result<(Vec<u8>, String)> {
+type GifTiming = (Vec<(Option<usize>, f64)>, bool);
+
+#[cfg(test)]
+fn gif_bytes(frames: &[Frame], clock: &Clock) -> Result<(Vec<u8>, String)> {
+    gif_with_timing(frames, &clock.sequence())
+}
+
+fn gif_with_timing(frames: &[Frame], (seq, looping): &GifTiming) -> Result<(Vec<u8>, String)> {
+    let looping = *looping;
     if frames.is_empty() {
         bail!(tr!("没有图片", "No images"));
     }
-    let (seq, looping) = clock.sequence();
     let w = frames.iter().map(|f| f.width).max().unwrap_or(1).max(1);
     let h = frames.iter().map(|f| f.height).max().unwrap_or(1).max(1);
     let gw = u16::try_from(w).context(tr!("图片太宽，GIF 最多 65535", "Image too wide; GIF allows at most 65535"))?;
@@ -392,7 +409,7 @@ pub fn gif_bytes(frames: &[Frame], clock: &Clock) -> Result<(Vec<u8>, String)> {
     {
         let mut enc = gif::Encoder::new(&mut out, gw, gh, &[]).context(tr!("建立 GIF 失败", "Failed to create the GIF"))?;
         enc.set_repeat(if looping { gif::Repeat::Infinite } else { gif::Repeat::Finite(0) })?;
-        for (img, cs) in &seq {
+        for (img, cs) in seq {
             ensure!(cs.is_finite() && *cs <= 65535.0, "{}", trf!("一帧 {cs} 厘秒，GIF 放不下", "A frame of {cs} cs does not fit a GIF"));
             // 每帧覆盖整个画布；隐藏步骤输出全透明帧。
             let mut rgba = vec![0u8; wu * hu * 4];
@@ -498,6 +515,7 @@ mod tests {
     fn gif_of_tiny_animation() {
         let frames = vec![frame([255, 0, 0, 255]), frame([0, 0, 255, 255])];
         let anim = Animation {
+            audio: None,
             steps: vec![AnimStep { frame: Some(0), ticks: 3 }, AnimStep { frame: None, ticks: 3 }, AnimStep { frame: Some(1), ticks: 6 }],
             ticks_per_second: 30.0,
             looping: false,
@@ -591,7 +609,7 @@ mod tests {
             content: Arc::new(c),
             kind: ExportKind::Font,
             frame: 0,
-            clock: Clock::new(&Body::Info(Vec::new()), 0, false, 12.0, false),
+            timing: Clock::new(&Body::Info(Vec::new()), 0, false, 12.0, false).sequence(),
             lines: None,
             own: Vec::new(),
             live2d_frame: None,
@@ -630,7 +648,7 @@ mod tests {
             content: Arc::new(c.clone()),
             kind: ExportKind::CurrentFrame,
             frame: 0,
-            clock: Clock::new(&body, 2, false, 12.0, false),
+            timing: Clock::new(&body, 2, false, 12.0, false).sequence(),
             lines: None,
             own: Vec::new(),
             live2d_frame: None,
@@ -642,7 +660,7 @@ mod tests {
             content: Arc::new(c),
             kind: ExportKind::AllFrames,
             frame: 0,
-            clock: Clock::new(&body, 2, false, 12.0, false),
+            timing: Clock::new(&body, 2, false, 12.0, false).sequence(),
             lines: None,
             own: Vec::new(),
             live2d_frame: None,
@@ -737,7 +755,7 @@ mod layer_tests {
             content: Arc::new(c.clone()),
             kind,
             frame: 0,
-            clock: super::Clock::new(&c.body, 1, false, 12.0, false),
+            timing: super::Clock::new(&c.body, 1, false, 12.0, false).sequence(),
             lines: None,
             own,
             live2d_frame: None,
