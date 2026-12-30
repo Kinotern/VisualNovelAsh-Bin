@@ -147,8 +147,9 @@ impl Config {
 
     /// 散文件是不是比封包优先（0x4404E9）：发行版（封包里有 yscfg.ybn）看 `byte_834310`，开发时看 `byte_83430C`；
     /// 老版本没有这两个选项，总是先找散文件（[`Version::loose_always`]）。
-    pub fn loose_first(&self, version: &Version, release: bool) -> Result<bool> {
-        if version.loose_always() {
+    pub(crate) fn loose_first_for(&self, version: u32, release: bool) -> Result<bool> {
+        // 474: 0x457130/0x45713C set the same two flags used by 0x43C371.
+        if version != Version::MEDIA_ONLY && Version::of(version)?.loose_always() {
             return Ok(true);
         }
         let n = if release { 7 } else { 6 };
@@ -233,7 +234,7 @@ impl Table {
             Some(b"YSTD") => Table::Stats { version: head(&mut r)?, variables: r.u32()?, texts: r.u32()? },
             Some(b"YSTL") => {
                 let version = head(&mut r)?;
-                let wide = Version::of(version)?.list_flags;
+                let wide = Version::script_list_flags(version)?;
                 let count = r.size()?;
                 let scripts = (0..count)
                     .map(|_| {
@@ -294,7 +295,7 @@ impl Table {
             }
             Some(b"YSCF") => {
                 let version = head(&mut r)?;
-                let count = Version::of(version)?.options;
+                let count = Version::config_options(version)?;
                 let reserved = [r.u32()?, r.u32()?];
                 let (width, height, window) = (r.u32()?, r.u32()?, r.u32()?);
                 let (mut image_order, mut sound_order) = ([0u8; 8], [0u8; 4]);
@@ -369,7 +370,7 @@ impl Table {
                 }
             }
             Table::Scripts { version, scripts } => {
-                let flags = Version::of(*version)?.list_flags;
+                let flags = Version::script_list_flags(*version)?;
                 o.extend(b"YSTL");
                 u(&mut o, *version);
                 u(&mut o, n(scripts.len())?);
@@ -451,7 +452,7 @@ impl Table {
                 }
             }
             Table::Config { version, config: c } => {
-                let want = Version::of(*version)?.options;
+                let want = Version::config_options(*version)?;
                 ensure!(c.options.len() == want, "{}", trf!("options 要 {want} 个", "{want} options are required"));
                 o.extend(b"YSCF");
                 u(&mut o, *version);
@@ -834,6 +835,31 @@ pub mod tests {
     }
 
     #[test]
+    fn ystl_474_reads_wide_records_without_a_runtime_profile() -> Result<()> {
+        let cp = Codepage::Cp932;
+        let mut raw = b"YSTL".to_vec();
+        raw.extend(474u32.to_le_bytes());
+        raw.extend(2u32.to_le_bytes());
+        for (id, path, flags) in [(1u32, &b"a.yst"[..], 1u32), (7, &b"scripts/b.yst"[..], 0x102)] {
+            raw.extend(id.to_le_bytes());
+            raw.extend((path.len() as u32).to_le_bytes());
+            raw.extend(path);
+            raw.extend([0; 16]); // Timestamp and two fields before the final flag.
+            raw.extend(flags.to_le_bytes());
+        }
+        let table = Table::parse(&raw, cp)?;
+        let Table::Scripts { version, scripts } = &table else { unreachable!() };
+        assert_eq!(*version, 474);
+        assert_eq!((scripts[1].id, scripts[1].path.as_str(), scripts[1].flags), (7, "scripts/b.yst", Some(0x102)));
+        assert_eq!(Table::compile(&table.to_text(cp), None)?, raw);
+        assert!(Table::parse(&raw[..raw.len() - 1], cp).is_err());
+        raw.push(0);
+        assert!(Table::parse(&raw, cp).is_err());
+        assert!(Version::of(474).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn tables_round_trip() {
         for t in samples() {
             let b = t.build(Codepage::Cp932).unwrap();
@@ -855,11 +881,11 @@ pub mod tests {
         }
         let Table::Config { config, .. } = samples().pop().unwrap() else { panic!() };
         assert_eq!(config.image_exts().unwrap(), ["png", "webp", "bmp", "jpg"]);
-        let v = |n| Version::of(n).unwrap();
-        assert!(config.loose_first(v(555), true).unwrap() && !config.loose_first(v(555), false).unwrap() && config.loose_first(v(455), true).unwrap());
+        assert!(config.loose_first_for(555, true).unwrap() && !config.loose_first_for(555, false).unwrap() && config.loose_first_for(455, true).unwrap());
+        assert!(config.loose_first_for(474, true).unwrap() && !config.loose_first_for(474, false).unwrap());
         assert_eq!(config.sound_exts().unwrap(), ["ogg", "wav"]);
         let bad = Config { image_order: [7, 0, 0, 0, 0, 0, 0, 0], options: Vec::new(), ..config };
-        assert!(bad.image_exts().is_err() && bad.loose_first(v(555), true).is_err());
+        assert!(bad.image_exts().is_err() && bad.loose_first_for(555, true).is_err());
     }
 
     #[test]

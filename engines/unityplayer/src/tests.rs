@@ -526,3 +526,91 @@ fn catboys_steam_gallery_and_cri() -> Result<()> {
     assert!(matches!(c.body, Body::Audio(_)));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an installed Catboys Paradise (VNAB_CATBOYS); fully decodes every AWB track"]
+fn catboys_all_awb_tracks_decode() -> Result<()> {
+    use vnab_core::browse::{Loc, Media};
+
+    let root = PathBuf::from(std::env::var("VNAB_CATBOYS")?);
+    let data = data_dir(&root)?.context("Catboys Data")?;
+    let game = UnityEngine.open(&root)?;
+    let settings = EngineSettings::default();
+    let task = Task::silent();
+    let mut banks = 0;
+    let mut tracks = 0;
+    let mut later = 0;
+    let mut decoded = 0;
+    let mut silent = 0;
+    let mut failures = Vec::new();
+    for set in ["preinst", "fullinst"] {
+        let mut dirs = vec![data.join("StreamingAssets").join(set).join("snd")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).with_context(|| dir.display().to_string())? {
+                let entry = entry?;
+                let path = entry.path();
+                if entry.file_type()?.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("awb")) {
+                    continue;
+                }
+                banks += 1;
+                let name = path.strip_prefix(&data)?.display();
+                let waves = match game.children(&Loc::Path(path.clone()), &settings) {
+                    Ok(waves) if !waves.is_empty() => waves,
+                    Ok(_) => {
+                        failures.push(format!("{name}: no track entries"));
+                        continue;
+                    }
+                    Err(e) => {
+                        failures.push(format!("{name}: {e:#}"));
+                        continue;
+                    }
+                };
+                if waves.len() > 1 {
+                    println!("{name}: {} tracks ({} after first)", waves.len(), waves.len() - 1);
+                }
+                tracks += waves.len();
+                later += waves.len() - 1;
+                for wave in waves {
+                    let result = (|| -> Result<bool> {
+                        let content = game.load(&wave.loc, &settings, &task)?;
+                        let audio = match content.body {
+                            Body::Audio(audio) => audio,
+                            Body::Text { lines, .. } => anyhow::bail!("{}", lines.join(" ")),
+                            _ => anyhow::bail!("preview did not return audio"),
+                        };
+                        anyhow::ensure!(wave.tag.media == Media::Audio, "decoded track is not marked as audio");
+                        anyhow::ensure!(audio.rate > 0 && audio.frames() > 0, "empty PCM output");
+                        let mut nonzero = false;
+                        for channel in &audio.channels {
+                            anyhow::ensure!(channel.len() == audio.frames(), "unequal PCM channel lengths");
+                            for &sample in channel {
+                                anyhow::ensure!(sample.is_finite(), "non-finite PCM sample");
+                                nonzero |= sample != 0.0;
+                            }
+                        }
+                        Ok(!nonzero)
+                    })();
+                    match result {
+                        Ok(is_silent) => {
+                            decoded += 1;
+                            silent += usize::from(is_silent);
+                        }
+                        Err(e) => failures.push(format!("{name} / {}: {e:#}", wave.name)),
+                    }
+                }
+            }
+        }
+    }
+    println!("AWB banks={banks}, tracks={tracks}, after first={later}, decoded={decoded}, silent={silent}, failures={}", failures.len());
+    for failure in &failures {
+        eprintln!("{failure}");
+    }
+    assert_eq!((banks, tracks, later), (3046, 3425, 379));
+    assert!(failures.is_empty(), "one or more AWB banks or tracks could not be decoded");
+    assert_eq!(decoded, tracks);
+    Ok(())
+}

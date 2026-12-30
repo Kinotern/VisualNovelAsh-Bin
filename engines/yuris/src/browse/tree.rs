@@ -113,7 +113,7 @@ impl EngineLoc for YurisLoc {
 
 /// 已知的纯文本扩展名（与列表类型、文本预览共用）。
 pub(crate) fn is_text_ext(name: &str) -> bool {
-    matches!(ext_of(name).as_str(), "txt" | "ini" | "csv" | "xml" | "toml" | "cfg" | "log" | "yst" | "md" | "json")
+    matches!(ext_of(name).as_str(), "txt" | "ini" | "csv" | "xml" | "toml" | "cfg" | "log" | "yst" | "md" | "json" | "asm" | "c" | "bat")
 }
 
 /// 图片扩展名（与列表分类、图库查看器共用）。
@@ -140,6 +140,19 @@ pub fn media_of(name: &str) -> Media {
         _ if is_text_ext(name) => Media::Text,
         _ => Media::Unknown,
     }
+}
+
+/// Disk-only dispatch: no payload reads for ordinary entries or archive members.
+pub(crate) fn disk_file_type(path: &Path, name: &str) -> Result<(ItemKind, Media)> {
+    if let Some(head) = game::ypf_prefix(path)? {
+        if crate::ypf::is_ypf(&head) {
+            return Ok((ItemKind::Archive, Media::Unknown));
+        }
+        if crate::ops::detect(&head) == crate::ops::Kind::Video {
+            return Ok((ItemKind::File, Media::Video));
+        }
+    }
+    Ok((ItemKind::File, media_of(name)))
 }
 
 /// 预切分并规范化好的目录前缀匹配器（ASCII 段走零分配 `eq_ignore_ascii_case`，Unicode 段保持精确折叠）。
@@ -371,8 +384,8 @@ pub fn vfs_items(game: &Arc<Game>, dir: &str) -> Result<Vec<Item>> {
                     if arc_paths.contains(p.as_path()) {
                         continue;
                     }
-                    let tag = Tag::media(media_of(&name));
-                    extras.push(Item { name, kind: ItemKind::File, size: meta.len(), count: None, time, loc: Loc::Path(p), tag });
+                    let (kind, media) = disk_file_type(&p, &name).unwrap_or_else(|_| (ItemKind::File, media_of(&name)));
+                    extras.push(Item { name, kind, size: meta.len(), count: None, time, loc: Loc::Path(p), tag: Tag::media(media) });
                 }
             }
         }

@@ -35,13 +35,15 @@ const CACHE_MAGIC: &[u8; 6] = b"YRYPF1";
 const CACHE_VER: u32 = 1;
 /// 引擎拒绝更老的版本（0x4646C4：版本 < 234 报错 104120）。
 pub const MIN_VERSION: u32 = 0xEA;
+/// EUPHORIA HD's separate replacement CG archive, verified against the actual package.
+pub(crate) const PATCH_VERSION: u32 = 0x122;
 /// 修复块的块长（0x40C1BC 写死的循环步长）。
 const REPAIR_BLOCK: usize = 1024;
 
 /// 名字长度的换位表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Swaps {
-    /// 455、462、482、494 版 exe（0x452228、0x461528、0x46327C）。
+    /// 455、462、474、482、494 版 exe（474：0x45B6F4）。
     Middle,
     /// 554、555 版 exe（0x468A6C）。
     Late,
@@ -130,17 +132,17 @@ pub struct Layout {
 
 impl Layout {
     /// 各版本 exe 的读法：0x1C7（读索引的步长 18）、0x1CE、0x1E2（0x45D000）、0x1EE（0x45EC64）、0x1F4（0x464010）。
-    /// 0x1C7 与 0x1CE 完全一样，0x1E2 与 0x1EE 完全一样；它们之间未列出的版本没有核实过。
+    /// 474（0x1DA，读索引 0x4576AC、读成员 0x459FB4）与 455/462 同布局。
     pub fn of(version: u32) -> Result<Self> {
         Ok(match version {
-            0x1C7 | 0x1CE => Self { swaps: Swaps::Middle, wide: false, checks: Checks::Crc, key: 0xFF },
+            PATCH_VERSION | 0x1C7 | 0x1CE | 0x1DA => Self { swaps: Swaps::Middle, wide: false, checks: Checks::Crc, key: 0xFF },
             0x1E2 | 0x1EE => Self { swaps: Swaps::Middle, wide: true, checks: Checks::Murmur, key: 0xFF },
             0x1F4 => Self { swaps: Swaps::Late, wide: true, checks: Checks::Murmur, key: 0xFF ^ 0x36 },
             _ => bail!(
                 "{}",
                 trf!(
-                    "YPF 版本 0x{version:X} 的索引布局没有核实过，不支持（支持 0x1C7、0x1CE、0x1E2、0x1EE、0x1F4）",
-                    "the index layout of YPF version 0x{version:X} has not been verified and is not supported (supported: 0x1C7, 0x1CE, 0x1E2, 0x1EE, 0x1F4)"
+                    "YPF 版本 0x{version:X} 的索引布局没有核实过，不支持（支持 0x122、0x1C7、0x1CE、0x1DA、0x1E2、0x1EE、0x1F4）",
+                    "the index layout of YPF version 0x{version:X} has not been verified and is not supported (supported: 0x122, 0x1C7, 0x1CE, 0x1DA, 0x1E2, 0x1EE, 0x1F4)"
                 )
             ),
         })
@@ -1096,7 +1098,7 @@ mod tests {
     #[test]
     fn layouts_round_trip() {
         let t = crate::samples::TempDir::new("ypf");
-        for version in [0x1C7, 0x1CE, 0x1E2, 0x1EE, 0x1F4] {
+        for version in [PATCH_VERSION, 0x1C7, 0x1CE, 0x1DA, 0x1E2, 0x1EE, 0x1F4] {
             for repair in [false, true] {
                 let p = t.0.join(format!("{version}{repair}.ypf"));
                 create(&files(), version, repair, &p).unwrap();

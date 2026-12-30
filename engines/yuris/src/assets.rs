@@ -63,6 +63,7 @@ pub struct Assets {
     /// update 成员与最早原版内容是否一致的缓存（`(封包序号, 成员序号) -> bool`）。
     same_as_base_cache: Mutex<HashMap<(usize, usize), bool>>,
     pub config: Config,
+    pub(crate) config_version: u32,
     image_exts: Vec<&'static str>,
     sound_exts: Vec<&'static str>,
     pub loose_first: bool,
@@ -123,21 +124,41 @@ impl Assets {
             by_name,
             same_as_base_cache: Mutex::new(HashMap::new()),
             config: Config::default(),
+            config_version: 0,
             image_exts: Vec::new(),
             sound_exts: Vec::new(),
             loose_first: false,
         };
         // 读它的时候还不知道选项：先封包后散文件（选项都是 0 时的次序）。
         let release = s.map.contains_key(CONFIG);
-        let b = s.read(CONFIG)?.with_context(|| trf!("游戏里没有 {CONFIG}（引擎的错误 104060）", "the game has no {CONFIG} (engine error 104060)"))?;
+        let raw = s.read(CONFIG)?;
+        if raw.is_none()
+            && !s.archives.is_empty()
+            && s.archives.iter().all(|a| {
+                a.index.version == crate::ypf::PATCH_VERSION
+                    || (a.index.version == Version::MEDIA_ONLY
+                        && game::file_name(&a.path).eq_ignore_ascii_case("cg.ypf")
+                        && a.index.entries.iter().all(|e| IMAGE_EXTS.contains(&ext_of(e.path()).as_str())))
+            })
+        {
+            s.image_exts = IMAGE_EXTS.to_vec();
+            s.sound_exts = SOUND_EXTS.to_vec();
+            return Ok(s);
+        }
+        let b = raw.with_context(|| trf!("游戏里没有 {CONFIG}（引擎的错误 104060）", "the game has no {CONFIG} (engine error 104060)"))?;
         let Table::Config { version, config } = Table::parse(&b, Codepage::Cp932).context(CONFIG)? else {
             bail!("{}", trf!("{CONFIG} 不是设置表", "{CONFIG} is not a configuration table"));
         };
-        s.loose_first = config.loose_first(Version::of(version)?, release)?;
+        s.loose_first = config.loose_first_for(version, release)?;
         s.image_exts = config.image_exts()?;
         s.sound_exts = config.sound_exts()?;
         s.config = config;
+        s.config_version = version;
         Ok(s)
+    }
+
+    pub(crate) fn archive_only(&self) -> bool {
+        self.config_version == 0
     }
 
     pub(crate) fn loose_path(&self, n: &str) -> PathBuf {

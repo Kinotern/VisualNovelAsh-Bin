@@ -197,6 +197,48 @@ pub fn load(g: &Game, loc: &Loc, o: Options, task: &Task) -> Result<Content> {
         return Ok(Content { key, name, bytes: Arc::new(head), info, notes, body, edit: None, merged: None, diff: None, inspect: None });
     }
     let head = src.head(512)?;
+    if let Source::File(p) = &src {
+        let preview = |bytes, info, notes, body| Content {
+            key: key.clone(),
+            name: name.clone(),
+            bytes: Arc::new(bytes),
+            info,
+            notes,
+            body,
+            edit: None,
+            merged: None,
+            diff: None,
+            inspect: None,
+        };
+        if head.starts_with(super::rar::MAGIC) {
+            let files = super::rar::list(p, o.read.unwrap_or(Codepage::Gbk))?;
+            let info = info_line("RAR4", "", "", "", Some(len), &[log::items(files.len(), "成员", "entries")]);
+            let text = files.iter().map(|(name, raw, _)| format!("{name} · {raw} B")).collect();
+            let rows = files.into_iter().enumerate().map(|(i, (name, raw, packed))| (i + 1, vec![name, raw.to_string(), packed.to_string()])).collect();
+            let table = Table::grid(vec![tr!("文件名", "Name").into(), tr!("原始字节", "Bytes").into(), tr!("存储字节", "Stored bytes").into()], rows);
+            let note = tr!("只读成员清单；此处不展开 RAR 内容。", "Read-only member list; RAR payloads are not expanded here.");
+            return Ok(preview(Vec::new(), info, vec![note.into()], Body::text(text, Some(table))));
+        }
+        if head.starts_with(b"MZ") {
+            let bytes = src.head(64 << 10)?;
+            let info = info_line(tr!("EXE/DLL 静态预览", "EXE/DLL static preview"), "", "", "", Some(len), &[]);
+            let body = Body::text(hex_dump(&bytes), None);
+            return Ok(preview(if len == bytes.len() as u64 { bytes } else { Vec::new() }, info, Vec::new(), body));
+        }
+        if len > 256 << 10 && matches!(crate::game::ext_of(&name).as_str(), "asm" | "c" | "bat") {
+            let mut bytes = src.head(256 << 10)?;
+            if let Some(end) = bytes.iter().rposition(|&b| b == b'\n') {
+                bytes.truncate(end + 1);
+            }
+            if let Some((text, encoding)) = as_text(&bytes, &name, || Ok(text_codepage(&bytes, o.read, crate::game::ENCODING)))? {
+                let note = tr!("只显示文件开头，未载入全文。", "Shows the beginning of the file; the full text is not loaded.");
+                let info = info_line(tr!("文本预览", "Text preview"), encoding, "", "", Some(len), &[]);
+                return Ok(preview(Vec::new(), info, vec![note.into()], Body::text(lines(&text), None)));
+            }
+            let hex = hex_dump(bytes.get(..bytes.len().min(64 << 10)).unwrap_or_default());
+            return Ok(preview(Vec::new(), info_line(binary, "", "", "", Some(len), &[]), Vec::new(), Body::text(hex, None)));
+        }
+    }
     let kind = ops::detect(&head);
     if kind == Kind::Video {
         let notes = member_notes(g, &src, None)?;
@@ -308,7 +350,10 @@ pub fn load(g: &Game, loc: &Loc, o: Options, task: &Task) -> Result<Content> {
         }
         Kind::Save => save_content(g, &src, bytes, &o, mk),
         Kind::Script | Kind::Table => script_content(g, &src, bytes, kind, &o, &stored, task, mk),
-        Kind::Video | Kind::Other => match as_text(b, &name, || g.encoding_with(o.read, &crate::game::KeyOverride::Default))? {
+        Kind::Video | Kind::Other => match as_text(b, &name, || {
+            let default = g.encoding_with(o.read, &crate::game::KeyOverride::Default)?;
+            Ok(text_codepage(b, o.read, default))
+        })? {
             Some((text, e)) => {
                 let edit = match &src {
                     Source::File(p) if (p.starts_with(&g.work) || !p.starts_with(&g.root)) && e == "UTF-8" => {
@@ -691,9 +736,15 @@ fn decode_utf16(rest: &[u8], be: bool) -> Option<String> {
     (!s.contains('\0')).then_some(s)
 }
 
-/// 严格按明确编码头（BOM）或已知文本扩展名把文本解出来（只供预览，不按控制字节比例启发式猜）：
-/// 带 UTF-16LE / UTF-16BE / UTF-8 BOM 的严格按该编码解码；其余仅限已知文本扩展名（且不含 NUL），
-/// 合法 UTF-8 按 UTF-8，否则按游戏的读取编码（[`Game::encoding`]）。
+fn text_codepage(b: &[u8], explicit: Option<Codepage>, default: Codepage) -> Codepage {
+    explicit.unwrap_or_else(
+        || {
+            if default != Codepage::Gbk && !encoding::clean(b, default) && encoding::clean(b, Codepage::Gbk) { Codepage::Gbk } else { default }
+        },
+    )
+}
+
+/// 预览仅识别 BOM 或已知文本扩展名；优先合法 UTF-8，再用指定或回退编码。
 fn as_text(b: &[u8], name: &str, cp: impl FnOnce() -> Result<Codepage>) -> Result<Option<(String, &'static str)>> {
     if let Some(rest) = b.strip_prefix(&[0xFF, 0xFE]) {
         return Ok(decode_utf16(rest, false).map(|s| (s, "UTF-16LE")));

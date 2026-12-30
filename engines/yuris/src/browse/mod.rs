@@ -3,6 +3,8 @@
 //! 预览、工具菜单、修改后保存并回封。实现 [`vnab_core::engine::Game`]。
 
 pub mod content;
+pub(crate) mod loose;
+mod rar;
 pub mod tree;
 
 use std::collections::{BTreeMap, HashSet};
@@ -100,14 +102,8 @@ impl YurisGame {
             if hide_merged && meta.is_file() && self.game.index_of(&path).is_some() {
                 continue;
             }
-            let kind = if meta.is_dir() {
-                ItemKind::Dir
-            } else if game::is_archive(&path)? {
-                ItemKind::Archive
-            } else {
-                ItemKind::File
-            };
-            let tag = if kind == ItemKind::File { Tag::media(media_of(&name)) } else { Tag::default() };
+            let (kind, media) = if meta.is_dir() { (ItemKind::Dir, Media::Unknown) } else { tree::disk_file_type(&path, &name)? };
+            let tag = if kind == ItemKind::File { Tag::media(media) } else { Tag::default() };
             items.push(Item { name, kind, size: if meta.is_dir() { 0 } else { meta.len() }, count: None, time: mtime(&meta), loc: Loc::Path(path), tag });
         }
         items.sort_by_cached_key(|a| (a.kind != ItemKind::Dir, a.name.to_lowercase()));
@@ -149,6 +145,13 @@ impl Game for YurisGame {
     }
 
     fn load(&self, loc: &Loc, settings: &EngineSettings, task: &Task) -> Result<Content> {
+        task.check()?;
+        let standalone = self.game.assets.archive_only();
+        if (standalone || self.game.assets.config_version == crate::version::Version::MEDIA_ONLY || matches!(loc, Loc::Path(p) if game::update_rank(p) != 0))
+            && let Some(info) = loose::archive_info(&self.game.root, loc, standalone)?
+        {
+            return Ok(info);
+        }
         content::load(&self.game, loc, load_options(settings)?, task)
     }
 

@@ -95,6 +95,17 @@ pub const ALL: [Version; 6] = [
 ];
 
 impl Version {
+    /// 474 的资源浏览不依赖完整脚本运行时表。
+    pub(crate) const MEDIA_ONLY: u32 = 474;
+
+    /// 474：0x456E0C 在偏移 76 读标题长度，之前有九个 32 位选项槽。
+    pub(crate) fn config_options(number: u32) -> Result<usize> {
+        match number {
+            Self::MEDIA_ONLY => Ok(9),
+            _ => Ok(Self::of(number)?.options),
+        }
+    }
+
     /// 按版本号；没有核实过的报错。
     pub fn of(number: u32) -> Result<&'static Version> {
         ALL.iter().find(|v| v.number == number).with_context(|| {
@@ -105,6 +116,14 @@ impl Version {
                 known.join(tr!("，", ", "))
             )
         })
+    }
+
+    /// The 474 list is independently known; its runtime profile is not.
+    pub fn script_list_flags(number: u32) -> Result<bool> {
+        match number {
+            474 => Ok(true),
+            _ => Ok(Self::of(number)?.list_flags),
+        }
     }
 
     /// 未启用“散文件优先”开关的老版本（单文件模式以外恒定先找散文件：455 版 0x450449、462 版 0x451391、482 版 0x40D712、494 版 0x40D706）。

@@ -39,16 +39,20 @@ pub const PAC_DIR: &str = "pac";
 /// 脚本清单。
 const LIST: &str = "ysbin\\yst_list.ybn";
 
-/// 文件开头是不是 YPF 的签名。
-pub fn is_archive(p: &Path) -> Result<bool> {
+/// Probe only .ypf candidates. Some YU-RIS games use that suffix for loose video.
+pub(crate) fn ypf_prefix(p: &Path) -> Result<Option<Vec<u8>>> {
     use std::io::Read as _;
-    if ext_of(&file_name(p)) != "ypf" {
-        return Ok(false);
+    if !p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ypf")) {
+        return Ok(None);
     }
-    let mut head = Vec::new();
-    let mut f = std::fs::File::open(p).with_context(|| trf!("无法读取 {}", "cannot read {}", p.display()))?;
-    (&mut f).take(4).read_to_end(&mut head).with_context(|| trf!("无法读取 {}", "cannot read {}", p.display()))?;
-    Ok(ypf::is_ypf(&head))
+    let read = || trf!("无法读取 {}", "cannot read {}", p.display());
+    let mut head = Vec::with_capacity(16);
+    std::fs::File::open(p).with_context(read)?.take(16).read_to_end(&mut head).with_context(read)?;
+    Ok(Some(head))
+}
+
+pub fn is_archive(p: &Path) -> Result<bool> {
+    Ok(ypf_prefix(p)?.is_some_and(|head| ypf::is_ypf(&head)))
 }
 
 /// 一个目录里的文件和子目录，按名字排好（引擎用 FindFirstFile 列，NTFS 上就是这个次序）。
@@ -489,8 +493,13 @@ impl Game {
         let assets = Arc::new(Assets::new(&root, list)?);
         let given = product.map(|p| encoding::encode(p, ENCODING)).transpose()?;
         task.check()?;
-        task.stage(tr!("读 exe 找脚本密钥", "Reading the exe for script keys"), 0);
-        let keys = Keys { given, engines: exe::scan(&root, &CANDIDATES)? };
+        let engines = if assets.archive_only() || assets.config_version == Version::MEDIA_ONLY {
+            exe::Engines::default()
+        } else {
+            task.stage(tr!("读 exe 找脚本密钥", "Reading the exe for script keys"), 0);
+            exe::scan(&root, &CANDIDATES)?
+        };
+        let keys = Keys { given, engines };
         task.end_quiet();
         Ok(Self {
             root,
@@ -627,6 +636,9 @@ impl Game {
     pub fn encoding_with_task(&self, read: Option<Codepage>, key_ov: &KeyOverride, task: &vnab_core::Task) -> Result<Codepage> {
         if let Some(cp) = read {
             return Ok(cp);
+        }
+        if self.assets.archive_only() || self.assets.config_version == Version::MEDIA_ONLY {
+            return Ok(ENCODING);
         }
         if let Some(&cp) = self.encoding.lock().unwrap_or_else(PoisonError::into_inner).get(key_ov) {
             return Ok(cp);
@@ -858,6 +870,9 @@ impl Game {
 
     /// 脚本的源文件路径：`arc` 是封包序号（封包自己带着清单时用它的），None = 合并后的整个游戏。
     pub fn sources(&self, arc: Option<usize>) -> Result<Arc<Sources>> {
+        if self.assets.archive_only() {
+            return Ok(Arc::new(Sources::default()));
+        }
         let own = arc.filter(|&a| self.assets.archives.get(a).is_some_and(|a| a.index.find(LIST).is_some()));
         let mut map = self.sources.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(s) = map.get(&own) {

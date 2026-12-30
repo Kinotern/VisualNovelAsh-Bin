@@ -25,6 +25,7 @@ pub mod game;
 pub mod images;
 pub mod io;
 pub mod ir;
+mod lha;
 pub mod movies;
 pub mod msg;
 pub mod ops;

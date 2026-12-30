@@ -31,6 +31,8 @@ use crate::ypf::Codec;
 pub const MAGIC: &[u8; 4] = b"YSSD";
 /// 引擎只认这个版本（0x444788）。
 const VERSION: u32 = 480;
+// EUPHORIA HD's native save files use the same block layout with version 312.
+const EARLY_VERSION: u32 = 312;
 const SLOTS: usize = 1024;
 const HEADER: usize = 16 + SLOTS * 4;
 /// 内存存档的编号。
@@ -305,6 +307,7 @@ pub struct Block {
 /// 一个存档。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Save {
+    version: u32,
     count: u32,
     limit: u32,
     /// 各编号指着第几个块。
@@ -375,7 +378,7 @@ impl Save {
     pub fn parse(b: &[u8]) -> Result<Self> {
         ensure!(is_save(b), "{}", tr!("不是 YSSD 存档", "not a YSSD save"));
         let version = u32_at(b, 4).unwrap_or(0);
-        ensure!(version == VERSION, "{}", trf!("不支持的存档版本 {version}", "unsupported save version {version}"));
+        ensure!(matches!(version, VERSION | EARLY_VERSION), "{}", trf!("不支持的存档版本 {version}", "unsupported save version {version}"));
         let mut r = Reader::new(b);
         r.take(8)?;
         let (count, limit) = (r.u32()?, r.u32()?);
@@ -408,7 +411,7 @@ impl Save {
                     .with_context(|| trf!("存档的块表指到了块外（0x{o:X}）", "the block table points outside a block (0x{o:X})")),
             })
             .collect::<Result<Vec<_>>>()?;
-        let s = Self { count, limit, table, blocks };
+        let s = Self { version, count, limit, table, blocks };
         ensure!(s.build()? == b, "{}", tr!("存档的布局无法识别（无法按原样写回）", "unknown save layout (does not rebuild identically)"));
         Ok(s)
     }
@@ -449,7 +452,7 @@ impl Save {
             body.extend(data);
         }
         let mut o = MAGIC.to_vec();
-        for v in [VERSION, self.count, self.limit] {
+        for v in [self.version, self.count, self.limit] {
             o.extend(v.to_le_bytes());
         }
         for t in &self.table {
@@ -472,7 +475,7 @@ impl Save {
         }
         let mut head = [0u8; 8];
         f.read_exact(&mut head).ok()?;
-        if !is_save(&head) || u32_at(&head, 4) != Some(VERSION) {
+        if !is_save(&head) || !matches!(u32_at(&head, 4), Some(VERSION | EARLY_VERSION)) {
             return None;
         }
         let mut pos = HEADER as u64;
@@ -899,7 +902,7 @@ pub mod tests {
         for (i, b) in blocks.iter().enumerate() {
             table[b.dno as usize - 1] = Some(i);
         }
-        Save { count: blocks.len() as u32, limit: 1024, table, blocks }
+        Save { version: VERSION, count: blocks.len() as u32, limit: 1024, table, blocks }
     }
 
     #[test]

@@ -53,10 +53,25 @@ impl Engine for YurisEngine {
             config |= e.with_context(bad)?.file_name().to_string_lossy().eq_ignore_ascii_case(CONFIG);
         }
         if !config {
-            return Ok(None);
+            return self.local_layout_evidence(dir);
         }
         let arc = game::archives(dir, None)?.into_iter().next();
         Ok(arc.map(|p| trf!("{CONFIG} 和封包 {}（YPF）", "{CONFIG} and the archive {} (YPF)", file_name(&p))))
+    }
+
+    fn local_layout_evidence(&self, dir: &Path) -> Result<Option<String>> {
+        for e in std::fs::read_dir(dir)? {
+            let p = e?.path();
+            if p.is_file()
+                && let Some(head) = game::ypf_prefix(&p)?
+                && crate::ypf::is_ypf(&head)
+                && let Some(version) = crate::io::u32_at(&head, 4)
+                && (version == crate::ypf::PATCH_VERSION || (version == crate::version::Version::MEDIA_ONLY && file_name(&p).eq_ignore_ascii_case("cg.ypf")))
+            {
+                return Ok(Some(trf!("独立 YPF {version} 封包：{}", "standalone YPF {version} archive: {}", file_name(&p))));
+            }
+        }
+        Ok(None)
     }
 
     fn subdirs(&self) -> &'static [&'static str] {
@@ -68,6 +83,7 @@ impl Engine for YurisEngine {
     }
 
     fn open_task(&self, root: &Path, task: &Task) -> Result<Arc<dyn Game>> {
+        task.check()?;
         Ok(Arc::new(YurisGame::open_task(root, task)?))
     }
 

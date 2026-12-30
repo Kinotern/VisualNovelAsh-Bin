@@ -31,6 +31,13 @@ struct Picture {
     path: String,
     /// 找不到的是 None。
     source: Option<Source>,
+    nested: Option<NestedPicture>,
+}
+
+#[derive(Debug, Clone)]
+struct NestedPicture {
+    filename: String,
+    data: Arc<[u8]>,
 }
 
 impl Picture {
@@ -171,6 +178,47 @@ fn folders(kind: Kind, shelf: Shelf, root: &str, pictures: &[Picture]) -> Vec<Gr
     out
 }
 
+/// EUPHORIA HD uses cg\stand\<number>_<person>\st_<person><form>_<variant>.png.
+/// Keep the whole form token (including 'x'), and never infer semantic names from suffixes.
+fn sprite_form(person: &str, file: &str) -> Option<String> {
+    let (number, code) = person.split_once('_')?;
+    if number.len() != 2 || !number.bytes().all(|b| b.is_ascii_digit()) || code.is_empty() {
+        return None;
+    }
+    let stem = strip_file_ext(file);
+    let (form, variant) = stem.strip_prefix("st_")?.split_once('_')?;
+    let suffix = form.strip_prefix(code)?;
+    let digits = suffix.strip_suffix('x').unwrap_or(suffix);
+    (digits.len() == 2 && digits.bytes().all(|b| b.is_ascii_digit()) && !variant.is_empty()).then(|| form.to_owned())
+}
+
+fn euphoria_sprites(root: &str, pictures: &[Picture]) -> Vec<Group> {
+    let mut people: BTreeMap<&str, BTreeMap<String, Vec<Picture>>> = BTreeMap::new();
+    let mut unclassified = Vec::new();
+    for p in pictures {
+        let form = p.path.strip_prefix(root).and_then(|s| s.split_once('\\')).and_then(|(person, file)| {
+            (!file.contains('\\')).then_some(())?;
+            Some((person, sprite_form(person, file)?))
+        });
+        if let Some((person, form)) = form {
+            people.entry(person).or_default().entry(form).or_default().push(p.clone());
+        } else {
+            unclassified.push(p.clone());
+        }
+    }
+    let mut groups: Vec<_> = people
+        .into_iter()
+        .map(|(person, forms)| Group {
+            kind: Kind::Sprite,
+            title: person.to_owned(),
+            shelf: Shelf::Sprite,
+            items: forms.into_iter().map(|(title, pictures)| Item { title, pictures }).collect(),
+        })
+        .collect();
+    groups.extend(folders(Kind::Sprite, Shelf::Sprite, root, &unclassified));
+    groups
+}
+
 impl Viewer {
     /// `read`：读取编码（None = 试出来的）。框架的分类之外的图（界面零件等）都在最后的“其他”里。
     pub fn load(game: &Game, read: Option<Codepage>) -> Result<Self> {
@@ -188,7 +236,23 @@ impl Viewer {
         let assets = game.assets.clone();
         let mut all: Vec<Picture> = Vec::new();
         // 生效的封包成员，和框架的目录里的散文件（谁优先照引擎）；图库只需要 ERIS 的目录和 CG 鉴赏定义。
-        let e = game.eris_with_task(read, key_ov, task)?;
+        let media_only = assets.archive_only() || assets.config_version == crate::version::Version::MEDIA_ONLY;
+        let euphoria_hd = media_only && assets.config.title.split_ascii_whitespace().next().is_some_and(|title| title.eq_ignore_ascii_case("euphoria"));
+        let euphoria_stands = euphoria_hd
+            || (assets.archive_only()
+                && assets.map.contains_key("cg\\stand\\01_nem\\st_nem01_1001b.png")
+                && assets.map.contains_key("cg\\stand\\02_kan\\st_kan02_1011ct.png"));
+        let e = if media_only {
+            let mut folders = BTreeMap::new();
+            // Euphoria HD stores PNG assets in these distinct directories.
+            // Do not infer layer combinations or CG unlock slots.
+            if euphoria_hd || assets.archive_only() {
+                folders.extend([(STAND, "cg\\stand\\".into()), (EV, "cg\\ev\\".into()), (BG, "cg\\bg\\".into())]);
+            }
+            Arc::new(crate::eris::Eris { folders, ..Default::default() })
+        } else {
+            game.eris_with_task(read, key_ov, task)?
+        };
         task.check()?;
         let mut loose_set: HashSet<String> = HashSet::new();
         let mut scanned_roots: Vec<String> = Vec::new();
@@ -230,7 +294,7 @@ impl Viewer {
                 let has_dir = *dir_exists.entry(parent.to_owned()).or_insert_with(|| if parent.is_empty() { true } else { assets.loose_path(parent).is_dir() });
                 if has_dir { assets.find(&path) } else { assets.map.get(&path).map(|&(a, i)| Source::Member(a, i)) }
             };
-            all.push(Picture { name, source, path });
+            all.push(Picture { name, source, path, nested: None });
         }
         let mut groups = Vec::new();
         let mut used: BTreeSet<String> = BTreeSet::new();
@@ -239,8 +303,8 @@ impl Viewer {
             let one = |n: &String| {
                 let wanted = format!("{}{n}", e.folder(EV).unwrap_or_default());
                 match assets.locate(&wanted, Media::Image) {
-                    Some((path, source)) => Picture { name: n.clone(), path, source: Some(source) },
-                    None => Picture { name: n.clone(), path: wanted, source: None },
+                    Some((path, source)) => Picture { name: n.clone(), path, source: Some(source), nested: None },
+                    None => Picture { name: n.clone(), path: wanted, source: None, nested: None },
                 }
             };
             let pictures: Vec<Picture> = g.names.iter().map(one).collect();
@@ -257,11 +321,55 @@ impl Viewer {
             // 鉴赏里有的 CG 不再列一遍。
             let list: Vec<Picture> = all.iter().filter(|p| p.path.starts_with(&root) && !used.contains(&p.path)).cloned().collect();
             used.extend(list.iter().map(|p| p.path.clone()));
-            groups.extend(folders(kind, shelf, &root, &list));
+            if n == STAND && euphoria_stands {
+                groups.extend(euphoria_sprites(&root, &list));
+            } else {
+                groups.extend(folders(kind, shelf, &root, &list));
+            }
         }
         let rest: Vec<Picture> = all.into_iter().filter(|p| !used.contains(&p.path)).collect();
         groups.extend(folders(Kind::Other, Shelf::Other, "", &rest));
+        if euphoria_hd {
+            task.check()?;
+            match Self::selection_masks(&assets) {
+                Ok(group) => groups.extend(group),
+                Err(e) => task.warn(vnab_core::log::Cat::Read, format!("btn_c01_mask.lzh: {e:#}")),
+            }
+        }
         Ok(Self { assets, groups, work: game.work.clone() })
+    }
+
+    fn selection_masks(assets: &Assets) -> Result<Option<Group>> {
+        const MASKS: &str = "cgsys\\csel\\btn_c01_mask.lzh";
+        // Respect the mounted YPF/update order. Do not scan backup or patch directories.
+        let Some(&(a, i)) = assets.map.get(MASKS) else { return Ok(None) };
+        let arc = &assets.archives[a];
+        let entry = arc.entry(i)?;
+        anyhow::ensure!(entry.size.max(entry.stored) as usize <= crate::lha::MAX_INPUT, "nested LHA exceeds gallery limit");
+        let mut items = Vec::new();
+        let mut names = HashSet::new();
+        for member in crate::lha::read(&arc.read(i)?)? {
+            if crate::game::ext_of(&member.name) != "png" {
+                continue;
+            }
+            anyhow::ensure!(images::detect(&member.data) == Some(images::Format::Png), "invalid nested PNG: {}", member.name);
+            anyhow::ensure!(
+                images::size(&member.data).is_some_and(|(w, h)| (1..=2048).contains(&w) && (1..=2048).contains(&h)),
+                "invalid mask dimensions: {}",
+                member.name
+            );
+            anyhow::ensure!(names.insert(member.name.to_ascii_lowercase()), "duplicate nested PNG: {}", member.name);
+            let name = strip_file_ext(&member.name);
+            let picture = Picture {
+                name: name.clone(),
+                path: format!("{MASKS}\\{}", member.name),
+                source: Some(Source::Member(a, i)),
+                nested: Some(NestedPicture { filename: member.name, data: member.data.into() }),
+            };
+            items.push(Item { title: name, pictures: vec![picture] });
+        }
+        items.sort_by_key(|i| i.title.to_ascii_lowercase());
+        Ok((!items.is_empty()).then(|| Group { kind: Kind::Other, title: MASKS.into(), items, shelf: Shelf::Other }))
     }
 
     fn group_title(g: &Group) -> String {
@@ -323,7 +431,8 @@ impl Viewer {
     }
 
     fn frame(&self, p: &Picture) -> Result<Frame> {
-        let i = images::decode(&self.bytes(p.found()?)?).with_context(|| p.path.clone())?;
+        let decoded = if let Some(nested) = &p.nested { images::decode(&nested.data) } else { images::decode(&self.bytes(p.found()?)?) };
+        let i = decoded.with_context(|| p.path.clone())?;
         Ok(Frame { width: i.width, height: i.height, channels: 4, pixels: i.rgba, delay_ms: 0 })
     }
 }
@@ -345,7 +454,7 @@ impl Gallery for Viewer {
     fn stamp(&self) -> Option<String> {
         use std::fmt::Write as _;
         let orig = workplace::originals_only();
-        let mut s = format!("yuris {}\norig={}", env!("CARGO_PKG_VERSION"), usize::from(orig));
+        let mut s = format!("yuris {}\nlayout=2\norig={}", env!("CARGO_PKG_VERSION"), usize::from(orig));
         for a in &self.assets.archives {
             let (len, t) = file_sig(&a.path)?;
             let _ = write!(s, "\na\t{}\t{len}\t{t}", a.path.display());
@@ -433,19 +542,26 @@ impl Gallery for Viewer {
 
     fn background(&self, key: &str) -> Result<Option<Frame>> {
         let Some(source) = self.assets.find(key) else { return Ok(None) };
-        Ok(Some(self.frame(&Picture { name: String::new(), path: key.to_owned(), source: Some(source) })?))
+        Ok(Some(self.frame(&Picture { name: String::new(), path: key.to_owned(), source: Some(source), nested: None })?))
     }
 
     fn info(&self, item: &str, variant: &str) -> Option<GalleryInfo> {
         let (g, i, p) = self.picture(item, variant).ok()?;
         let source = p.source.as_ref()?;
-        let size = self.size_of(source)?;
+        let mut source_name = self.assets.describe(source);
+        let size = if let Some(nested) = &p.nested {
+            source_name.push('\\');
+            source_name.push_str(&nested.filename);
+            images::size(&nested.data)?
+        } else {
+            self.size_of(source)?
+        };
         Some(GalleryInfo {
             group: format!("{} · {}", Self::group_title(g), i.title),
             kind: g.kind.title().to_owned(),
             canvas: size,
             frames: 1,
-            layers: vec![GalleryLayer { name: p.name.clone(), offset: (0, 0), size, source: self.assets.describe(source), ..Default::default() }],
+            layers: vec![GalleryLayer { name: p.name.clone(), offset: (0, 0), size, source: source_name, ..Default::default() }],
             problem: None,
         })
     }
@@ -520,6 +636,14 @@ impl Gallery for Viewer {
 mod tests {
     use super::*;
     use crate::game::tests::make;
+
+    #[test]
+    fn euphoria_form_preserves_person_and_suffix_boundaries() {
+        assert_eq!(sprite_form("01_nem", "st_nem03x_1001bn.png").as_deref(), Some("nem03x"));
+        assert_eq!(sprite_form("12_mb1", "st_mb101_1001an.png").as_deref(), Some("mb101"));
+        assert!(sprite_form("13_mb2", "st_mb101_1001an.png").is_none());
+        assert!(sprite_form("01_nem", "st_nem03x.png").is_none());
+    }
 
     #[test]
     fn groups_from_game_definitions() {
