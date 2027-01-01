@@ -1069,12 +1069,13 @@ impl Viewer {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().id("scene-dialogue").max_h(px(96.)).overflow_y_scroll().text_sm().child(w.label))
+                    .child(crate::scrollbar::area_with("scene-dialogue", &self.scene_dialogue_scroll).max_h(px(96.)).text_sm().child(w.label))
                     .child(div().flex().flex_wrap().gap_2().children(w.choices.into_iter().enumerate().map(|(index, label)| {
                         button(("scene-choice", index), &label, false, true).on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(scene) = &mut this.scene {
                                 scene.advance(index as u32);
                             }
+                            this.scene_dialogue_scroll = ScrollHandle::new();
                             this.last_tick = std::time::Instant::now();
                             cx.notify();
                         }))

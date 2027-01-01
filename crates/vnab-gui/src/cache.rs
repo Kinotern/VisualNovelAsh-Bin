@@ -258,7 +258,7 @@ impl Decoder {
         if let Some(running_pre) = &st.active_prefetch {
             running_pre.cancel();
         }
-        let fresh: VecDeque<Job> = jobs.into_iter().filter(|j| !st.cache.contains(&j.key())).collect();
+        let fresh: VecDeque<Job> = jobs.into_iter().filter(|j| !crate::vfs::mounted(&j.loc) && !st.cache.contains(&j.key())).collect();
         st.prefetch = fresh;
         let wake = st.can_prefetch();
         drop(st);
@@ -329,7 +329,10 @@ fn main_worker(shared: &Shared, tx: &Sender<Event>) {
             let mut st = shared.state.lock().unwrap_or_else(PoisonError::into_inner);
             st.active_main.retain(|(id, _)| *id != slot);
             let stale = st.generation != generation || job.task.is_cancelled() || (job.req != 0 && job.req < st.latest_req);
+            // Loaded retains its Loc. A mounted Loc owns a tree and possibly
+            // gigabytes of private scratch files not counted by the preview LRU.
             if let Ok(l) = &result
+                && !crate::vfs::mounted(&job.loc)
                 && !stale
             {
                 let w = weight(l);

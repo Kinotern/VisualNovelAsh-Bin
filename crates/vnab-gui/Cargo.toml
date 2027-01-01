@@ -11,7 +11,17 @@ publish = false
 name = "vnab_gui"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+agent-debug = ["gpui/agent-debug"]
+
+[[bin]]
+name = "vnab-agent-debug"
+path = "src/agent_main.rs"
+required-features = ["agent-debug"]
+test = false
+
 [dependencies]
+vnab-archive.workspace = true
 vnab-core.workspace = true
 vnab-scene.workspace = true
 vnab-media.workspace = true
@@ -19,17 +29,23 @@ vnab-model.workspace = true
 vnab-cli.workspace = true
 vnab-studio.workspace = true
 anyhow.workspace = true
+async-channel = "2"
 encoding_rs.workspace = true
 gif.workspace = true
 gpui.workspace = true
 image.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 rmp-serde.workspace = true
 toml.workspace = true
 unicode-segmentation.workspace = true
+zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

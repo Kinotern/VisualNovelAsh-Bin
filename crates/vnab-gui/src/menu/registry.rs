@@ -46,6 +46,10 @@ pub enum BrowserAction {
     },
     ExportItem(Arc<dyn Game>, Loc, ExportAction),
     ImportItem(Arc<dyn Game>, Loc, ImportAction),
+    PreviewOriginal {
+        depth: usize,
+        item: Item,
+    },
     OpenEmbedded {
         depth: usize,
         item: Item,
@@ -58,6 +62,12 @@ pub enum BrowserAction {
         path: PathBuf,
         packer_name: String,
     },
+    ArchiveAction {
+        path: PathBuf,
+        embedded: bool,
+        extract: bool,
+    },
+    ExpandStego(PathBuf),
     CopyText(String),
     Reveal(PathBuf),
     RemoveRoot(PathBuf),
@@ -388,6 +398,63 @@ pub fn build_row_menu(
     };
 
     let missing = first.tag.origin.as_ref().is_some_and(|o| o.missing);
+    if n == 1
+        && !missing
+        && !m.export_only
+        && let Loc::Path(path) = &first.loc
+    {
+        for (enabled, embedded, list_id, extract_id, list, extract) in [
+            (
+                vnab_archive::archives::is_candidate(path),
+                false,
+                "archive.list",
+                "archive.extract",
+                tr!("列出压缩包成员", "List archive members"),
+                tr!("解压到…", "Extract archive to…"),
+            ),
+            (
+                vnab_archive::stego::is_candidate(path),
+                true,
+                "stego.list",
+                "stego.extract",
+                tr!("检查内嵌文件", "Check for embedded files"),
+                tr!("提取内嵌文件到…", "Extract embedded files to…"),
+            ),
+        ] {
+            if enabled {
+                b.push(MenuGroup::Primary, MenuItem::new(list_id, list, BrowserAction::ArchiveAction { path: path.clone(), embedded, extract: false }));
+                b.push(MenuGroup::Export, MenuItem::new(extract_id, extract, BrowserAction::ArchiveAction { path: path.clone(), embedded, extract: true }));
+                if !embedded && first.kind == vnab_core::browse::ItemKind::File {
+                    b.push(
+                        MenuGroup::Primary,
+                        MenuItem::new(
+                            "archive.preview-original",
+                            tr!("按原文件预览", "Preview original file"),
+                            BrowserAction::PreviewOriginal { depth: m.depth, item: first.clone() },
+                        ),
+                    );
+                }
+                if embedded {
+                    b.push(
+                        MenuGroup::Primary,
+                        MenuItem::new(
+                            "stego.play",
+                            tr!("播放原视频", "Play original video"),
+                            BrowserAction::PreviewOriginal { depth: m.depth, item: first.clone() },
+                        ),
+                    );
+                    b.push(
+                        MenuGroup::Export,
+                        MenuItem::new(
+                            "stego.expand",
+                            tr!("提取并解包内嵌文件…", "Extract and unpack embedded files…"),
+                            BrowserAction::ExpandStego(path.clone()),
+                        ),
+                    );
+                }
+            }
+        }
+    }
     let export_rows = |target| BrowserAction::ExportRows { depth: m.depth, rows: m.rows.clone(), target };
     let tool_produces = |p: Produces| tools.is_some_and(|t| t.iter().any(|x| x.section == Section::Export && x.produces == p));
     let action_produces = |p: Produces| export_actions.iter().any(|a| a.role != ExportRole::Raw && a.produces == p);
@@ -474,7 +541,11 @@ pub fn build_row_menu(
                         MenuGroup::Primary,
                         MenuItem::new(
                             "primary.open_embedded",
-                            tr!("打开内嵌文件", "Open embedded files"),
+                            if matches!(first.loc, Loc::Path(_)) {
+                                tr!("分栏浏览压缩包", "Browse archive in columns")
+                            } else {
+                                tr!("打开内嵌文件", "Open embedded files")
+                            },
                             BrowserAction::OpenEmbedded { depth: m.depth, item: first.clone() },
                         ),
                     );

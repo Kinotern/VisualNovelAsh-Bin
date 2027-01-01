@@ -16,6 +16,7 @@ pub(crate) mod layers;
 pub(crate) mod live2d;
 pub mod markup;
 mod mesh;
+mod password_presets;
 pub mod pe;
 pub mod structure;
 pub mod studio;
@@ -23,6 +24,8 @@ pub mod syntax;
 pub mod tabs;
 mod text;
 mod video;
+mod video_files;
+pub(crate) use video_files::{PasswordPrompt, listen_for_mounts, start_unpack, unpack_dialog};
 pub mod wrap;
 
 use std::cell::Cell;
@@ -55,6 +58,7 @@ actions!(preview, [SelectAll, FindPrevious]);
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("ctrl-a", SelectAll, Some("Preview")), KeyBinding::new("shift-enter", FindPrevious, Some("PreviewSearch"))]);
     editor::bind_keys(cx);
+    video_files::bind_keys(cx);
 }
 
 /// 文本与辅助预览子模式。
@@ -969,6 +973,12 @@ fn is_emote_content(content: &Content) -> bool {
 /// 渲染整个右侧预览面板。
 pub fn view(this: &Browser, window: &mut Window, cx: &mut Context<Browser>) -> AnyElement {
     let Some(p) = &this.preview else {
+        if !this.preview_loading
+            && this.preview_error.is_none()
+            && let Some(actions) = video_files::actions(this, cx)
+        {
+            return actions;
+        }
         let msg = if this.preview_loading {
             tr!("读取中…", "Loading…").to_owned()
         } else if let Some(e) = &this.preview_error {

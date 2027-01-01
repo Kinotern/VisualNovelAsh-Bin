@@ -99,6 +99,8 @@ pub fn text_typed(this: &mut Browser, key: &str, text: &str, cx: &mut Context<Br
 
 /// 在系统文件管理器中打开指定目录（目录不存在时先创建）。
 fn open_dir_in_shell(dir: &std::path::Path, cx: &mut App) -> anyhow::Result<()> {
+    #[cfg(all(windows, feature = "agent-debug"))]
+    anyhow::ensure!(crate::agent_debug::SESSION.get().is_none(), "Explorer disabled in agent-debug");
     vnab_core::fsx::create_dir(dir)?;
     #[cfg(windows)]
     {

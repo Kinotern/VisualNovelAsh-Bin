@@ -82,3 +82,7 @@
 三套包均为 10 个人物、18 种形态码、763 张；只调整立绘入口结构，不改 CG、背景、其他页或资源字节。图库缓存签名也已升级，避免旧条目编号命中新布局的缓存。
 
 严格 Clippy、86 项常规测试和 6 项真实安装测试通过。分类回归逐条核对三套包的 763 张立绘来源分别落入正确的人物和形态，并为每种形态渲染一张。Release 插件已更新；发布版 CLI 再次核实三套包的 10 个人物分组和独立的 `nem03x` 条目，总图数仍为 3,839／2,842／2,844。旧 DLL：`target/vnab_yuris.before-sprite-forms.20261231-000112-869.dll`。
+
+## 2027-01-01 · agent-debug 首次验收：区分版本和测试范围
+
+[离屏浏览器](2027_01_01_AgentDebug离屏界面开发日志.md) 可直接读取主浏览器各列的 selected、loading 与 error，不代表已经验证独立立绘查看器。此次旧记录中的 HD 路径下未找到 pac/cg.ypf，未重跑 HD 图库。另在 A份/原版/【PC】EUPHORIA/EUPHORIA/pac/cg.ypf 复核，插件返回版本 0x1C4 尚不支持，见 target/agent-ui-audit/release-game2/events.jsonl。它与前文 HD 的 0x1DA 样本不同；本次没有改动引擎或原有分类统计。

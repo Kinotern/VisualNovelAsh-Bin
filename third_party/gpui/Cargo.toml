@@ -53,15 +53,15 @@ macos-blade = [
 ]
 runtime_shaders = []
 screen-capture = ["scap"]
+agent-debug = ["test-support"]
 test-support = [
-    "leak-detection",
-    "collections/test-support",
     "rand",
-    "util/test-support",
     "http_client/test-support",
     "wayland",
     "x11",
 ]
+# Additional diagnostics and upstream-only test helpers are not required to drive a headless TestWindow.
+full-test-support = ["test-support", "leak-detection", "collections/test-support", "util/test-support"]
 wayland = [
     "blade-graphics",
     "blade-macros",

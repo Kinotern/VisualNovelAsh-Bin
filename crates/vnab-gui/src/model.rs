@@ -423,12 +423,20 @@ pub type Listing = (Option<Arc<dyn Game>>, Vec<Item>);
 
 /// 列出某位置下的子项。`game` 为父栏所属游戏（向下进入时继承）；超出游戏目录范围则独立识别。
 pub fn list(loc: &Loc, game: Option<Arc<dyn Game>>, settings: &crate::settings::Settings, task: &Task) -> Result<Listing> {
-    list_noting(loc, game, settings, task, Hooks::NONE)
+    list_noting(loc, game, settings, task, Hooks::NONE, None)
 }
 
 /// [`list`]，带给界面的回调（[`Hooks`]）。
-pub fn list_noting(loc: &Loc, game: Option<Arc<dyn Game>>, settings: &crate::settings::Settings, task: &Task, hooks: Hooks<'_>) -> Result<Listing> {
+pub fn list_noting(
+    loc: &Loc, game: Option<Arc<dyn Game>>, settings: &crate::settings::Settings, task: &Task, hooks: Hooks<'_>, ui: crate::vfs::Interactive<'_>,
+) -> Result<Listing> {
     task.check()?;
+    // Keep plugin locations and recognized game archives with their owning engine.
+    // Host mounts have no Game: plugin cache keys, editors and actions must not
+    // be applied to their descendants.
+    if crate::vfs::mounted(loc) || matches!(loc, Loc::Path(p) if p.is_file() && !game.as_ref().is_some_and(|g| g.is_archive(p))) {
+        return Ok((None, crate::vfs::list(loc, task, ui)?));
+    }
     match loc {
         Loc::Path(dir) => {
             let inside = game.as_ref().is_some_and(|g| dir.starts_with(g.root()));
@@ -463,7 +471,18 @@ pub fn is_container(item: &Item) -> bool {
 /// 判断条目是否为普通文件外观（单击预览）但支持双击 / Enter / → 进入浏览内嵌子文件（如含内嵌资源的 PE 容器）。
 #[must_use]
 pub fn is_openable_file(item: &Item) -> bool {
-    item.kind == ItemKind::File && item.loc.engine_is_container()
+    item.kind == ItemKind::File && (item.loc.engine_is_container() || disk_archive(item))
+}
+
+/// Preserve ordinary file export semantics and avoid probing arbitrary files.
+pub fn disk_archive(item: &Item) -> bool {
+    item.kind == ItemKind::File
+        && vnab_archive::archives::has_archive_suffix(&item.name)
+        && matches!(&item.loc, Loc::Path(path) if vnab_archive::archives::is_candidate(path))
+}
+
+pub fn media_path(item: &Item) -> bool {
+    item.kind == ItemKind::File && matches!(&item.loc, Loc::Path(path) if vnab_archive::stego::is_candidate(path))
 }
 
 /// 加载预览内容；`settings` 为对应引擎设置（游戏外使用全局设置，主要提供读取编码）。
@@ -471,7 +490,7 @@ pub fn load(loc: &Loc, game: Option<&Arc<dyn Game>>, settings: &EngineSettings, 
     task.check()?;
     match game {
         Some(g) => g.load(loc, settings, task),
-        None => generic(loc, settings),
+        None => generic(loc, settings, task),
     }
 }
 
@@ -657,7 +676,7 @@ pub fn enrich_inspect(content: &mut Content) {
 }
 
 /// 游戏目录之外文件的通用预览：优先识别标准图像/音频/视频，其次按文本解析，否则回退十六进制。
-fn generic(loc: &Loc, settings: &EngineSettings) -> Result<Content> {
+fn generic(loc: &Loc, settings: &EngineSettings, task: &Task) -> Result<Content> {
     let name = loc.file_name();
     let e = ext(&name);
     let build_video_file = |p: &Path, tag: String| -> Result<Content> {
@@ -718,7 +737,7 @@ fn generic(loc: &Loc, settings: &EngineSettings) -> Result<Content> {
             }
         }
     }
-    let bytes = Arc::new(loc.read()?);
+    let bytes = Arc::new(crate::vfs::read(loc, task)?);
     let mut edit = None;
     let mut notes = Vec::new();
     let mut inspect = None;
@@ -1445,13 +1464,13 @@ mod tests {
         let utf8 = dir.join("a.txt");
         std::fs::write(&utf8, "x\ny").unwrap();
         let none = EngineSettings::new();
-        let c = generic(&Loc::Path(utf8.clone()), &none).unwrap();
+        let c = generic(&Loc::Path(utf8.clone()), &none, &Task::silent()).unwrap();
         assert_eq!(c.edit.map(|e| e.saved), Some(utf8));
         let gbk = dir.join("b.txt");
         std::fs::write(&gbk, encoding_rs::GBK.encode("你好，世界。今天天气很好。").0).unwrap();
         let mut gb = EngineSettings::new();
         gb.insert("read_encoding".into(), toml::Value::String("gbk".into()));
-        let c = generic(&Loc::Path(gbk.clone()), &gb).unwrap();
+        let c = generic(&Loc::Path(gbk.clone()), &gb, &Task::silent()).unwrap();
         assert!(c.edit.is_none(), "only UTF-8 is saved in place");
         assert!(c.info.ends_with("gbk"), "{}", c.info);
         let out = export_as(&c, &Loc::Path(gbk.clone()), &dir.join("b.export.txt"), ExportTarget::DefaultConverted, &Task::silent()).unwrap();
@@ -1459,7 +1478,7 @@ mod tests {
         // 影片：原文件从文件本身读，不是预览里的空字节。
         let movie = dir.join("m.mp4");
         std::fs::write(&movie, b"not really a movie").unwrap();
-        let c = generic(&Loc::Path(movie.clone()), &none).unwrap();
+        let c = generic(&Loc::Path(movie.clone()), &none, &Task::silent()).unwrap();
         let out = export_as(&c, &Loc::Path(movie), &dir.join("copy.mp4"), ExportTarget::Original, &Task::silent()).unwrap();
         assert_eq!(std::fs::read(&out[0]).unwrap(), b"not really a movie");
         let _ = std::fs::remove_dir_all(&dir);

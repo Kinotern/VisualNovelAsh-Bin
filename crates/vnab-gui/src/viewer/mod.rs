@@ -306,6 +306,7 @@ pub struct Viewer {
     /// 当前显示的交互式 Live2D 状态（共享主窗口完整的 2048px 舞台与 5 页分析面板）。
     live2d: Option<crate::preview::live2d::Live2dState>,
     scene: Option<scene::State>,
+    scene_dialogue_scroll: ScrollHandle,
     /// 当前显示的流式视频播放器（复用无缝循环与 GPU 短循环缓存）。
     video: Option<crate::preview::VideoState>,
     /// 动画播放时钟（原生执行引擎动画程序的步进、隐藏帧、tick 速率与循环点）。
@@ -561,6 +562,7 @@ impl Viewer {
             layered: None,
             live2d: None,
             scene: None,
+            scene_dialogue_scroll: ScrollHandle::new(),
             video: None,
             anim: None,
             l2d_meta_scroll: ScrollHandle::new(),
@@ -990,6 +992,7 @@ impl Viewer {
                         self.last_tick = Instant::now();
                         if let Some(scene) = p.scene.take() {
                             self.scene = Some(scene::State::new(scene));
+                            self.scene_dialogue_scroll = ScrollHandle::new();
                         } else if let Some((bundle, motion)) = p.live2d.take() {
                             let mut l2d = crate::preview::live2d::Live2dState::new(bundle, cx);
                             if let Some(m) = motion.as_deref() {

@@ -1,6 +1,7 @@
 /target
 /dist
 /Release
+/third_party/PSWBook/local.json
 /logs
 /.bk
 /gpp_tools

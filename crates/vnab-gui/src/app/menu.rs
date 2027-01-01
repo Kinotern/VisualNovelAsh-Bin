@@ -298,6 +298,19 @@ impl Browser {
             }
             BrowserAction::ExportItem(g, loc, act) => self.run_export_action(g, loc, act, cx),
             BrowserAction::ImportItem(g, loc, act) => self.run_import_action(g, loc, act, cx),
+            BrowserAction::PreviewOriginal { depth, item } => {
+                self.guard(cx, move |this, cx| {
+                    let Some(col) = this.columns.get_mut(depth) else { return };
+                    let Some(row) = col.row_of_key(&item.loc.key()) else { return };
+                    col.selected = Some(row);
+                    col.marks.clear();
+                    this.set_active(depth, cx);
+                    this.drop_columns(depth + 1);
+                    this.load_preview(depth, &item, cx);
+                    cx.notify();
+                });
+                return;
+            }
             BrowserAction::OpenEmbedded { depth, item } => {
                 self.open_embedded_file(depth, None, &item, cx);
                 return;
@@ -309,6 +322,12 @@ impl Browser {
             BrowserAction::UnpackExeSaveAs { path, packer_name } => {
                 self.settings.console = true;
                 self.unpack_exe_save_as(path, packer_name, cx);
+            }
+            BrowserAction::ArchiveAction { path, embedded, extract } => {
+                self.archive_action(path, embedded, extract, false, cx);
+            }
+            BrowserAction::ExpandStego(path) => {
+                self.expand_stego(path, window, cx);
             }
             BrowserAction::CopyText(t) => cx.write_to_clipboard(ClipboardItem::new_string(t)),
             BrowserAction::Reveal(p) => cx.reveal_path(&p),
@@ -549,6 +568,92 @@ impl Browser {
                 if items.len() == 1 { items.first().map(|i| i.name.clone()).unwrap_or_default() } else { vnab_core::log::items(items.len(), "项", "items") };
             let title = trf!("导出 {} → {}", "Export {} → {}", name, dir.display());
             this.spawn_task(title, cx, move |task| model::export_tree(items, game, &settings, &dir, target, task).map(|_| ()));
+        });
+    }
+
+    fn expand_stego(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) {
+        let probe_path = path.clone();
+        let probe = cx.background_executor().spawn(async move { vnab_archive::stego::single_archive(&probe_path, &Task::silent()) });
+        let preview_req = self.preview_req;
+        cx.spawn_in(window, async move |weak, cx| {
+            let result = probe.await;
+            let _ = cx.update(|window, app| {
+                let _ = weak.update(app, |this, cx| {
+                    // Don't jump back to a file or open a dialog after the user has navigated away.
+                    if this.preview_req != preview_req || this.has_modal() {
+                        return;
+                    }
+                    match result {
+                        Ok(Some(entry)) => preview::start_unpack(this, path, entry, window, cx),
+                        Ok(None) => this.archive_action(path, true, true, true, cx),
+                        Err(e) => {
+                            this.settings.console = true;
+                            this.put(Line::error(Cat::Task, trf!("无法检查内嵌文件：{e:#}", "Could not check embedded files: {e:#}")));
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn archive_action(&mut self, path: PathBuf, embedded: bool, extract: bool, unpack: bool, cx: &mut Context<Self>) {
+        self.settings.console = true;
+        if !extract {
+            let title = trf!("列出 {}", "List {}", path.display());
+            self.spawn_task(title, cx, move |task| {
+                let lines: Vec<_> = if embedded {
+                    vnab_archive::stego::list_task(&path, task)?.into_iter().map(|e| format!("{} · {} B", e.name, e.size)).collect()
+                } else {
+                    vnab_archive::archives::list_task(&path, task)?
+                        .into_iter()
+                        .map(|e| {
+                            if e.is_link_or_special() {
+                                trf!("{} · 链接或特殊文件", "{} · link or special file", e.path.escape_debug())
+                            } else if e.is_password_protected() {
+                                trf!("{} · 需要密码", "{} · password protected", e.path.escape_debug())
+                            } else if e.is_dir {
+                                format!("{}/", e.path.trim_end_matches('/').escape_debug())
+                            } else {
+                                format!("{} · {} B", e.path.escape_debug(), e.size)
+                            }
+                        })
+                        .collect()
+                };
+                if lines.is_empty() {
+                    task.ok(Cat::List, tr!("没有可列出的成员。", "No members to list."));
+                } else {
+                    let n = lines.len();
+                    task.put(Group::new(Line::ok(Cat::List, trf!("{n} 个成员", "{n} members"))).open().list(&lines));
+                }
+                Ok(())
+            });
+            return;
+        }
+        self.ask_folder(cx, move |this, dir, cx| {
+            let name = path.file_name().unwrap_or_else(|| std::ffi::OsStr::new("archive"));
+            let filename = if embedded {
+                let mut filename = name.to_os_string();
+                filename.push(if unpack { ".payload-files" } else { ".payloads" });
+                filename
+            } else {
+                vnab_archive::archives::extraction_folder_name(&name.to_string_lossy()).into()
+            };
+            let out = dir.join(filename);
+            let title = trf!("提取到 {}", "Extract to {}", out.display());
+            let refresh = out.clone();
+            let _ = this.spawn_task_opts(title, true, Some(refresh), cx, move |task| {
+                let count = if unpack {
+                    vnab_archive::stego::extract_contents(&path, &out, task)?
+                } else if embedded {
+                    vnab_archive::stego::extract(&path, &out, task)?
+                } else {
+                    vnab_archive::archives::extract(&path, &out, task)?
+                };
+                task.ok(Cat::Export, trf!("已提取 {count} 个文件 → {}", "Extracted {count} files → {}", out.display()));
+                Ok(())
+            });
         });
     }
 

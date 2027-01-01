@@ -105,7 +105,6 @@ pub struct VideoState {
     pending: Option<(usize, Receiver<anyhow::Result<Arc<Audio>>>)>,
     pub score_error: Option<String>,
     was_playing: bool,
-    autoplay: bool,
     loop_cache: LoopCache,
 }
 
@@ -116,11 +115,10 @@ impl VideoState {
 
     /// 独立打开视频播放器（不绑定主浏览器 `Settings`，供立绘查看器与主窗口共用）。
     pub fn open_with(src: &MovieSource, autoplay: bool, movie_sound: bool) -> Self {
-        let rx = spawn_open(src.clone(), None);
         let mut v = Self {
             source: src.clone(),
             player: None,
-            open_pending: Some(rx),
+            open_pending: Some(spawn_open(src.clone(), None)),
             open_error: None,
             audio_track: None,
             resume_seek: None,
@@ -143,7 +141,6 @@ impl VideoState {
             pending: None,
             score_error: None,
             was_playing: autoplay,
-            autoplay,
             loop_cache: LoopCache::default(),
         };
         match src {
@@ -159,7 +156,6 @@ impl VideoState {
         v
     }
 
-    /// 按新的 FFmpeg 音轨索引重新打开容器，并保持原有播放位置、倍速与音量。
     pub fn switch_audio_track(&mut self, track: Option<usize>) {
         if self.audio_track == track && self.open_pending.is_none() {
             return;
@@ -400,7 +396,7 @@ impl VideoState {
                         && est_frames <= LOOP_CACHE_MAX_FRAMES
                         && est_frames.saturating_mul(frame_bytes) <= LOOP_CACHE_MAX_BYTES;
                     self.loop_cache = LoopCache { eligible, recording: eligible && resumed.is_none(), ..LoopCache::default() };
-                    let on = self.was_playing && self.autoplay;
+                    let on = self.was_playing;
                     p.set_playing(on);
                     self.player = Some(p);
                     if let Some(m) = &self.music {
@@ -843,7 +839,7 @@ fn video_studio_dock(this: &Browser, v: &VideoState, cx: &mut Context<Browser>) 
         meta_tab = meta_tab.with_badge(meta_cnt.to_string());
     }
     let tabs = vec![sc_tab, DockTab::new("vid-props", tr!("属性", "Properties")), meta_tab];
-    let active = p.studio.video_tab.min(2);
+    let active = p.studio.video_tab.min(tabs.len() - 1);
     let group = DockGroup::new("video-dock", tabs, active, false);
     let weak_tab = cx.entity().downgrade();
     let header = vnab_studio::render_dock_group_header(
@@ -903,12 +899,14 @@ pub fn view(this: &Browser, cx: &mut Context<Browser>) -> AnyElement {
         .px(px(10.))
         .py(px(6.))
         .flex_wrap()
-        .child(chip("v-play", if playing { tr!("暂停", "Pause") } else { tr!("播放", "Play") }, playing).on_click(cx.listener(|this, _, _, cx| {
-            if let Some(p) = &mut this.preview {
-                super::toggle_play(p);
-            }
-            cx.notify();
-        })))
+        .child(chip("v-play", if playing { tr!("暂停", "Pause") } else { tr!("播放", "Play") }, playing).debug_selector(|| "video-play".into()).on_click(
+            cx.listener(|this, _, _, cx| {
+                if let Some(p) = &mut this.preview {
+                    super::toggle_play(p);
+                }
+                cx.notify();
+            }),
+        ))
         .child(chip("v-stop", tr!("停止", "Stop"), false).on_click(cx.listener(|this, _, _, cx| {
             if let Some(v) = this.preview.as_mut().and_then(|p| p.video.as_mut()) {
                 v.set_playing(false);

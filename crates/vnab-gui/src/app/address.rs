@@ -133,7 +133,7 @@ pub fn resolve(text: &str, roots: &[PathBuf], settings: &crate::settings::Settin
             Some(x) => x,
             None => bail!("{}", trf!("{so_far} 中不存在 {}", "{so_far} does not contain {}", head(rest))),
         };
-        if !tail.is_empty() && !(model::is_container(&item) || model::is_openable_file(&item)) {
+        if !tail.is_empty() && !(model::is_container(&item) || model::is_openable_file(&item) || model::media_path(&item)) {
             bail!("{}", trf!("{} 不是目录，无法定位后续路径 {tail}", "{} is not a folder; cannot locate {tail}", item.name));
         }
         for c in &chain {

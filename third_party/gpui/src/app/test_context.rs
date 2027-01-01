@@ -122,11 +122,24 @@ impl AppContext for TestAppContext {
 impl TestAppContext {
     /// Creates a new `TestAppContext`. Usually you can rely on `#[gpui::test]` to do this for you.
     pub fn build(dispatcher: TestDispatcher, fn_name: Option<&'static str>) -> Self {
+        Self::build_inner(dispatcher, fn_name, Arc::new(()), None)
+    }
+
+    /// Use real font metrics in an in-memory TestWindow, without WindowsPlatform.
+    #[cfg(all(windows, feature = "agent-debug"))]
+    pub fn offscreen(assets: impl crate::AssetSource) -> Result<Self> {
+        let devices = crate::DirectXDevices::new()?;
+        let fonts = crate::DirectWriteTextSystem::new(&devices)?;
+        Ok(Self::build_inner(TestDispatcher::new(StdRng::seed_from_u64(0)), None,
+            Arc::new(assets), Some(Arc::new(fonts))))
+    }
+
+    fn build_inner(dispatcher: TestDispatcher, fn_name: Option<&'static str>,
+        asset_source: Arc<dyn crate::AssetSource>, fonts: Option<Arc<dyn crate::PlatformTextSystem>>) -> Self {
         let arc_dispatcher = Arc::new(dispatcher.clone());
         let background_executor = BackgroundExecutor::new(arc_dispatcher.clone());
         let foreground_executor = ForegroundExecutor::new(arc_dispatcher);
-        let platform = TestPlatform::new(background_executor.clone(), foreground_executor.clone());
-        let asset_source = Arc::new(());
+        let platform = TestPlatform::new(background_executor.clone(), foreground_executor.clone(), fonts);
         let http_client = http_client::FakeHttpClient::with_404_response();
         let text_system = Arc::new(TextSystem::new(platform.text_system()));
 
@@ -146,6 +159,24 @@ impl TestAppContext {
     pub fn single() -> Self {
         let dispatcher = TestDispatcher::new(StdRng::seed_from_u64(0));
         Self::build(dispatcher, None)
+    }
+
+    /// File, directory, multi-selection flags for the pending virtual picker.
+    #[cfg(feature = "agent-debug")]
+    pub fn path_options(&self) -> Option<(bool, bool, bool)> {
+        self.test_platform.path_options()
+    }
+
+    /// Answer the current virtual file picker without invoking an OS dialog.
+    #[cfg(feature = "agent-debug")]
+    pub fn choose_paths(&self, paths: Option<Vec<std::path::PathBuf>>) -> bool {
+        self.test_platform.choose_paths(paths)
+    }
+
+    /// Labels for the pending multiple choice dialog.
+    #[cfg(feature = "agent-debug")]
+    pub fn prompt_choices(&self) -> Vec<String> {
+        self.test_platform.prompt_choices()
     }
 
     /// The name of the test function that created this `TestAppContext`

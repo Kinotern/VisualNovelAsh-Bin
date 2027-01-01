@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+vnab-archive.workspace = true
 vnab-core.workspace = true
 anyhow.workspace = true
 console.workspace = true

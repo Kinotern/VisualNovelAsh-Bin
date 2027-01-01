@@ -30,6 +30,7 @@ fn main() -> Result<()> {
     for p in [
         "engines",
         "crates/vnab-core",
+        "crates/vnab-archive",
         "crates/vnab-unity",
         "crates/vnab-unity-browser",
         "crates/vnab-kit",

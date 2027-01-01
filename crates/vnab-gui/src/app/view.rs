@@ -235,7 +235,7 @@ impl Browser {
                             let origin = item.tag.origin.clone();
                             let side = match (item.kind, item.count) {
                                 (_, Some(c)) => c.to_string(),
-                                (ItemKind::File, _) if item.size > 0 => theme::human_size(item.size),
+                                (ItemKind::File | ItemKind::Archive, _) if item.size > 0 => theme::human_size(item.size),
                                 _ => String::new(),
                             };
                             let mut tip_text = item.loc.name();
@@ -338,6 +338,7 @@ impl Browser {
                                 .children(badge);
                             let card = div()
                                 .id(("tile", row))
+                                .debug_selector(|| format!("row:{d}:{row}"))
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
@@ -405,11 +406,17 @@ impl Browser {
                         let selected = col.marks.contains(row) || (col.selected == Some(row) && (d != 0 || col.marks.rows.is_empty()));
                         let side = match (item.kind, item.count) {
                             (_, Some(c)) => c.to_string(),
-                            (ItemKind::File, _) if item.size > 0 => theme::human_size(item.size),
+                            (ItemKind::File | ItemKind::Archive, _) if item.size > 0 => theme::human_size(item.size),
                             _ => String::new(),
                         };
                         let container = model::is_container(item);
-                        let icon = div().text_size(px(11.)).child(nav::icon(item));
+                        let icon = div().flex().items_center().gap_1().text_size(px(11.)).child(nav::icon(item)).when(crate::vfs::locked(&item.loc), |d| {
+                            d.child(div().id(("locked-member", row)).debug_selector(|| format!("video-file-locked:{}", item.name)).child(theme::icon(
+                                ICON_LOCK,
+                                11.,
+                                warning(),
+                            )))
+                        });
                         // 虚拟文件夹图标附加虚线下划线以区分实体目录。
                         let icon = if item.kind == ItemKind::Group { icon.border_b_1().border_dashed().border_color(rgb(tertiary())) } else { icon };
                         let mut tip_text = match (d, &item.loc) {
@@ -530,6 +537,7 @@ impl Browser {
                             div()
                                 .id(row)
                                 .h(px(ROW_H))
+                                .debug_selector(|| format!("row:{d}:{row}"))
                                 .px(px(8.))
                                 .flex()
                                 .items_center()
@@ -1231,6 +1239,9 @@ impl Render for Browser {
         }
         if self.confirm.is_some() {
             root = root.child(self.confirm_dialog(cx));
+        }
+        if let Some(prompt) = &self.unpack_prompt {
+            root = root.child(preview::unpack_dialog(prompt, cx));
         }
         if cx.has_active_drag() && self.drag.is_none() {
             let can_import = self.preview.as_ref().is_some_and(|p| p.game.is_some() && p.import_actions.iter().any(|a| a.needs_path));

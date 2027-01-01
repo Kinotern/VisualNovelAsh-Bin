@@ -30,7 +30,7 @@ $engines = Get-ChildItem (Join-Path $root 'engines') -Directory |
     ForEach-Object { "vnab_$($_.Name).dll" }
 
 Remove-Item $Dist -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force (Join-Path $Dist 'lib'), (Join-Path $Dist 'plugin') | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $Dist 'lib'), (Join-Path $Dist 'plugin'), (Join-Path $Dist 'PSWBook') | Out-Null
 
 $missing = [System.Collections.Generic.List[string]]::new()
 
@@ -44,6 +44,11 @@ Take 'vnab-cli.exe' $Dist
 foreach ($dll in 'vnab_media.dll', 'vnab_gui.dll') { Take $dll (Join-Path $Dist 'lib') }
 foreach ($dll in $engines) { Take $dll (Join-Path $Dist 'plugin') }
 foreach ($doc in 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md') { Copy-Item (Join-Path $root $doc) $Dist -Force }
+if (Test-Path (Join-Path $root 'AGENT_DEBUG.md')) { Copy-Item (Join-Path $root 'AGENT_DEBUG.md') $Dist -Force }
+foreach ($file in 'entries.json', 'README.md') {
+    $preset = Join-Path (Join-Path $root 'third_party\PSWBook') $file
+    Copy-Item -LiteralPath $preset -Destination (Join-Path $Dist 'PSWBook') -Force
+}
 
 if ($missing.Count -gt 0) { throw "产物缺失（target\$Profile）：$($missing -join ', ')" }
 

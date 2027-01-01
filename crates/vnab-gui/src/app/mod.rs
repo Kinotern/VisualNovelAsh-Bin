@@ -414,6 +414,8 @@ pub struct Browser {
     pub active: usize,
     next_id: u64,
     pub preview: Option<Preview>,
+    pub(crate) unpack_prompt: Option<preview::PasswordPrompt>,
+    mount_questions: crate::vfs::Questions,
     preview_task: Task,
     preview_req: u64,
     pub preview_loading: bool,
@@ -651,6 +653,8 @@ impl Browser {
             active: 0,
             next_id: 1,
             preview: None,
+            unpack_prompt: None,
+            mount_questions: preview::listen_for_mounts(window, cx),
             preview_task: Task::silent(),
             preview_req: 0,
             preview_loading: false,
@@ -842,6 +846,10 @@ impl Browser {
 
     /// 周期调度：推进动画、音视频进度、任务进度与延迟预取；返回是否需要重绘。
     fn tick(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.unpack_prompt.as_ref().is_some_and(preview::PasswordPrompt::cancelled) {
+            self.unpack_prompt = None;
+            cx.notify();
+        }
         // 光暗、虚拟路径的过渡按时间结束（不靠哪一次画面恰好画到它结束之后）。
         if self.ripple.as_ref().is_some_and(|r| r.frame().is_none()) {
             self.ripple = None;
@@ -937,7 +945,20 @@ impl Browser {
                     }
                 }
                 // 任务输出可能改动了磁盘文件，刷新当前可见目录列表（同时触发 KrKr 增量重解析新增/改写 PE）。
-                self.refresh_listings();
+                if should_refresh {
+                    self.refresh_listings();
+                } else {
+                    // Exporting a copy can change the disk directory, not the
+                    // read-only mount. Relisting it would lose the open session
+                    // and ask for its password again after every Save.
+                    for d in 1..self.columns.len() {
+                        let column = &self.columns[d];
+                        if column.loc.as_ref().is_some_and(crate::vfs::mounted) || column.items.first().is_some_and(|item| crate::vfs::mounted(&item.loc)) {
+                            break;
+                        }
+                        self.relist(d);
+                    }
+                }
             }
             Event::MenuTools { req, tools, export_actions, import_actions, packer } => self.menu_tools(req, tools, export_actions, import_actions, packer),
             Event::GameTools { root, tools } => {
@@ -1352,6 +1373,7 @@ impl Browser {
         let seq = self.next_id;
         self.next_id += 1;
         col.list_seq = seq;
+        let questions = self.mount_questions.clone();
         let (id, game, task, tx, settings) = (col.id, col.game.clone(), col.task.clone(), self.tx.clone(), self.settings.clone());
         std::thread::spawn(move || {
             let noted = |g: &engine::Identified| {
@@ -1362,8 +1384,9 @@ impl Browser {
                 let _ = tx.send(Event::Joined { id, seq, task: t.clone() });
             };
             let hooks = model::Hooks { noted: &noted, joined: &joined };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| model::list_noting(&loc, game, &settings, &task, hooks)))
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("{}", tr!("列出内容时发生内部错误（panic）", "Internal error while listing (panic)"))));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| model::list_noting(&loc, game, &settings, &task, hooks, Some((seq, &questions)))))
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("{}", tr!("列出内容时发生内部错误（panic）", "Internal error while listing (panic)"))));
             // 读完了才按的停止：结果照用。
             let cancelled = result.as_ref().err().is_some_and(|e| task.is_cancelled() || vnab_core::task::is_cancelled(e));
             let result = result.map_err(|e| format!("{e:#}"));
@@ -1584,11 +1607,11 @@ impl Browser {
     }
 
     /// 将可展开文件（如含内嵌资源的 `.exe`/`.dll`）作为容器在下一分栏打开。
-    pub(super) fn open_embedded_file(&mut self, depth: usize, row: Option<usize>, item: &Item, cx: &mut Context<Self>) {
+    pub(crate) fn open_embedded_file(&mut self, depth: usize, row: Option<usize>, item: &Item, cx: &mut Context<Self>) {
         let item = item.clone();
         self.guard(cx, move |this, cx| {
             this.close_all_popups();
-            if let Some(r) = row
+            if let Some(r) = row.or_else(|| this.columns.get(depth)?.row_of_key(&item.loc.key()))
                 && let Some(c) = this.columns.get_mut(depth)
             {
                 c.selected = Some(r);
@@ -1618,16 +1641,68 @@ impl Browser {
         }
         self.set_active(depth, cx);
         let descending = !self.goto.is_empty() || !self.restore.is_empty();
-        if model::is_container(&item) || (descending && model::is_openable_file(&item)) {
+        if model::is_container(&item) || model::disk_archive(&item) || (descending && (item.loc.engine_is_container() || model::media_path(&item))) {
             self.open_column(depth, &item, None);
             self.clear_preview(cx);
             self.big = false;
             self.focus_preview = false;
         } else {
             self.drop_columns(depth + 1);
-            self.load_preview(depth, &item, cx);
+            if let Loc::Path(path) = &item.loc
+                && (item.tag.media == vnab_core::browse::Media::Video || model::generic_media(&item.name) == vnab_core::browse::Media::Video)
+            {
+                self.probe_media(depth, path.clone(), item, cx);
+            } else {
+                self.load_preview(depth, &item, cx);
+            }
         }
         cx.notify();
+    }
+
+    /// Decide between a column and a player before starting the decoder. A probe
+    /// owns the same cancellation token and sequence as an ordinary preview.
+    fn probe_media(&mut self, depth: usize, path: PathBuf, item: Item, cx: &mut Context<Self>) {
+        self.clear_preview(cx);
+        self.preview_loading = true;
+        self.preview_task = Task::silent();
+        let task = self.preview_task.clone();
+        let req = self.preview_req;
+        let parent = self.columns[depth].id;
+        let probe = cx.background_executor().spawn(async move { crate::vfs::media_items(&path, &task) });
+        cx.spawn(async move |weak, cx| {
+            let result = probe.await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.preview_req != req || this.preview_task.is_cancelled() {
+                    return;
+                }
+                this.preview_loading = false;
+                cx.notify();
+                if this.columns.len() != depth + 1
+                    || !this
+                        .columns
+                        .get(depth)
+                        .is_some_and(|col| col.id == parent && col.selected_item().is_some_and(|selected| selected.loc.key() == item.loc.key()))
+                {
+                    return;
+                }
+                match result {
+                    Ok(items) if !items.is_empty() => {
+                        this.open_column(depth, &item, Some(items));
+                        // The children are host VFS locations, not game plugin locations.
+                        this.columns[depth + 1].game = None;
+                        this.big = false;
+                        this.focus_preview = false;
+                    }
+                    other => {
+                        if let Err(error) = other {
+                            vnab_core::run_log::message(format!("Embedded media index: {error:#}"));
+                        }
+                        this.load_preview(depth, &item, cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1910,7 +1985,7 @@ impl Browser {
         self.spawn_task_opts(title, refresh_preview, None, cx, f)
     }
 
-    pub(super) fn spawn_task_opts(
+    pub(crate) fn spawn_task_opts(
         &mut self, title: String, refresh_preview: bool, written_path: Option<PathBuf>, cx: &mut Context<Self>,
         f: impl FnOnce(&Task) -> anyhow::Result<()> + Send + 'static,
     ) -> u64 {

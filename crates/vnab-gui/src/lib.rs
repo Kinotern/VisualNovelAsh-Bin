@@ -3,6 +3,8 @@
 #[macro_use]
 extern crate vnab_core;
 
+#[cfg(all(windows, feature = "agent-debug"))]
+pub mod agent_debug;
 mod app;
 mod cache;
 mod console;
@@ -19,6 +21,7 @@ mod settings;
 mod settings_view;
 mod theme;
 mod touch;
+mod vfs;
 mod viewer;
 
 use std::path::PathBuf;
@@ -108,7 +111,8 @@ fn open_browser(roots: Vec<PathBuf>, extra_notes: Vec<(Level, String, String)>, 
         Ok(handle) => {
             let mut notes = extra_notes;
             notes.extend(plugin_notes());
-            let _ = handle.update(cx, |b, _, cx| {
+            let _ = handle.update(cx, |b, window, cx| {
+                window.set_window_title("vnab");
                 for (level, title, text) in notes {
                     b.put(vnab_core::log::Line { level, cat: title, text, ..Default::default() });
                 }

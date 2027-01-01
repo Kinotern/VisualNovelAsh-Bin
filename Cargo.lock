@@ -6991,6 +6991,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "vnab-archive"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crc32fast",
+ "flate2",
+ "libc",
+ "rmp-serde",
+ "serde",
+ "sha2 0.10.9",
+ "tempfile",
+ "vnab-core",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "vnab-artemis"
 version = "0.1.0"
 dependencies = [
@@ -7072,6 +7089,7 @@ dependencies = [
  "ctrlc",
  "indicatif",
  "toml 0.9.12+spec-1.1.0",
+ "vnab-archive",
  "vnab-core",
 ]
 
@@ -7155,14 +7173,17 @@ name = "vnab-gui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel 2.5.0",
  "encoding_rs",
  "gif 0.13.3",
  "gpui",
  "image",
  "rmp-serde",
  "serde",
+ "serde_json",
  "toml 0.9.12+spec-1.1.0",
  "unicode-segmentation",
+ "vnab-archive",
  "vnab-cli",
  "vnab-core",
  "vnab-media",
@@ -7170,6 +7191,7 @@ dependencies = [
  "vnab-scene",
  "vnab-studio",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

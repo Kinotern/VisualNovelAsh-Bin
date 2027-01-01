@@ -65,6 +65,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## wushiZIP
+
+作者项目：[Wugitshi/wushiZIP](https://github.com/Wugitshi/wushiZIP)；参考检出：
+[Kinotern/wushiZIP](https://github.com/Kinotern/wushiZIP) `4db33bc049821f22fe56a85d9f184f2566d863f2` 的 PC 媒体载荷读取与预览流程。
+本项目的 Rust 实现位于 `crates/vnab-archive`，实际归档读取调用用户已安装的 7-Zip；不随本项目分发
+wushiZIP、其归档后端、密码本或密码字典。
+
+检查时，参考检出的仓库根目录和 PC 目录未见适用于 wushiZIP 主体的许可证文件；作者仓库公开页面也未列出主体许可证。
+上游 `third-party/` 及各组件目录中的许可适用于相应组件，不能作为 wushiZIP 主体的许可。本节记录来源，不为其指定或代填许可证。
+
 ## GPUI
 
 界面库 [GPUI](https://github.com/zed-industries/zed)（Zed Industries，Apache-2.0）。单行输入框
@@ -100,6 +110,9 @@ Enigma Protector（x86 / x64）的静态脱壳、配置投影推导、32 位节�
 触摸：`PlatformInput::Touch`（Windows 的 `WM_POINTER*`，手指）、`App::set_input_filter`、`Window::dispatch_event_unfiltered`、`Window::scroll_axes_at`
 （`interactive.rs`、`app.rs`、`window.rs`、`elements/div.rs`、`elements/list.rs`、`platform/windows/events.rs`），手势在 `crates/vnab-gui/src/touch.rs`。
 依赖维护：将 `stacksafe` 从 0.1.4 升至 1.0.3，保留界面递归布局的栈保护；新版宏已移除 `proc-macro-error2`，消除其私有 `proc_macro` 重导出导致的未来 Rust 不兼容警告。未通过屏蔽 lint 隐藏问题。
+
+离屏回归：在测试平台回收绘制帧时清空调试控件边界，避免已消失的控件留下过期定位。
+基本 `test-support` 采用标准库回溯；完整的上游测试辅助依赖可用 `full-test-support` 启用。这些改动不参与正式应用的测试平台代码。
 
 ## CRI HCA Rust 解码器
 

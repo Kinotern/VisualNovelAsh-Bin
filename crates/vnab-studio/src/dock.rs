@@ -83,6 +83,7 @@ pub fn render_dock_group_header(
         let cb = on_select.clone();
         let mut pill = div()
             .id((group.id, idx))
+            .debug_selector(|| tab.id.to_owned())
             .flex_none()
             .whitespace_nowrap()
             .h_full()

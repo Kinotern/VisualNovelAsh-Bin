@@ -19,7 +19,7 @@ pub(crate) struct TestWindowState {
     pub(crate) title: Option<String>,
     pub(crate) edited: bool,
     platform: Weak<TestPlatform>,
-    sprite_atlas: Arc<dyn PlatformAtlas>,
+    sprite_atlas: Arc<TestAtlas>,
     pub(crate) should_close_handler: Option<Box<dyn FnMut() -> bool>>,
     hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
     input_callback: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
@@ -299,6 +299,8 @@ impl PlatformWindow for TestWindow {
 pub(crate) struct TestAtlasState {
     next_id: u32,
     tiles: HashMap<AtlasKey, AtlasTile>,
+    #[cfg(feature = "agent-debug")]
+    pixels: HashMap<u32, Vec<u8>>,
 }
 
 pub(crate) struct TestAtlas(Mutex<TestAtlasState>);
@@ -308,6 +310,8 @@ impl TestAtlas {
         TestAtlas(Mutex::new(TestAtlasState {
             next_id: 0,
             tiles: HashMap::default(),
+            #[cfg(feature = "agent-debug")]
+            pixels: HashMap::default(),
         }))
     }
 }
@@ -326,7 +330,7 @@ impl PlatformAtlas for TestAtlas {
         }
         drop(state);
 
-        let Some((size, _)) = build()? else {
+        let Some((size, _bytes)) = build()? else {
             return Ok(None);
         };
 
@@ -335,6 +339,8 @@ impl PlatformAtlas for TestAtlas {
         let texture_id = state.next_id;
         state.next_id += 1;
         let tile_id = state.next_id;
+        #[cfg(feature = "agent-debug")]
+        state.pixels.insert(texture_id, _bytes.into_owned());
 
         state.tiles.insert(
             key.clone(),
@@ -357,6 +363,13 @@ impl PlatformAtlas for TestAtlas {
 
     fn remove(&self, key: &AtlasKey) {
         let mut state = self.0.lock();
-        state.tiles.remove(key);
+        if let Some(_tile) = state.tiles.remove(key) {
+            #[cfg(feature = "agent-debug")]
+            state.pixels.remove(&_tile.texture_id.index);
+        }
     }
 }
+
+#[cfg(feature = "agent-debug")]
+#[path = "capture.rs"]
+mod capture;

@@ -455,6 +455,15 @@ impl TextLayout {
 
         let line_height = element_state.line_height;
         let mut line_origin = bounds.origin;
+        #[cfg(feature = "agent-debug")]
+        {
+            let visible = bounds.intersect(&window.content_mask().bounds);
+            if !visible.is_empty() && !text.trim().is_empty() {
+                let id = window.next_frame.debug_bounds.len();
+                let snippet: String = text.chars().take(256).collect();
+                window.next_frame.debug_bounds.insert(format!("text:{id}:{snippet}"), visible);
+            }
+        }
         let text_style = window.text_style();
         for line in &element_state.lines {
             line.paint_background(

@@ -1798,6 +1798,8 @@ impl Interactivity {
 
                 #[cfg(any(feature = "test-support", test))]
                 if let Some(debug_selector) = &self.debug_selector {
+                    #[cfg(feature = "agent-debug")]
+                    let bounds = bounds.intersect(&window.content_mask().bounds);
                     window
                         .next_frame
                         .debug_bounds

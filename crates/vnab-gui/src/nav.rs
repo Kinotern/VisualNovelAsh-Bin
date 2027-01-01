@@ -133,18 +133,23 @@ pub fn file_kind(name: &str) -> FileKind {
 /// 返回列表行对应的类型图标（游戏内条目优先使用引擎给出的 `Item::tag.media`）。
 #[must_use]
 pub fn icon(item: &Item) -> &'static str {
+    kind_icon(item.kind, item.tag.media, &item.name)
+}
+
+/// Same icon vocabulary for file lists that do not use the game browser's item model.
+pub(crate) fn kind_icon(kind: ItemKind, media: vnab_core::browse::Media, name: &str) -> &'static str {
     use vnab_core::browse::Media;
-    match item.kind {
+    match kind {
         ItemKind::Dir => "📁",
         ItemKind::Group => "🗂",
         ItemKind::Archive => "📦",
-        ItemKind::File => match item.tag.media {
+        ItemKind::File => match media {
             Media::Image => "🖼",
             Media::Audio => "🎵",
             Media::Video => "🎬",
             Media::Text | Media::Script | Media::Data => "📝",
             Media::Binary => "📄",
-            Media::Unknown => match file_kind(&item.name) {
+            Media::Unknown => match file_kind(name) {
                 FileKind::Image => "🖼",
                 FileKind::Audio => "🎵",
                 FileKind::Video => "🎬",

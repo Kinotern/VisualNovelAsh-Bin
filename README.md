@@ -40,6 +40,10 @@
 
 ## 核心特性
 
+### AI 离屏 GUI 测试
+
+需要由 AI 检查界面时，使用 agent-debug 使用说明（AGENT_DEBUG.md）和 Release/tools/agent-debug/agent-debug-manifest.json。Release/tools/agent-debug/vnab-agent-debug.exe 在独立 GPUI TestWindow 中运行，不创建桌面窗口、不抢占人类输入；它通过 JSONL 接收点击、键盘、截图和状态查询。完整协议与验收记录见开发文档/2027_01_01_AgentDebug离屏界面开发日志.md。
+
 - **Miller 分栏资源浏览器（GPUI）**：仿 macOS Finder 多栏浏览，支持路径地址栏跳转与目录补全、双正则全局搜索（内容正则 + 对象路径正则）、中英双语实时切换与浅色/深色主题。
 - **引擎原生虚拟路径（VFS）**：按各引擎运行时的真实挂载与覆盖顺序合并单作资源，自动追踪 `update` / `update · 同原版` 覆盖链、标注未引用项与 Hxv4 哈希名，并结合静态反汇编挂载 `.exe` 硬编码引用文件。
 - **图片目录缩略图网格**：含图片的分栏可一键在「列表 ↔ 缩略图网格」间切换，后台 LIFO 工作池并发解码全引擎图像格式并配以有界 LRU 纹理缓存，零阻塞浏览。
@@ -167,9 +171,9 @@ vnab-cli support
 
 ### GitHub Actions
 
-公开仓库使用标准 `windows-2022` 运行器。向 `main` 推送代码或提交 PR 会自动检查全部工作区和测试目标，并运行核心、模型、HCA、PSB 单元测试；仅修改 Markdown 或开发文档时跳过。
+公开仓库使用标准 `windows-2022` 运行器。提交 PR 时运行快速检查；向 `main` 推送代码时运行一次完整 Windows Release 构建并打包，编译或打包失败会直接在该次 Actions 运行中报错。仅修改 Markdown 或开发文档时跳过，避免重复消耗 CI。
 
-完整构建在 GitHub 的 **Actions → Windows 手动完整构建 → Run workflow** 中启动，可选择分支。完成后在该次运行的 **Artifacts** 下载 Windows x64 压缩包，包含 GUI、命令行入口、全部插件及许可证，保留 **1 天**，不会自动发布 Release。
+完整构建也可以在 GitHub 的 **Actions → Windows Release 构建 → Run workflow** 中手动启动。完成后在该次运行的 **Artifacts** 下载 Windows x64 压缩包，包含 GUI、命令行入口、全部插件及许可证，保留 **1 天**，不会自动发布 Release。
 
 缓存只保留依赖下载，单条最多 512 MiB，不保存 `target`。手动构建每次最多上传一个 200 MiB 的压缩包，不含 PDB。缓存减少重复下载，完整编译仍需等待；历史缓存和多次运行的产物会累计占用存储。配置与验收范围见[开发日志](开发文档/2026_12_18_GitHub_Actions_Windows构建与存储控制.md)。
 
@@ -200,4 +204,3 @@ cargo test --release -- --ignored
 ## 许可证
 
 本项目基于 [MIT](LICENSE) 许可证开源。`third_party/` 目录及各上游依赖遵循各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-

@@ -14,6 +14,7 @@
 #[macro_use]
 extern crate vnab_core;
 
+mod archive;
 mod menu;
 pub mod pe;
 pub mod search;
@@ -151,8 +152,12 @@ fn print_error(e: &anyhow::Error) {
 pub fn help() -> String {
     let mut s = String::new();
     s.push_str(tr!(
-        "vnab —— 视觉小说引擎资源工具\n\n用法：\n  vnab-cli                          交互菜单\n  vnab-cli gui [目录]               资源浏览器\n  vnab-cli gui --viewer <游戏目录>  立绘查看器\n  vnab-cli <引擎> [-g 游戏目录] <命令…>  运行引擎命令（<引擎> -h 看命令）\n  vnab-cli -g <游戏目录> <命令…>     自动识别引擎后运行\n  vnab-cli search -g <目录> [词] [选项]  全局搜索（支持内容与对象双正则）\n  vnab-cli pe <文件>                静态检测 PE 基础信息、节表熵值与加壳情况\n  vnab-cli unpack <exe> [-o 输出]   静态识别并解开 exe 壳（不覆盖原文件）\n  vnab-cli port -g <游戏目录> [-o 输出]  导出移植数据包（vnab-port v2）\n  vnab-cli identify <目录>          识别引擎\n  vnab-cli plugins                  列出引擎插件\n  vnab-cli support                  输出格式支持表\n\n引擎：\n",
-        "vnab — visual novel engine resource tool\n\nUsage:\n  vnab-cli                          interactive menu\n  vnab-cli gui [DIR]                resource browser\n  vnab-cli gui --viewer GAME        character viewer\n  vnab-cli <engine> [-g GAME] <cmd...>  run an engine command (<engine> -h lists commands)\n  vnab-cli -g GAME <cmd...>          identify the engine, then run\n  vnab-cli search -g DIR [QUERY] [OPTS]  global search (query regex + target regex)\n  vnab-cli pe FILE                  statically inspect PE headers, sections, entropy & packers\n  vnab-cli unpack EXE [-o OUT]      statically unpack an exe (never overwrites)\n  vnab-cli port -g GAME [-o OUT]    export the port package (vnab-port v2)\n  vnab-cli identify DIR             identify the engine\n  vnab-cli plugins                  list the engine plugins\n  vnab-cli support                  print the format support table\n\nEngines:\n"
+        "vnab —— 视觉小说引擎资源工具\n\n用法：\n  vnab-cli                          交互菜单\n  vnab-cli gui [目录]               资源浏览器\n  vnab-cli gui --viewer <游戏目录>  立绘查看器\n  vnab-cli <引擎> [-g 游戏目录] <命令…>  运行引擎命令（<引擎> -h 看命令）\n  vnab-cli -g <游戏目录> <命令…>     自动识别引擎后运行\n  vnab-cli search -g <目录> [词] [选项]  全局搜索（支持内容与对象双正则）\n  vnab-cli pe <文件>                静态检测 PE 基础信息、节表熵值与加壳情况\n  vnab-cli unpack <exe> [-o 输出]   静态识别并解开 exe 壳（不覆盖原文件）\n  vnab-cli port -g <游戏目录> [-o 输出]  导出移植数据包（vnab-port v2）\n  vnab-cli identify <目录>          识别引擎\n  vnab-cli plugins                  列出引擎插件\n  vnab-cli support                  输出格式支持表\n",
+        "vnab — visual novel engine resource tool\n\nUsage:\n  vnab-cli                          interactive menu\n  vnab-cli gui [DIR]                resource browser\n  vnab-cli gui --viewer GAME        character viewer\n  vnab-cli <engine> [-g GAME] <cmd...>  run an engine command (<engine> -h lists commands)\n  vnab-cli -g GAME <cmd...>          identify the engine, then run\n  vnab-cli search -g DIR [QUERY] [OPTS]  global search (query regex + target regex)\n  vnab-cli pe FILE                  statically inspect PE headers, sections, entropy & packers\n  vnab-cli unpack EXE [-o OUT]      statically unpack an exe (never overwrites)\n  vnab-cli port -g GAME [-o OUT]    export the port package (vnab-port v2)\n  vnab-cli identify DIR             identify the engine\n  vnab-cli plugins                  list the engine plugins\n  vnab-cli support                  print the format support table\n"
+    ));
+    s.push_str(tr!(
+        "  archive list <文件> / archive extract <文件> -o <新目录>  通用压缩包\n  stego list <视频> / stego extract <视频> -o <新目录> [--unpack]  内嵌文件\n  stego inspect <视频> <内嵌归档> [内层归档 …]  浏览内层清单\n\n引擎：\n",
+        "  archive list FILE / archive extract FILE -o NEW_DIR  generic archives\n  stego list VIDEO / stego extract VIDEO -o NEW_DIR [--unpack]  embedded files\n  stego inspect VIDEO PAYLOAD [NESTED …]  browse embedded archives\n\nEngines:\n"
     ));
     for e in engine::engines() {
         s.push_str(&format!("  {:<8} {} — {}\n", e.id(), e.name(), e.description()));
@@ -247,6 +252,7 @@ fn dispatch(args: &[String]) -> anyhow::Result<bool> {
         "port" => port(args.get(1..).unwrap_or_default()),
         "pe" => pe::run(args.get(1..).unwrap_or_default()),
         "unpack" => unpack::run(args.get(1..).unwrap_or_default()),
+        "archive" | "stego" => archive::run(first, args.get(1..).unwrap_or_default()),
         "search" => search::run(args.get(1..).unwrap_or_default()),
         "identify" => {
             no_more(args, 1)?;

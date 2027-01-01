@@ -1,0 +1,28 @@
+[package]
+name = "vnab-archive"
+description = "Generic archive and media attachment extraction for vnab"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+crc32fast.workspace = true
+flate2.workspace = true
+rmp-serde.workspace = true
+serde.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+vnab-core.workspace = true
+zeroize = "1"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Registry"] }
+
+[lints]
+workspace = true

@@ -11,6 +11,7 @@ use gpui::{
     UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
 };
 use unicode_segmentation::*;
+use zeroize::Zeroizing;
 
 use crate::theme;
 
@@ -257,9 +258,64 @@ pub(crate) fn word_range_at(s: &str, offset: usize) -> Range<usize> {
     target.unwrap_or(0..s.len())
 }
 
+enum FieldContent {
+    Plain(SharedString),
+    Secret(Zeroizing<String>),
+}
+
+impl std::ops::Deref for FieldContent {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            Self::Plain(text) => text,
+            Self::Secret(text) => text,
+        }
+    }
+}
+
+impl FieldContent {
+    fn is_secret(&self) -> bool {
+        matches!(self, Self::Secret(_))
+    }
+
+    fn visible(&self) -> SharedString {
+        match self {
+            Self::Plain(text) => text.clone(),
+            Self::Secret(text) => "•".repeat(text.chars().count()).into(),
+        }
+    }
+
+    fn visible_offset(&self, raw: usize) -> usize {
+        if self.is_secret() { self[..floor_char_boundary(self, raw)].chars().count() * '•'.len_utf8() } else { raw }
+    }
+
+    fn raw_offset(&self, visible: usize) -> usize {
+        if self.is_secret() { self.char_indices().nth(visible / '•'.len_utf8()).map_or(self.len(), |(idx, _)| idx) } else { visible }
+    }
+
+    fn replace(&mut self, range: Range<usize>, text: &str) -> bool {
+        match self {
+            Self::Plain(content) => *content = (content[..range.start].to_owned() + text + &content[range.end..]).into(),
+            Self::Secret(content) => {
+                let len = content.len().saturating_sub(range.len()).saturating_add(text.len());
+                if len > 1024 || text.contains(['\r', '\n', '\0']) {
+                    return false;
+                }
+                let mut next = Zeroizing::new(String::with_capacity(len));
+                next.push_str(&content[..range.start]);
+                next.push_str(text);
+                next.push_str(&content[range.end..]);
+                *content = next;
+            }
+        }
+        true
+    }
+}
+
 pub struct TextInput {
     focus_handle: FocusHandle,
-    content: SharedString,
+    content: FieldContent,
     placeholder: SharedString,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -280,7 +336,7 @@ impl TextInput {
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
-            content: SharedString::default(),
+            content: FieldContent::Plain(SharedString::default()),
             placeholder: placeholder.into(),
             selected_range: 0..0,
             selection_reversed: false,
@@ -308,6 +364,34 @@ impl TextInput {
         self
     }
 
+    pub fn masked(mut self) -> Self {
+        self.content = FieldContent::Secret(Zeroizing::default());
+        self
+    }
+
+    pub fn take_secret(&mut self, cx: &mut Context<Self>) -> Option<Zeroizing<String>> {
+        let FieldContent::Secret(value) = &mut self.content else { return None };
+        let value = std::mem::take(value);
+        self.selected_range = 0..0;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.scroll_x = px(0.);
+        cx.notify();
+        Some(value)
+    }
+
+    pub fn fill_secret(&mut self, text: &str, cx: &mut Context<Self>) {
+        if !self.content.is_secret() || !self.content.replace(0..self.content.len(), text) {
+            return;
+        }
+        let end = self.content.len();
+        self.selected_range = end..end;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.scroll_x = px(0.);
+        cx.notify();
+    }
+
     /// 输入无效时以警示色高亮边框。
     pub fn set_invalid(&mut self, invalid: bool, cx: &mut Context<Self>) {
         if self.invalid != invalid {
@@ -317,7 +401,12 @@ impl TextInput {
     }
 
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.content = text.into();
+        let text = text.into();
+        if let FieldContent::Plain(content) = &mut self.content {
+            *content = text;
+        } else if !self.content.replace(0..self.content.len(), &text) {
+            return;
+        }
         let end = self.content.len();
         self.selected_range = end..end;
         self.selection_reversed = false;
@@ -347,7 +436,7 @@ impl TextInput {
 
     /// 复制当前选区到剪贴板。
     pub fn copy_to_clipboard(&mut self, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.content.is_secret() && !self.selected_range.is_empty() {
             let s = floor_char_boundary(&self.content, self.selected_range.start);
             let e = floor_char_boundary(&self.content, self.selected_range.end);
             if s < e {
@@ -358,7 +447,7 @@ impl TextInput {
 
     /// 剪切当前选区到剪贴板。
     pub fn cut_to_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.content.is_secret() && !self.selected_range.is_empty() {
             self.copy_to_clipboard(cx);
             self.replace_text_in_range(None, "", window, cx);
         }
@@ -367,8 +456,13 @@ impl TextInput {
     /// 从剪贴板粘贴纯文本。
     pub fn paste_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let clean = sanitize_paste(&text);
-            self.replace_text_in_range(None, &clean, window, cx);
+            if self.content.is_secret() {
+                let text = Zeroizing::new(text);
+                self.replace_text_in_range(None, &text, window, cx);
+            } else {
+                let clean = sanitize_paste(&text);
+                self.replace_text_in_range(None, &clean, window, cx);
+            }
         }
     }
 
@@ -388,7 +482,7 @@ impl TextInput {
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(InputEvent::Submitted(self.content.to_string()));
+        cx.emit(InputEvent::Submitted(if self.content.is_secret() { String::new() } else { self.content.to_string() }));
     }
 
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
@@ -396,7 +490,9 @@ impl TextInput {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
-        cx.emit(InputEvent::Changed(self.content.to_string()));
+        if !self.content.is_secret() {
+            cx.emit(InputEvent::Changed(self.content.to_string()));
+        }
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
@@ -527,7 +623,9 @@ impl TextInput {
     fn on_right_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         window.focus(&self.focus_handle);
-        cx.emit(InputEvent::ContextMenu(event.position));
+        if !self.content.is_secret() {
+            cx.emit(InputEvent::ContextMenu(event.position));
+        }
     }
 
     fn show_character_palette(&mut self, _: &ShowCharacterPalette, window: &mut Window, _: &mut Context<Self>) {
@@ -571,7 +669,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        floor_char_boundary(&self.content, line.raw_for_x(position.x - bounds.left() + self.scroll_x))
+        floor_char_boundary(&self.content, self.content.raw_offset(line.raw_for_x(position.x - bounds.left() + self.scroll_x)))
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -623,6 +721,9 @@ impl EntityInputHandler for TextInput {
     fn text_for_range(
         &mut self, range_utf16: Range<usize>, actual_range: &mut Option<Range<usize>>, _window: &mut Window, _cx: &mut Context<Self>,
     ) -> Option<String> {
+        if self.content.is_secret() {
+            return None;
+        }
         let range = self.clamp_range(self.range_from_utf16(&range_utf16));
         actual_range.replace(self.range_to_utf16(&range));
         Some(self.content[range].to_string())
@@ -645,8 +746,11 @@ impl EntityInputHandler for TextInput {
             range_utf16.as_ref().map(|range_utf16| self.range_from_utf16(range_utf16)).or(self.marked_range.clone()).unwrap_or(self.selected_range.clone()),
         );
 
-        self.content = (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..]).into();
-        let end = floor_char_boundary(&self.content, range.start + new_text.len());
+        let start = range.start;
+        if !self.content.replace(range, new_text) {
+            return;
+        }
+        let end = floor_char_boundary(&self.content, start + new_text.len());
         self.selected_range = end..end;
         self.selection_reversed = false;
         self.marked_range.take();
@@ -662,14 +766,17 @@ impl EntityInputHandler for TextInput {
             range_utf16.as_ref().map(|range_utf16| self.range_from_utf16(range_utf16)).or(self.marked_range.clone()).unwrap_or(self.selected_range.clone()),
         );
 
-        self.content = (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..]).into();
+        let start = range.start;
+        if !self.content.replace(range, new_text) {
+            return;
+        }
         if !new_text.is_empty() {
-            let mark_end = floor_char_boundary(&self.content, range.start + new_text.len());
-            self.marked_range = Some(range.start..mark_end);
+            let mark_end = floor_char_boundary(&self.content, start + new_text.len());
+            self.marked_range = Some(start..mark_end);
         } else {
             self.marked_range = None;
         }
-        self.selected_range = compute_marked_selection(&self.content, range.start, new_text, new_selected_range_utf16.as_ref());
+        self.selected_range = compute_marked_selection(&self.content, start, new_text, new_selected_range_utf16.as_ref());
         self.selection_reversed = false;
         cx.notify();
     }
@@ -678,8 +785,8 @@ impl EntityInputHandler for TextInput {
         let last_layout = self.last_layout.as_ref()?;
         let range = self.clamp_range(self.range_from_utf16(&range_utf16));
         Some(Bounds::from_corners(
-            point(bounds.left() + last_layout.x_for_raw(range.start) - self.scroll_x, bounds.top()),
-            point(bounds.left() + last_layout.x_for_raw(range.end) - self.scroll_x, bounds.bottom()),
+            point(bounds.left() + last_layout.x_for_raw(self.content.visible_offset(range.start)) - self.scroll_x, bounds.top()),
+            point(bounds.left() + last_layout.x_for_raw(self.content.visible_offset(range.end)) - self.scroll_x, bounds.bottom()),
         ))
     }
 
@@ -687,11 +794,11 @@ impl EntityInputHandler for TextInput {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
 
-        if self.last_raw_content != self.content {
+        if self.last_raw_content != self.content.visible() {
             return None;
         }
         let utf8_index = last_layout.raw_index_for_x(line_point.x + self.scroll_x)?;
-        Some(self.offset_to_utf16(utf8_index))
+        Some(self.offset_to_utf16(self.content.raw_offset(utf8_index)))
     }
 }
 
@@ -741,10 +848,10 @@ impl Element for TextElement {
         _request_layout: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
+        let content = input.content.visible();
         let is_empty = content.is_empty();
-        let selected_range = input.selected_range.clone();
-        let cursor_idx = input.cursor_offset();
+        let selected_range = input.content.visible_offset(input.selected_range.start)..input.content.visible_offset(input.selected_range.end);
+        let cursor_idx = input.content.visible_offset(input.cursor_offset());
         let prev_scroll = input.scroll_x;
         let style = window.text_style();
 
@@ -758,8 +865,8 @@ impl Element for TextElement {
 
         let run = TextRun { len: exp.text.len(), font, color: text_color, background_color: None, underline: None, strikethrough: None };
         let runs = if !is_empty && let Some(marked_range) = input.marked_range.as_ref() {
-            let ms = floor_char_boundary(&display_text, marked_range.start);
-            let me = floor_char_boundary(&display_text, marked_range.end).max(ms);
+            let ms = floor_char_boundary(&display_text, input.content.visible_offset(marked_range.start));
+            let me = floor_char_boundary(&display_text, input.content.visible_offset(marked_range.end)).max(ms);
             let mr = exp.map_range(ms..me);
             vec![
                 TextRun { len: mr.start, ..run.clone() },
@@ -963,4 +1070,15 @@ mod tests {
         let r = word_range_at(s, 10);
         assert_eq!(&s[r], "beta");
     }
+}
+#[test]
+fn masked_content_preserves_unicode_offsets_without_returning_raw_text_to_paint() {
+    let mut content = FieldContent::Secret(Zeroizing::new("A中🔑".to_owned()));
+    assert_eq!(content.visible().as_ref(), "•••");
+    assert_eq!(content.visible_offset(4), 6);
+    assert_eq!(content.raw_offset(6), 4);
+    assert!(!content.replace(0..0, "\n"));
+    assert!(content.replace(1..4, "xy"));
+    assert_eq!(content.visible().as_ref(), "••••");
+    assert_eq!(&*content, "Axy🔑");
 }

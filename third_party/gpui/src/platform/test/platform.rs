@@ -86,12 +86,29 @@ struct TestPrompt {
 
 #[derive(Default)]
 pub(crate) struct TestPrompts {
+    #[cfg(feature = "agent-debug")]
+    open: VecDeque<(crate::PathPromptOptions, oneshot::Sender<Result<Option<Vec<PathBuf>>>>)>,
     multiple_choice: VecDeque<TestPrompt>,
     new_path: VecDeque<(PathBuf, oneshot::Sender<Result<Option<PathBuf>>>)>,
 }
 
 impl TestPlatform {
-    pub fn new(executor: BackgroundExecutor, foreground_executor: ForegroundExecutor) -> Rc<Self> {
+    #[cfg(feature = "agent-debug")]
+    pub(crate) fn path_options(&self) -> Option<(bool, bool, bool)> {
+        self.prompts.borrow().open.front().map(|(p, _)| (p.files, p.directories, p.multiple))
+    }
+
+    #[cfg(feature = "agent-debug")]
+    pub(crate) fn choose_paths(&self, paths: Option<Vec<PathBuf>>) -> bool {
+        self.prompts.borrow_mut().open.pop_front().is_some_and(|(_, tx)| tx.send(Ok(paths)).is_ok())
+    }
+
+    #[cfg(feature = "agent-debug")]
+    pub(crate) fn prompt_choices(&self) -> Vec<String> {
+        self.prompts.borrow().multiple_choice.front().map(|p| p.answers.clone()).unwrap_or_default()
+    }
+
+    pub fn new(executor: BackgroundExecutor, foreground_executor: ForegroundExecutor, text: Option<Arc<dyn PlatformTextSystem>>) -> Rc<Self> {
         #[cfg(target_os = "windows")]
         let bitmap_factory = unsafe {
             windows::Win32::System::Ole::OleInitialize(None)
@@ -102,7 +119,7 @@ impl TestPlatform {
             )
         };
 
-        let text_system = Arc::new(NoopTextSystem);
+        let text_system = text.unwrap_or_else(|| Arc::new(NoopTextSystem));
 
         Rc::new_cyclic(|weak| TestPlatform {
             background_executor: executor,
@@ -335,7 +352,12 @@ impl Platform for TestPlatform {
         &self,
         _options: crate::PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<std::path::PathBuf>>>> {
-        unimplemented!()
+        let (tx, rx) = oneshot::channel();
+        #[cfg(feature = "agent-debug")]
+        self.prompts.borrow_mut().open.push_back((_options, tx));
+        #[cfg(not(feature = "agent-debug"))]
+        let _ = tx.send(Ok(None));
+        rx
     }
 
     fn prompt_for_new_path(
@@ -358,7 +380,7 @@ impl Platform for TestPlatform {
     }
 
     fn reveal_path(&self, _path: &std::path::Path) {
-        unimplemented!()
+        // Test windows never launch a file manager.
     }
 
     fn on_quit(&self, _callback: Box<dyn FnMut()>) {}

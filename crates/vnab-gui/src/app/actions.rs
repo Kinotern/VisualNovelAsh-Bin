@@ -5,7 +5,7 @@ use super::*;
 impl Browser {
     /// 当前是否存在打开的模态对话框（设置、确认框、未保存提示）。
     pub(super) fn has_modal(&self) -> bool {
-        self.pending.is_some() || self.confirm.is_some() || self.show_settings
+        self.pending.is_some() || self.confirm.is_some() || self.show_settings || self.unpack_prompt.is_some()
     }
 
     /// 当前是否存在打开的浮层菜单或滑块弹窗。
@@ -179,21 +179,22 @@ impl Browser {
         }
         let d = self.active;
         let Some(item) = self.columns.get(d).and_then(Column::selected_item).cloned() else { return };
-        if model::is_container(&item) {
-            let next = d + 1;
-            if self.columns.get(next).is_some_and(|c| !c.view.is_empty()) {
-                self.select_with_scroll(next, 0, Some(ScrollStrategy::Top), cx);
+        self.enter_child(d, &item, cx);
+    }
+
+    // The media probe has already completed; never probe a movie on a key press.
+    fn enter_child(&mut self, d: usize, item: &Item, cx: &mut Context<Self>) -> bool {
+        if let Some(next) = self.columns.get(d + 1).filter(|c| c.loc.as_ref().is_some_and(|l| l.key() == item.loc.key())) {
+            if !next.view.is_empty() {
+                self.select_with_scroll(d + 1, 0, Some(ScrollStrategy::Top), cx);
             }
-        } else if model::is_openable_file(&item) {
-            let next = d + 1;
-            if self.columns.get(next).is_some_and(|c| c.loc.as_ref().is_some_and(|l| l.key() == item.loc.key())) {
-                if self.columns.get(next).is_some_and(|c| !c.view.is_empty()) {
-                    self.select_with_scroll(next, 0, Some(ScrollStrategy::Top), cx);
-                }
-            } else {
-                self.open_embedded_file(d, None, &item, cx);
-            }
+            return true;
         }
+        if model::is_openable_file(item) {
+            self.open_embedded_file(d, None, item, cx);
+            return true;
+        }
+        model::is_container(item)
     }
 
     /// `Enter`：确认当前模态框，否则进入容器子栏或切换文件全宽预览。
@@ -215,14 +216,7 @@ impl Browser {
         }
         let d = self.active;
         let Some(item) = self.columns.get(d).and_then(Column::selected_item).cloned() else { return };
-        if model::is_container(&item) {
-            let next = d + 1;
-            if self.columns.get(next).is_some_and(|c| !c.view.is_empty()) {
-                self.select_with_scroll(next, 0, Some(ScrollStrategy::Top), cx);
-            }
-        } else if model::is_openable_file(&item) {
-            self.open_embedded_file(d, None, &item, cx);
-        } else {
+        if !self.enter_child(d, &item, cx) {
             // 回车：进出全幅预览（和双击一样）。
             self.big = !self.big;
             cx.notify();
@@ -329,6 +323,11 @@ impl Browser {
 
     /// `Esc`：自顶向下依次关闭模态框、浮层菜单/滑块、全局搜索；常规浏览下仅退出全宽预览或清空多选，不跳出当前目录。
     pub(super) fn on_close(&mut self, _: &CloseOverlay, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unpack_prompt.take().is_some() {
+            window.focus(&self.focus);
+            cx.notify();
+            return;
+        }
         if self.root_reorder.take().is_some() {
             cx.notify();
             return;
